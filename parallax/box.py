@@ -65,7 +65,7 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 # Interrupts the display recorder (path in $1) and waits for it to finish the file. Each way out says why on stderr
 # with the recorder's own log, because docker reports only a bare exit status.
 STOP_RECORDING = (
-    'fail() { echo "$1; recorder log: $(tail -c 1500 /tmp/px-recording.log 2>&1)" >&2; exit 1; };'
+    'fail() { echo "$1; recorder log: $(cat /tmp/px-recording.log 2>&1)" >&2; exit 1; };'
     ' pid=$(cat "$1.pid") || fail "recorder never started (no $1.pid)"; kill -INT "$pid"; i=0;'
     ' while kill -0 "$pid" 2>/dev/null; do i=$((i+1));'
     ' [ "$i" -gt 100 ] && fail "recorder still running 10s after interrupt"; sleep 0.1; done;'
@@ -1307,7 +1307,7 @@ async def verify_docker(image: str, snapshot_dir: Path, check: CommandCheck) -> 
         )
     if code == DOCKER_RUN_FAILED:
         return CommandOutcome(
-            exit=None, stdout=clip(out), stderr=clip(err), error=f"verify container failed: {err.strip()}"
+            exit=None, stdout=clip(out), stderr=clip(err), error=f"verify container failed: {clip(err).strip()}"
         )
     return CommandOutcome(exit=code, stdout=clip(out), stderr=clip(err), error=None)
 
