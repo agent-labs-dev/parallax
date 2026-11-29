@@ -165,15 +165,15 @@ async def run(argv: Sequence[str], *, stdin: bytes | None = None, timeout_s: flo
 
 
 async def docker(*args: str, stdin: bytes | None = None, timeout_s: float = 600.0) -> str:
-    """`docker <args>`; a non-zero exit is a BoxError carrying the tails of docker's stderr and stdout."""
+    """`docker <args>`; a non-zero exit is a BoxError carrying docker's whole stderr and stdout."""
     try:
         done = await run(("docker", *args), stdin=stdin, timeout_s=timeout_s)
     except FileNotFoundError as exc:
         raise BoxError("docker CLI not found on PATH") from exc
     if done.code != 0:
         # The legacy builder writes a failing RUN step's own output to stdout and only the summary to stderr.
-        output = f"\n--- output:\n{done.out.strip()[-2000:]}" if done.out.strip() else ""
-        raise BoxError(f"docker {' '.join(args[:2])} failed ({done.code}): {done.err.strip()[-2000:]}{output}")
+        output = f"\n--- output:\n{done.out.strip()}" if done.out.strip() else ""
+        raise BoxError(f"docker {' '.join(args[:2])} failed ({done.code}): {done.err.strip()}{output}")
     return done.out
 
 
@@ -604,7 +604,7 @@ class DockerBox:
                 return
             if state != "starting" or time.monotonic() >= deadline:
                 log = await docker("exec", self.container, "cat", "/tmp/px-desktop.log")
-                raise BoxError(f"desktop startup gate: {state}; {log[-2000:]}")
+                raise BoxError(f"desktop startup gate: {state}; {log}")
             await asyncio.sleep(0.2)
 
     async def start_recording(self) -> None:
@@ -887,7 +887,7 @@ async def build_with_wheel(dockerfile: str, tag: str, *build_args: str, platform
         if (source := source_checkout()) is None:
             await fetch_release(Path(ctx))
         elif (built := await run(("uv", "build", "--wheel", "--out-dir", ctx, str(source)), timeout_s=600)).code:
-            raise BoxError(f"uv build failed: {built.err.strip()[-2000:]}")
+            raise BoxError(f"uv build failed: {built.err.strip()}")
         # parallax itself is the wheel: an editable install's metadata can lag the version string
         pins = {
             f"{n}=={d.version}\n" for d in distributions() if (n := d.metadata["Name"]) not in (None, "parallax-evals")
@@ -1077,7 +1077,7 @@ class Sidecar:
         for port in (world_port, meter_port, egress_port):
             if not await asyncio.to_thread(wait_for_port, port, deadline):
                 logs = await run(("docker", "logs", "--tail", "50", name), timeout_s=30)
-                raise BoxError(f"sidecar port {port} not ready after {READY_TIMEOUT_S:.0f}s: {logs.err[-2000:]}")
+                raise BoxError(f"sidecar port {port} not ready after {READY_TIMEOUT_S:.0f}s: {logs.err}")
         return SidecarUrls(
             world_internal=f"http://sidecar:{WORLD_PORT}/mcp",
             world_host=f"http://127.0.0.1:{world_port}/mcp",
@@ -1120,7 +1120,7 @@ class Sidecar:
         proc = await asyncio.create_subprocess_exec(*argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         _, err = await proc.communicate()
         if proc.returncode != 0:
-            raise BoxError(f"sidecar failed to start: {err.decode(errors='replace').strip()[-2000:]}")
+            raise BoxError(f"sidecar failed to start: {err.decode(errors='replace').strip()}")
         # Started on the default bridge (egress for the meter), then joined to the internal net.
         await docker("network", "connect", "--alias", "sidecar", net, name)
 
@@ -1227,7 +1227,7 @@ async def run_bytes(argv: Sequence[str]) -> bytes:
     proc = await asyncio.create_subprocess_exec(*argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     out, err = await proc.communicate()
     if proc.returncode != 0:
-        raise BoxError(f"{' '.join(argv[:2])} failed: {err.decode(errors='replace').strip()[-2000:]}")
+        raise BoxError(f"{' '.join(argv[:2])} failed: {err.decode(errors='replace').strip()}")
     return out
 
 
@@ -1307,7 +1307,7 @@ async def verify_docker(image: str, snapshot_dir: Path, check: CommandCheck) -> 
         )
     if code == DOCKER_RUN_FAILED:
         return CommandOutcome(
-            exit=None, stdout=clip(out), stderr=clip(err), error=f"verify container failed: {err.strip()[-500:]}"
+            exit=None, stdout=clip(out), stderr=clip(err), error=f"verify container failed: {err.strip()}"
         )
     return CommandOutcome(exit=code, stdout=clip(out), stderr=clip(err), error=None)
 

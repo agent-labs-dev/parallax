@@ -1036,7 +1036,7 @@ class BrowserHarnessOSS(BrowserHarness):
         )  # fmt: skip
         out, err = await proc.communicate()
         if proc.returncode != 0:
-            raise HarnessError(f"browser-use runtime failed to start: {err.decode(errors='replace').strip()[-500:]}")
+            raise HarnessError(f"browser-use runtime failed to start: {err.decode(errors='replace').strip()}")
         return f"browser-use {out.decode().strip()}"
 
     def _worker_request(self, turn: TurnInput) -> dict[str, Any]:

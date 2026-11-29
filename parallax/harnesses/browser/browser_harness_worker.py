@@ -408,7 +408,7 @@ async def _run(request: dict[str, Any], environ: dict[str, str], detach: Detach)
         parsed = parse(agent, stdout.decode(errors="replace"))
         usage, cost_lines = relay.report()
         done = process.returncode == 0 and parsed.finished
-        error = None if done else parsed.error or stderr.decode(errors="replace").strip()[-2000:] or "agent failed"
+        error = None if done else parsed.error or stderr.decode(errors="replace").strip() or "agent failed"
         emit(
             {
                 "event": "result",
@@ -438,7 +438,7 @@ async def _cli(command: list[str], env: dict[str, str], cwd: Path) -> None:
     )  # fmt: skip
     _, err = await process.communicate()
     if process.returncode != 0:
-        raise RuntimeError(f"{command[0]} {command[1]} failed: {err.decode(errors='replace').strip()[-500:]}")
+        raise RuntimeError(f"{command[0]} {command[1]} failed: {err.decode(errors='replace').strip()}")
 
 
 def emit(message: dict[str, object]) -> None:
