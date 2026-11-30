@@ -6,6 +6,11 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A remote harness's command checks run in the verify image, as under docker isolation, instead of with the harness host's `PATH`. A host environment without `pytest` failed every `python -m pytest` check, and the judge graded the failure. A verify image that cannot be built leaves the check unrunnable, so it is not graded.
+- A cloud browser whose DevTools discovery fails has its cost settled and recorded with the failed attempt. It was stopped and its charge dropped, so an arm that failed discovery more often showed less cost than it spent.
+
 ## [2.0.0.dev63] - 2026-11-26
 
 ### Fixed

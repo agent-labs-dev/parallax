@@ -19,6 +19,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from parallax import __version__, egress
@@ -167,6 +168,38 @@ async def test_host_verify_runs_on_a_copy(tmp_path: Path) -> None:
     assert missing.error is not None and missing.exit is None
     slow = await verify_host(snap, command_check(sys.executable, "-c", "import time; time.sleep(30)", timeout_s=1))
     assert slow.exit is None and slow.error is None and "timeout" in slow.stderr
+
+
+@pytest.mark.parametrize("isolation", [Isolation.DOCKER, Isolation.REMOTE])
+async def test_docker_and_remote_verify_use_the_verify_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolation: Isolation
+) -> None:
+    ran: list[str] = []
+
+    async def fake_image(task: object) -> str:
+        return "verify:test"
+
+    async def fake_docker(image: str, snapshot_dir: Path, check: CommandCheck) -> boxes.CommandOutcome:
+        ran.append(image)
+        return boxes.CommandOutcome(exit=0, stdout="", stderr="", error=None)
+
+    monkeypatch.setattr(boxes, "verify_image", fake_image)
+    monkeypatch.setattr(boxes, "verify_docker", fake_docker)
+    outcomes = await boxes.trusted_verify(cast(Any, None), tmp_path, [command_check("true")], isolation=isolation)
+    assert ran == ["verify:test"] and outcomes["verify"].exit == 0
+
+
+async def test_remote_verify_without_the_image_is_unrunnable_not_graded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def no_image(task: object) -> str:
+        raise BoxError("docker build failed")
+
+    monkeypatch.setattr(boxes, "verify_image", no_image)
+    outcomes = await boxes.trusted_verify(
+        cast(Any, None), tmp_path, [command_check("true")], isolation=Isolation.REMOTE
+    )
+    assert outcomes["verify"].exit is None and "docker build failed" in (outcomes["verify"].error or "")
 
 
 def local_image(tag: str) -> bool:

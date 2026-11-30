@@ -39,6 +39,7 @@ from parallax.harnesses.browser.cloud import (
     browser_minutes,
     cloud_browser,
     devtools_websocket,
+    discovery_failure_cost,
     opened,
     stopped_browser_cost,
     with_stopped_browser_cost,
@@ -1183,10 +1184,11 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
                     await worker.send({})
                     stopped = await worker.receive("stopped")
                     result["stopped"] = stopped.get("stopped", False)
-        except BaseException:
-            # The agent failed or was cancelled, but the browser it was given has settled its charges.
-            if browser is not None:
-                lines = list(browser.cost)
+        except BaseException as error:
+            # The agent failed or was cancelled, but the browser it was given has settled its charges; one that never
+            # reached the agent carries its charges on the error.
+            lines = list(browser.cost) if browser is not None else list(discovery_failure_cost(error))
+            if lines:
                 if self._turn_spending and "cost_lines" not in result:
                     # The agent ran but never reported its model spend: that is unknown, not free, and the browser's
                     # charges alone must not stand for the trial's whole cost.
@@ -1269,10 +1271,12 @@ class BrowserHarnessRunner(BrowserHarness):
                     await worker.send({})
                     with contextlib.suppress(RuntimeError):
                         await worker.receive("stopped")
-        except BaseException:
-            # The worker failed, but the browser it was given has already settled its charges.
-            if browser is not None:
-                self._record_costs(list(browser.cost))
+        except BaseException as error:
+            # The worker failed, but the browser it was given has already settled its charges; one that never
+            # reached the worker carries its charges on the error.
+            lines = list(browser.cost) if browser is not None else list(discovery_failure_cost(error))
+            if lines:
+                self._record_costs(lines)
             raise
         # The browser settles its charges as its context exits, so they are read only after it closes. The worker's own
         # lines price the agent's model, which the trial's cost would otherwise leave out.

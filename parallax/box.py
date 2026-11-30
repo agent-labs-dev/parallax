@@ -1247,17 +1247,19 @@ async def trusted_verify(
 ) -> dict[str, CommandOutcome]:
     """Runs each command check over a fresh copy of the snapshot, never in the agent's box.
 
-    docker: `--network none`, the snapshot mounted read-only and copied into a tmpfs.
-    host/remote: a subprocess in a temp copy (dev only; reports label it `web_isolation=flags`).
+    docker/remote: the verify image, `--network none`, the snapshot mounted read-only and copied into a tmpfs.
+    A remote harness's own environment is not the grader's: its `PATH` need not hold the task's test tools,
+    so a missing image is an unrunnable check (`error` set), never a graded failure.
+    host: a subprocess in a temp copy (dev only; reports label it `web_isolation=flags`).
     """
     match isolation:
-        case Isolation.DOCKER:
+        case Isolation.DOCKER | Isolation.REMOTE:
             try:
                 image = await verify_image(task)
             except BoxError as exc:
                 return {c.id: CommandOutcome(exit=None, stdout="", stderr="", error=str(exc)) for c in checks}
             return {c.id: await verify_docker(image, snapshot_dir, c) for c in checks}
-        case Isolation.HOST | Isolation.REMOTE:
+        case Isolation.HOST:
             return {c.id: await verify_host(snapshot_dir, c) for c in checks}
         case _:
             assert_never(isolation)
