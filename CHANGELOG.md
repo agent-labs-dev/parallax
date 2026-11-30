@@ -6,6 +6,11 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `parallax show RUN --evidence DIR` unpacks each task's uploaded evidence (trajectory, harness log, ledger) from Langfuse, `--task ID` for one task. `parallax run` deletes its local run folder once the upload is verified, so a trial that passes but costs far more than its baseline can now be inspected.
+- A `steps` check grades the tools the agent runs itself (a product's own builtins that never reach the world call log) from the harness's reported steps, with the same `tool`, `count`, `before_turn` and `after_turn` fields as `calls`.
+
 ## [2.0.0.dev63] - 2026-11-26
 
 ### Fixed
