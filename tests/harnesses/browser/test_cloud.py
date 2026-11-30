@@ -95,6 +95,29 @@ async def test_a_browser_whose_discovery_fails_carries_its_settled_cost_on_the_e
     )
 
 
+async def test_a_browser_created_without_a_cdp_url_is_stopped_and_settled(monkeypatch: pytest.MonkeyPatch) -> None:
+    stopped: list[str] = []
+
+    class Browsers:
+        async def create(self, **_: object) -> SimpleNamespace:
+            return SimpleNamespace(id="browser-2", cdp_url=None, live_url=None)
+
+        async def stop(self, browser_id: str) -> SimpleNamespace:
+            stopped.append(browser_id)
+            return SimpleNamespace(browser_cost="0.10", proxy_cost="0.02")
+
+        async def get(self, _: str) -> SimpleNamespace:
+            return SimpleNamespace(status=BrowserSessionStatus.stopped, browser_cost="0.10", proxy_cost="0.02")
+
+    monkeypatch.setattr(cloud, "PROXY_SETTLE_SECONDS", 0)
+    async with httpx.AsyncClient() as http:
+        with pytest.raises(RuntimeError, match="without a CDP URL") as raised:
+            async with cloud.cloud_browser(http, client=SimpleNamespace(browsers=Browsers())):
+                pytest.fail("a browser without a CDP URL must not be handed out")
+    assert stopped == ["browser-2"]
+    assert cloud.discovery_failure_cost(raised.value)[0]["dollars"] == 0.10
+
+
 def test_the_cost_read_after_the_browser_stopped_replaces_the_open_browser_placeholder() -> None:
     # Measured on a cloud run (parallax#89): $0.08 browser and no proxy while open, settled after the stop.
     at_answer = [

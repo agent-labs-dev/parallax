@@ -216,9 +216,9 @@ async def cloud_browser(
         browser_id = str(created.id)
         opened(browser_id, client)
         cdp = getattr(created, "cdp_url", None)
-        if not isinstance(cdp, str) or not cdp:
-            raise RuntimeError("cloud browser started without a CDP URL")
         try:
+            if not isinstance(cdp, str) or not cdp:
+                raise RuntimeError("cloud browser started without a CDP URL")
             websocket = await devtools_websocket(http, cdp)
         except Exception as error:
             # Browser Use bills a browser whose discovery failed all the same: settle it as the exit below does, and
