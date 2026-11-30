@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import signal
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -35,7 +36,7 @@ class JsonWorker:
             env=self.env,
             cwd=self.cwd,
             start_new_session=True,
-            limit=64 * 1024 * 1024,
+            limit=sys.maxsize,  # one event is one line and the result carries the agent's whole stderr: no length cap
         )
 
     async def send(self, message: Mapping[str, Any]) -> None:
