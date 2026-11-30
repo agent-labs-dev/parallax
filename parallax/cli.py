@@ -192,19 +192,22 @@ def cmd_show(a: argparse.Namespace) -> int:
         if note := listing.skipped_note():
             print(note)
         return OK
+    unpacked = 0
     for run in find_runs(listing.runs, a.run):
         if a.evidence is not None:
-            download_evidence(client, run, a.evidence, a.task)
+            unpacked += download_evidence(client, run, a.evidence, a.task)
             continue
         loaded = load_tasks(client, run)
         print(f"{run.name}  ({run.id})")
         for key, task in sorted(loaded.tasks.items()):
             cost = "unknown" if task.cost_usd is None else f"{task.cost_usd:.4f} USD"
             print(f"  {key:40} {' '.join(f'{v:.0f}' for v in task.verdicts) or 'no valid repeat':12} {cost}")
+    if a.evidence is not None and not unpacked:
+        raise TrackError(f"no task {a.task!r} in {a.run}; `parallax show {a.run}` lists them")
     return OK
 
 
-def download_evidence(client: Langfuse, run: RunRecord, out: Path, only: str | None) -> None:
+def download_evidence(client: Langfuse, run: RunRecord, out: Path, only: str | None) -> int:
     """Unpack each task's uploaded evidence zip into `out/<row>/<task>@v<N>/`; `parallax run` deletes its local run
     folder once Langfuse holds it, so this is the only way back to a trial's trajectory, logs and ledger."""
     from parallax.track.projection import ItemInput
@@ -224,8 +227,7 @@ def download_evidence(client: Langfuse, run: RunRecord, out: Path, only: str | N
         extract_evidence(content, dest)
         print(dest)
         found += 1
-    if not found:
-        raise TrackError(f"{run.name}: no task {only!r} in this run; `parallax show {run.id}` lists them")
+    return found
 
 
 def cmd_report(a: argparse.Namespace) -> int:

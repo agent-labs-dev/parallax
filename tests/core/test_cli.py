@@ -291,6 +291,29 @@ def test_show_unpacks_a_tasks_uploaded_evidence(
     assert not (tmp_path / "agent-fast" / "beta@v1").exists()
 
 
+def test_show_evidence_unpacks_from_every_row_that_has_the_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from types import SimpleNamespace
+
+    from parallax.track.sink import EVIDENCE
+
+    def item(task: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            input=json.dumps({"task_id": task, "task_version": 1}), output=json.dumps({EVIDENCE: "ref"})
+        )
+
+    fast, slow = _tracked("gh-1", "gh-1", row="agent|fast"), _tracked("gh-1", "gh-1", row="agent|slow")
+    by_run = {fast.id: [item("alpha")], slow.id: [item("beta")]}
+    monkeypatch.setattr(sink, "connect", lambda write: (None, None))
+    monkeypatch.setattr(sink, "list_runs", lambda client, dataset: sink.Listing((fast, slow)))
+    monkeypatch.setattr(sink, "experiment_items", lambda client, experiment_id, fields: iter(by_run[experiment_id]))
+    monkeypatch.setattr(sink, "media_bytes", lambda client, reference: _zip_of({"trial/trajectory.json": "x"}))
+    assert main(["show", "gh-1", "--evidence", str(tmp_path), "--task", "beta"]) == OK
+    assert (tmp_path / "agent-slow" / "beta@v1" / "trial" / "trajectory.json").exists()
+    assert not (tmp_path / "agent-fast").exists()
+
+
 def test_show_evidence_names_a_task_the_run_lacks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
