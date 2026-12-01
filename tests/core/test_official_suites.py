@@ -138,6 +138,7 @@ async def test_grade_sends_any_browser_evidence_to_the_upstream_judge(monkeypatc
             python=task.path / "python",
             base_url="https://judge.invalid/v1",
             api_key="test",
+            routing={"provider": {"require_parameters": True}},
         ),
     )
     graded = await official._grade(official.MIND2WEB_SPEC, request)
@@ -152,7 +153,8 @@ async def test_grade_sends_any_browser_evidence_to_the_upstream_judge(monkeypatc
     # The bridge sends the judge the reply budget and sampling Parallax's own judge pins for that model.
     assert seen["max_tokens"] == judging.FALLBACK_MAX_TOKENS
     assert seen["sampling"] == judging.FALLBACK_SAMPLING.get("configured/model", {})
-    assert seen["routing"] == JudgeConfig(base_url="https://judge.invalid/v1", api_key="test").routing()
+    assert seen["routing"] == {"provider": {"require_parameters": True}}
+    assert graded.judge_identity and 'routing-{"provider":{"require_parameters":true}}' in graded.judge_identity
     assert seen["task"] == "Complete the task"
     assert seen["screenshots"] == ["iVBORw=="]
     assert seen["actions"]
@@ -280,7 +282,7 @@ async def test_a_bridge_that_fails_leaves_the_judge_cost_unknown(monkeypatch):
         official,
         "_config",
         lambda _request, _spec: official._Config(
-            root=task.path, python=task.path / "python", base_url="https://judge.invalid/v1", api_key="test"
+            root=task.path, python=task.path / "python", base_url="https://judge.invalid/v1", api_key="test", routing={}
         ),
     )
     graded = await official._grade(official.MIND2WEB_SPEC, request)
@@ -449,6 +451,31 @@ def test_a_mind2web_judge_reply_cut_short_is_an_error_not_a_fail(monkeypatch, tm
     _webjudge(monkeypatch, "length")
     with pytest.raises(RuntimeError, match="no complete response"):
         official_bridge._judge_mind2web(_mind2web_request(tmp_path))
+
+
+def test_a_mind2web_judge_identity_names_its_routing():
+    # Verdicts served by differently pinned hosts are different judges and must not pool.
+    pinned = JudgeConfig(base_url="https://openrouter.ai/api/v1", api_key="k", providers=("deepinfra",)).routing()
+    unpinned = JudgeConfig(base_url="https://openrouter.ai/api/v1", api_key="k").routing()
+    model = "deepseek/deepseek-v4.1-flash-1017"
+    assert official._identity(official.MIND2WEB_SPEC, model, pinned) != official._identity(
+        official.MIND2WEB_SPEC, model, unpinned
+    )
+
+
+def test_the_environment_judge_keeps_its_provider_pin_and_an_unroutable_pin_is_unavailable(monkeypatch, tmp_path):
+    python = tmp_path / "python"
+    python.touch()
+    monkeypatch.setenv("PARALLAX_OFFICIAL_UPSTREAM_ROOT", str(tmp_path))
+    monkeypatch.setenv("PARALLAX_OFFICIAL_JUDGE_PYTHON", str(python))
+    monkeypatch.setenv("PARALLAX_JUDGE_API_KEY", "k")
+    monkeypatch.setenv("PARALLAX_JUDGE_BASE_URL", "https://openrouter.ai/api/v1")
+    monkeypatch.setenv("PARALLAX_JUDGE_PROVIDERS", "deepinfra")
+    req = SimpleNamespace(judge_config=None)
+    assert official._config(req, official.MIND2WEB_SPEC).routing["provider"]["only"] == ["deepinfra"]
+    monkeypatch.setenv("PARALLAX_JUDGE_BASE_URL", "https://judge.invalid/v1")
+    with pytest.raises(official.OfficialSuiteError):
+        official._config(req, official.MIND2WEB_SPEC)
 
 
 def test_a_mind2web_judge_identity_names_its_reply_budget_and_sampling():

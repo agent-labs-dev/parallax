@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field, JsonValue, model_validator
 
 from parallax.browser_evidence import BrowserEvidence, reported
 from parallax.extensions import GradeRequest, GradingPolicy, TaskExtension
-from parallax.judge import JudgeConfig, MissingEvidence
+from parallax.judge import OPENROUTER_BASE_URL, JudgeConfig, JudgeConfigError, MissingEvidence, providers_from_env
 from parallax.judging import FALLBACK_MAX_TOKENS, FALLBACK_SAMPLING, Decision, FallbackCall, JudgePolicy, Judgment
 from parallax.models import (
     Area,
@@ -224,6 +224,7 @@ class _Config(Model):
     python: Path
     base_url: str
     api_key: str
+    routing: JsonObject  # the request fields that route the judge, from `JudgeConfig.routing`
 
 
 def cache_root() -> Path:
@@ -490,14 +491,23 @@ def _config(req: GradeRequest, spec: SuiteSpec) -> _Config:
         os.environ.get(f"PARALLAX_OFFICIAL_{name}_JUDGE_PYTHON")
         or os.environ.get("PARALLAX_OFFICIAL_JUDGE_PYTHON", root / ".venv" / "bin" / "python")
     )
-    config = req.judge_config
-    base_url = config.base_url if config is not None else os.environ.get("PARALLAX_JUDGE_BASE_URL", "")
-    api_key = config.api_key if config is not None else os.environ.get("PARALLAX_JUDGE_API_KEY", "")
+    config = req.judge_config or JudgeConfig(
+        base_url=os.environ.get("PARALLAX_JUDGE_BASE_URL", ""),
+        api_key=os.environ.get("PARALLAX_JUDGE_API_KEY", ""),
+        providers=providers_from_env(),
+    )
+    base_url, api_key = config.base_url, config.api_key
     if not root.is_dir() or not python.is_file() or not base_url or not api_key:
         raise OfficialSuiteError("official judge checkout, interpreter, endpoint and key must be configured")
+    try:
+        routing = config.routing()
+    except JudgeConfigError as exc:
+        raise OfficialSuiteError(str(exc)) from exc
     # Absolute but not resolved: a virtual environment's `python` is a symlink to its base interpreter, and only
     # launched through the link does it find the environment's `pyvenv.cfg` and the judge's installed packages.
-    return _Config(root=root, python=python.expanduser().absolute(), base_url=base_url, api_key=api_key)
+    return _Config(
+        root=root, python=python.expanduser().absolute(), base_url=base_url, api_key=api_key, routing=routing
+    )
 
 
 def _model(req: GradeRequest, spec: SuiteSpec) -> str:
@@ -511,18 +521,30 @@ def _model(req: GradeRequest, spec: SuiteSpec) -> str:
     raise OfficialSuiteError("Online-Mind2Web requires a configured judge model")
 
 
-def _identity(spec: SuiteSpec, model: str) -> str:
+def _identity(spec: SuiteSpec, model: str, routing: JsonValue | None = None) -> str:
     identity = f"{spec.policy}:{spec.source}:judge-{spec.upstream_commit}:model-{model}"
     if spec is MIND2WEB_SPEC:
         # Graded under upstream's 512-token reply cap, a reasoning judge failed trials it passes with the full budget:
         # the two are different judges, and their verdicts must not pool into one score.
         sampling = json.dumps(FALLBACK_SAMPLING.get(model, {}), sort_keys=True, separators=(",", ":"))
         identity += f":max-tokens-{FALLBACK_MAX_TOKENS}:sampling-{sampling}"
+        if routing is not None:
+            # Which hosts may serve the judge decides what it answers, so differently routed verdicts must not pool.
+            identity += ":routing-" + json.dumps(routing, sort_keys=True, separators=(",", ":"))
     return identity
 
 
 def _policy_identity(spec: SuiteSpec) -> str:
-    return _identity(spec, spec.judge_model or os.environ.get("PARALLAX_OFFICIAL_ONLINE_JUDGE_MODEL", "unconfigured"))
+    model = spec.judge_model or os.environ.get("PARALLAX_OFFICIAL_ONLINE_JUDGE_MODEL", "unconfigured")
+    gateway = JudgeConfig(
+        base_url=os.environ.get("PARALLAX_JUDGE_BASE_URL") or OPENROUTER_BASE_URL,
+        api_key="",
+        providers=providers_from_env(),
+    )
+    try:
+        return _identity(spec, model, gateway.routing())
+    except JudgeConfigError:
+        return _identity(spec, model)
 
 
 def _checks(_task: Task) -> tuple[Check, ...]:
@@ -599,9 +621,7 @@ def _request(spec: SuiteSpec, req: GradeRequest, evidence: Any, artifact: Path) 
         payload["max_tokens"] = FALLBACK_MAX_TOKENS
         payload["sampling"] = FALLBACK_SAMPLING.get(model, {})
         # The routing Parallax's own judge sends, so a gateway serves only hosts that honour every field above.
-        judge = _config(req, spec)
-        gateway = req.judge_config or JudgeConfig(base_url=judge.base_url, api_key=judge.api_key)
-        payload["routing"] = gateway.routing()
+        payload["routing"] = _config(req, spec).routing
     return payload
 
 
@@ -675,7 +695,7 @@ def _judgment(
     )
     return Judgment(
         policy=spec.policy,
-        identity=_identity(spec, model),
+        identity=_identity(spec, model, payload.get("routing")),
         state_sha256=hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest(),
         questions=UPSTREAM_QUESTIONS,
         decisions=decisions,
@@ -709,7 +729,7 @@ async def _upstream(spec: SuiteSpec, req: GradeRequest, evidence: BrowserEvidenc
     detail = f"upstream judge score={score:.6g}; model={model}; revision={spec.upstream_commit}"
     return Graded(
         checks=tuple(_result(checks[0], bool(result["passed"]), detail) for _ in checks),
-        judge_identity=_identity(spec, model),
+        judge_identity=_identity(spec, model, payload.get("routing")),
         score=score,
         judgments=judgments,
         unpriced_calls=unpriced,
