@@ -1,8 +1,8 @@
-"""JSON-line worker for browser-use 1.x in Browser Use's fast gateway configuration.
+"""JSON-line worker for browser-use 1.x with an OpenRouter model, in accessibility-tree mode.
 
-The model is fixed by the arm, not the trial: GPT-6 Luna through OpenRouter at
-low reasoning effort, run in browser-use's accessibility-tree mode. OpenRouter serves it
-under the OpenAI-compatible id `openai/gpt-6-luna`, and `ChatOpenAI` with a
+The arm names the model and its reasoning effort. `browser-use-1-luna` is Browser Use's own fast gateway
+configuration: GPT-6 Luna through OpenRouter at low reasoning effort; `browser-use-1` runs the trial's model at its
+own default effort. `ChatOpenAI` with a
 non-OpenAI `base_url` sends chat completions with `reasoning_effort` as-is, so
 the effort goes on the model, not `Agent(reasoning=...)`, which such servers do
 not receive. Parallax judges every run itself, so browser-use's own judge,
@@ -45,13 +45,20 @@ async def run(request: dict[str, object]) -> None:
         agent_mode = next(m for m in importlib.import_module("browser_use.repl.session").MODES if m != "default")
         key = os.environ.get("OPENROUTER_API_KEY")
         if not key:
-            raise RuntimeError("browser-use-1-luna needs OPENROUTER_API_KEY for its model")
+            raise RuntimeError("a browser-use 1.x worker needs OPENROUTER_API_KEY for its model")
         # The host's limit for this turn, so a browser whose stop is missed stops itself (cloud.browser_minutes).
         browser = browser_type(cdp_url=request["cdp_url"], keep_alive=True)
         started = time.monotonic()
         await browser.start()
         emit({"event": "ready", "open_seconds": time.monotonic() - started})
-        llm = chat_openai(MODEL, base_url=OPENROUTER_BASE_URL, api_key=key, reasoning_effort="low")
+        # The arm names the model and its effort; an effort of None sends none, so the model runs at its own default.
+        effort = request.get("reasoning_effort")
+        llm = chat_openai(
+            request["model"],
+            base_url=OPENROUTER_BASE_URL,
+            api_key=key,
+            **({"reasoning_effort": effort} if effort else {}),
+        )
         sensitive = request.get("sensitive_data")
         schema = request.get("answer_schema")
         agent = agent_type(

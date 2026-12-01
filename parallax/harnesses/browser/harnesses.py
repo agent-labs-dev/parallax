@@ -1102,7 +1102,8 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
 
     pin = "browser-use-1"
     worker_file = luna_worker.__file__
-    fixed_model = luna_worker.MODEL
+    fixed_model: str | None = luna_worker.MODEL
+    reasoning_effort: str | None = "low"
 
     async def version(self, box: Any) -> str:
         """The runtime check, plus the model key the worker cannot run without: `credential_env` is any-of and
@@ -1124,11 +1125,12 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
             request["sensitive_data"] = dict(self._secret_values)
         # The schema the judge is shown is the schema the agent answers to.
         request["answer_schema"] = self._answer_schema
+        request["reasoning_effort"] = self.reasoning_effort
         self._details.update(
             {
-                "agent_model": luna_worker.MODEL,
+                "agent_model": request["model"],
                 "model_base_url": luna_worker.OPENROUTER_BASE_URL,
-                "reasoning_effort": "low",
+                "reasoning_effort": self.reasoning_effort,
                 "mode": "accessibility-tree",
                 "judge": False,
             }
@@ -1199,6 +1201,24 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
         )
         result["cost_lines"] = [*model, *browser.cost]
         return result
+
+
+class BrowserHarnessBrowserUse1(BrowserHarnessLuna):
+    """browser-use 1.x driven by the trial's own model, an OpenRouter id (`--model meta/muse-ember`), at that model's
+    default reasoning effort: the open-source harness as a product would run it on its own model rather than Browser
+    Use's. Everything else (browser, accessibility-tree mode, judge off, scoped secrets) is `browser-use-1-luna`'s."""
+
+    info = _info(
+        "browser-use-1",
+        source_url="https://github.com/browser-use/browser-use",
+        pins_model=True,
+        credentials=True,
+        credential_env=("BROWSER_USE_API_KEY",),
+        install="pip install --no-cache-dir 'browser-use==1.0.8'",
+    )
+
+    fixed_model = None
+    reasoning_effort = None
 
 
 class BrowserHarnessRunner(BrowserHarness):
