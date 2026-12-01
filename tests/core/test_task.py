@@ -6,7 +6,7 @@ from pathlib import Path
 
 import parallax.task as task_module
 import pytest
-from parallax.models import ApprovalDecision, Area, Capability, Desktop, DesktopApp, Maturity, RunOrigin
+from parallax.models import ApprovalDecision, Area, Capability, Desktop, DesktopApp, Maturity, RunOrigin, StepsCheck
 from parallax.task import (
     SelectError,
     TaskError,
@@ -240,6 +240,13 @@ def lint_after(tmp_path: Path, rel: str, old: str, new: str, name: str = "mini-m
 def test_lint_reports_planted_problem(tmp_path: Path, rel: str, old: str, new: str, expected: str) -> None:
     problems = lint_after(tmp_path, rel, old, new)
     assert any(expected in p for p in problems), problems
+
+
+def test_lint_rejects_a_task_gated_only_by_steps(tmp_path: Path) -> None:
+    task = load_task(copy_task(tmp_path, "mini-mail"))
+    steps = StepsCheck(id="s", kind="steps", mode="wrong_output", tool="search")
+    only = task.model_copy(update={"checks": task.checks.model_copy(update={"checks": (steps,)})})
+    assert any("other than `steps`" in p for p in lint(only))
 
 
 def test_lint_requires_multi_turn_for_continued_steps(tmp_path: Path) -> None:

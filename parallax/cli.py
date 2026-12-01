@@ -24,6 +24,8 @@ from parallax.track.projection import DEFAULT_DATASET
 from parallax.track.sink import LANGFUSE_ERRORS, TrackError
 
 if TYPE_CHECKING:
+    from langfuse import Langfuse
+
     from parallax.track.compare import RunRecord
 
 OK, FAILED, USAGE, ENVIRONMENT = 0, 1, 2, 3
@@ -177,6 +179,10 @@ def cmd_upload(a: argparse.Namespace) -> int:
 def cmd_show(a: argparse.Namespace) -> int:
     from parallax.track.sink import connect, find_runs, list_runs, load_tasks
 
+    if a.evidence is not None and a.run is None:
+        raise UsageError("--evidence needs a RUN: `parallax show RUN --evidence DIR`")
+    if a.task is not None and a.evidence is None:
+        raise UsageError("--task selects what --evidence unpacks: `parallax show RUN --evidence DIR --task ID`")
     client, _ = connect(write=False)
     listing = list_runs(client, a.dataset)
     if a.run is None:
@@ -186,13 +192,44 @@ def cmd_show(a: argparse.Namespace) -> int:
         if note := listing.skipped_note():
             print(note)
         return OK
+    unpacked = 0
     for run in find_runs(listing.runs, a.run):
+        if a.evidence is not None:
+            unpacked += download_evidence(client, run, a.evidence, a.task)
+            continue
         loaded = load_tasks(client, run)
         print(f"{run.name}  ({run.id})")
         for key, task in sorted(loaded.tasks.items()):
             cost = "unknown" if task.cost_usd is None else f"{task.cost_usd:.4f} USD"
             print(f"  {key:40} {' '.join(f'{v:.0f}' for v in task.verdicts) or 'no valid repeat':12} {cost}")
+    if a.evidence is not None and not unpacked:
+        raise TrackError(f"no task {a.task!r} in {a.run}; `parallax show {a.run}` lists them")
     return OK
+
+
+def download_evidence(client: Langfuse, run: RunRecord, out: Path, only: str | None) -> int:
+    """Unpack each task's uploaded evidence zip into `out/<row>/<task>@v<N>/`; `parallax run` deletes its local run
+    folder once Langfuse holds it, so this is the only way back to a trial's trajectory, logs and ledger."""
+    from parallax.track.projection import ItemInput
+    from parallax.track.report import extract_evidence
+    from parallax.track.sink import EVIDENCE, decode, experiment_items, media_bytes
+
+    found = 0
+    for item in experiment_items(client, run.id, "core,io"):
+        task = ItemInput.model_validate(decode(item.input))
+        if only is not None and only != task.task_id:
+            continue
+        output = decode(item.output)
+        content = media_bytes(client, output.get(EVIDENCE) if isinstance(output, dict) else None)
+        if content is None:
+            raise TrackError(f"{run.name}/{task.task_id}: Langfuse holds no evidence zip for this task")
+        dest = out / run.row.replace("|", "-") / f"{task.task_id}@v{task.task_version}"
+        if not dest.resolve().is_relative_to(out.resolve()):
+            raise TrackError(f"{run.name}/{task.task_id}: evidence destination {dest} resolves outside {out}")
+        extract_evidence(content, dest)
+        print(dest)
+        found += 1
+    return found
 
 
 def cmd_report(a: argparse.Namespace) -> int:
@@ -422,6 +459,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("show", help="recorded runs, newest first, or one run task by task")
     p.add_argument("run", nargs="?", help="run id or experiment name")
     p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--task", help="with --evidence, only this task id")
+    p.add_argument(
+        "--evidence", type=Path, metavar="DIR",
+        help="unpack each task's uploaded evidence (trajectory, logs, ledger) of RUN into DIR instead of listing it",
+    )  # fmt: skip
     add_dataset(p)
     p.set_defaults(func=cmd_show)
 

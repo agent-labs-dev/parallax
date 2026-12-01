@@ -27,6 +27,7 @@ from parallax.models import (
     Mutation,
     MutationExpect,
     ScriptedCall,
+    StepsCheck,
     Task,
     Verdict,
     WorldCall,
@@ -315,7 +316,16 @@ def verdict_problem(control: str, run: TrialRun, want: Verdict) -> list[str]:
     return [f"{control} {r.verdict.value} (want {want.value}): {reason}"]
 
 
+def without_steps(task: Task) -> Task:
+    """The task as a control sees it: a control has no product harness, so it reports no steps for a `steps` check to read."""
+    kept = tuple(c for c in task.checks.checks if not isinstance(c, StepsCheck))
+    return task.model_copy(update={"checks": task.checks.model_copy(update={"checks": kept})})
+
+
 async def check_task(session: Session, task: Task, plans: dict[str, HarnessPlan], isolation: Isolation) -> TaskControls:
+    authored = task
+    task = without_steps(task)
+
     def trial(name: str) -> TrialPlan:
         return TrialPlan(task=task, harness=plans[name], model=None, repeat=0, key=f"check-{task.id}-{name}")
 
@@ -347,7 +357,7 @@ async def check_task(session: Session, task: Task, plans: dict[str, HarnessPlan]
     elif task.mutations.mutations:
         problems.append("mutants not evaluated: they apply to a passing oracle's evidence")
     return TaskControls(
-        task_id=task.id, lint=tuple(lint(task)), oracle=oracle.result.verdict, null_claim=claim.result.verdict,
+        task_id=task.id, lint=tuple(lint(authored)), oracle=oracle.result.verdict, null_claim=claim.result.verdict,
         null_refuse=refuse.result.verdict, problems=tuple(problems), mutants=tuple(mutants),
         collateral_missing=collateral_missing,
     )  # fmt: skip

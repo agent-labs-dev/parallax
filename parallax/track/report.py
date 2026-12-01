@@ -16,6 +16,7 @@ import zipfile
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from parallax.models import Verdict
 from parallax.track.compare import RunRecord
@@ -52,6 +53,12 @@ def evidence_reasons(zip_bytes: bytes) -> dict[str, str]:
         lines = archive.read(RESULTS).decode().splitlines()
     reasons = (json.loads(line).get("invalid_reason") for line in lines if line.strip())
     return {hashlib.sha256(r.encode()).hexdigest(): r for r in reasons if r}
+
+
+def extract_evidence(zip_bytes: bytes, dest: Path) -> None:
+    """Unpack an item's evidence zip (its trials' trajectories, logs and ledgers) into `dest`."""
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as archive:
+        archive.extractall(dest)  # zipfile drops absolute and `..` path parts itself
 
 
 def cell(text: str) -> str:

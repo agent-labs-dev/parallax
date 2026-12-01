@@ -6,15 +6,20 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `parallax show RUN --evidence DIR` unpacks each task's uploaded evidence (trajectory, harness log, ledger) from Langfuse, `--task ID` for one task. `parallax run` deletes its local run folder once the upload is verified, so a trial that passes but costs far more than its baseline can now be inspected.
+- A `steps` check grades the tools the agent runs itself (a product's own builtins that never reach the world call log) from the harness's reported steps, with the same `tool`, `count`, `before_turn` and `after_turn` fields as `calls`.
+
+### Fixed
+
+- A cloud browser created without a CDP URL is stopped, and one whose DevTools discovery fails has its cost settled and recorded with the failed attempt. It was stopped and its charge dropped, so an arm that failed discovery more often showed less cost than it spent.
+
 ## [2.0.0.dev64] - 2026-12-01
 
 ### Security
 
 - Command checks under `--isolation remote` run in the network-less verify container, as under docker, instead of as a subprocess of the runner's OS user. Agent-written code in a snapshot (a `conftest.py`) could read the runner's credential files. Without a docker daemon each check reports the missing docker as its error and runs nothing.
-
-### Fixed
-
-- A cloud browser created without a CDP URL is stopped, and one whose DevTools discovery fails has its cost settled and recorded with the failed attempt. It was stopped and its charge dropped, so an arm that failed discovery more often showed less cost than it spent.
 
 ## [2.0.0.dev63] - 2026-11-26
 

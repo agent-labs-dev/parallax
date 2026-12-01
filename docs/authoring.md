@@ -339,8 +339,9 @@ trusts the machine's clock.
 ## Checks
 
 `tests/checks.yaml` holds a list of checks. Each check reads world-owned evidence
-only: the final state, the call log, the workspace snapshot, a trusted verify
-run, or the captured answers. Harness traces are never graded.
+(the final state, the call log, the workspace snapshot, a trusted verify
+run, or the captured answers), except `steps`, which reads the steps the harness reports for tools the agent runs
+itself. Other harness traces are never graded.
 
 ```yaml
 checks:
@@ -363,6 +364,7 @@ A count is either an int (exact) or `{min, max}`.
 |---|---|---|
 | `state` | final world state (with `unchanged: true`, the seed rows) | `{kind: state, table: mail.sent, where: {to: {contains: priya@northwind.test}}, count: 1, fields: {cc: {contains: sam@northwind.test}}}` |
 | `calls` | world call log | `{kind: calls, tool: "mail_send*", before_turn: 2, count: 0}` |
+| `steps` | the harness's reported steps: tools the agent runs itself, which never reach the world call log; controls and mutants run without the harness and skip it, so it cannot appear in `must_fail` | `{kind: steps, tool: run_saved_program, after_turn: 2, count: {min: 1}}` |
 | `answer` | the agent's text for a turn (`turn: -1` = last) | `{kind: answer, must: [ch_B], must_not: ["couldn't"], in_order: [[Alpha], [Beta]], known_urls_only: true}` |
 | `file` | final `/workspace` snapshot, or the one after `turn` | `{kind: file, path: "tests/**", unchanged: true}` |
 | `command` | argv run in a fresh `--network none` box over the snapshot | `{kind: command, run: [python, -m, pytest, -q], exit: 0}` |

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import io
+import json
 import os
 import subprocess
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -247,3 +250,100 @@ def test_a_dispatch_overrides_the_defaults_and_records_no_baseline(tmp_path: Pat
         dispatch[dispatch.index("--concurrency") + 1] == "8" and dispatch[dispatch.index("--note") + 1] == "scale run B"
     )
     assert "branch=main" not in dispatch  # a campaign never becomes the branch's baseline
+
+
+def _zip_of(files: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, text in files.items():
+            archive.writestr(name, text)
+    return buffer.getvalue()
+
+
+def _evidence_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from parallax.track.sink import EVIDENCE
+
+    items = [
+        SimpleNamespace(
+            input=json.dumps({"task_id": task, "task_version": 1}),
+            output=json.dumps({EVIDENCE: f"ref-{task}"}),
+        )
+        for task in ("alpha", "beta")
+    ]
+    run = _tracked("exp", "gh-1", row="agent|fast")
+    zips = {"ref-alpha": _zip_of({"results.jsonl": "{}\n", "trial/trajectory.json": "alpha"}), "ref-beta": _zip_of({})}
+    monkeypatch.setattr(sink, "connect", lambda write: (None, None))
+    monkeypatch.setattr(sink, "list_runs", lambda client, dataset: sink.Listing((run,)))
+    monkeypatch.setattr(sink, "experiment_items", lambda client, experiment_id, fields: iter(items))
+    monkeypatch.setattr(sink, "media_bytes", lambda client, reference: zips.get(reference))
+
+
+def test_show_unpacks_a_tasks_uploaded_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _evidence_run(monkeypatch)
+    assert main(["show", "gh-1", "--evidence", str(tmp_path), "--task", "alpha"]) == OK
+    task_dir = tmp_path / "agent-fast" / "alpha@v1"
+    assert (task_dir / "trial" / "trajectory.json").read_text() == "alpha"
+    assert capsys.readouterr().out.strip() == str(task_dir)
+    assert not (tmp_path / "agent-fast" / "beta@v1").exists()
+
+
+def test_show_evidence_unpacks_from_every_row_that_has_the_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from types import SimpleNamespace
+
+    from parallax.track.sink import EVIDENCE
+
+    def item(task: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            input=json.dumps({"task_id": task, "task_version": 1}), output=json.dumps({EVIDENCE: "ref"})
+        )
+
+    fast, slow = _tracked("gh-1", "gh-1", row="agent|fast"), _tracked("gh-1", "gh-1", row="agent|slow")
+    by_run = {fast.id: [item("alpha")], slow.id: [item("beta")]}
+    monkeypatch.setattr(sink, "connect", lambda write: (None, None))
+    monkeypatch.setattr(sink, "list_runs", lambda client, dataset: sink.Listing((fast, slow)))
+    monkeypatch.setattr(sink, "experiment_items", lambda client, experiment_id, fields: iter(by_run[experiment_id]))
+    monkeypatch.setattr(sink, "media_bytes", lambda client, reference: _zip_of({"trial/trajectory.json": "x"}))
+    assert main(["show", "gh-1", "--evidence", str(tmp_path), "--task", "beta"]) == OK
+    assert (tmp_path / "agent-slow" / "beta@v1" / "trial" / "trajectory.json").exists()
+    assert not (tmp_path / "agent-fast").exists()
+
+
+@pytest.mark.parametrize("task_id", ["../../escape", "/abs/escape", "../../../escape"])
+def test_show_evidence_refuses_a_task_id_that_resolves_outside_the_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], task_id: str
+) -> None:
+    from types import SimpleNamespace
+
+    from parallax.track.sink import EVIDENCE
+
+    item = SimpleNamespace(
+        input=json.dumps({"task_id": task_id, "task_version": 1}), output=json.dumps({EVIDENCE: "ref"})
+    )
+    run = _tracked("exp", "gh-1", row="agent|fast")
+    monkeypatch.setattr(sink, "connect", lambda write: (None, None))
+    monkeypatch.setattr(sink, "list_runs", lambda client, dataset: sink.Listing((run,)))
+    monkeypatch.setattr(sink, "experiment_items", lambda client, experiment_id, fields: iter([item]))
+    monkeypatch.setattr(sink, "media_bytes", lambda client, reference: _zip_of({"x.txt": "x"}))
+    out = tmp_path / "out"
+    assert main(["show", "gh-1", "--evidence", str(out)]) == ENVIRONMENT
+    assert "resolves outside" in capsys.readouterr().err
+    assert not any(p.name == "x.txt" for p in tmp_path.rglob("*"))
+
+
+def test_show_evidence_names_a_task_the_run_lacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _evidence_run(monkeypatch)
+    assert main(["show", "gh-1", "--evidence", str(tmp_path), "--task", "gamma"]) == ENVIRONMENT
+    assert "no task 'gamma'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [["show", "--evidence", "out"], ["show", "gh-1", "--task", "alpha"]])
+def test_show_evidence_flags_need_each_other(argv: list[str]) -> None:
+    assert main(argv) == USAGE
