@@ -12,6 +12,10 @@ All notable changes to Parallax are recorded here. The format follows
 
 - Command checks under `--isolation remote` run in the network-less verify container, as under docker, instead of as a subprocess of the runner's OS user. Agent-written code in a snapshot (a `conftest.py`) could read the runner's credential files. Without a docker daemon each check reports the missing docker as its error and runs nothing.
 
+### Fixed
+
+- A cloud browser created without a CDP URL is stopped, and one whose DevTools discovery fails has its cost settled and recorded with the failed attempt. It was stopped and its charge dropped, so an arm that failed discovery more often showed less cost than it spent.
+
 ## [2.0.0.dev63] - 2026-11-26
 
 ### Fixed
