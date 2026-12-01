@@ -40,8 +40,6 @@ class FakeResult:
     status = "completed"
     error: str | None = None
     structured_output: Any = None
-    usage = {"input": 10, "output": 3, "cache_read": 0, "cache_write": 0, "requests": 1}
-    cost_usd = 0.012
 
     def __init__(self, messages: list[Any]) -> None:
         self.messages = messages
@@ -104,6 +102,10 @@ def fake_browser_use(monkeypatch: pytest.MonkeyPatch, result: FakeResult | None 
     return seen
 
 
+# What the host sends every worker: the arm's model and effort, and the relay its model calls go through.
+MODEL = {"model": "openai/gpt-6-luna", "reasoning_effort": "low", "model_base_url": "http://127.0.0.1:9/api/v1"}
+
+
 async def test_the_worker_runs_the_luna_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = fake_browser_use(monkeypatch)
     monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
@@ -118,12 +120,13 @@ async def test_the_worker_runs_the_luna_configuration(monkeypatch: pytest.Monkey
             "timeout": 240.0,
             "sensitive_data": {"shop_password": "correct-horse"},
             "answer_schema": {"type": "object"},
+            **MODEL,
         }
     )
 
     assert seen["llm"] == {
         "model": "openai/gpt-6-luna",
-        "base_url": "https://openrouter.ai/api/v1",
+        "base_url": "http://127.0.0.1:9/api/v1",
         "api_key": "or-key",
         "reasoning_effort": "low",
     }
@@ -143,8 +146,6 @@ async def test_the_worker_runs_the_luna_configuration(monkeypatch: pytest.Monkey
     assert result["answer"] == "the answer"
     assert result["successful"] is True
     assert result["actual_models"] == ["openai/gpt-6-luna"]
-    assert result["usage"] == [{**FakeResult.usage, "model": "openai/gpt-6-luna"}]
-    assert result["cost_lines"] == [{"component": "model", "dollars": 0.012}]
     assert result["step_log"] == [{"tool": "python", "args": {"code": "pass"}, "output": "ok", "ok": True}]
     assert stopped == {"event": "stopped", "stopped": True}
 
@@ -175,7 +176,7 @@ async def test_the_worker_answers_with_the_structured_output_when_there_is_one(m
     monkeypatch.setattr(luna_worker, "emit", emitted.append)
 
     await luna_worker.run(
-        {"goal": "g", "cdp_url": "wss://cdp.test", "timeout": 5.0, "answer_schema": {"type": "object"}}
+        {"goal": "g", "cdp_url": "wss://cdp.test", "timeout": 5.0, "answer_schema": {"type": "object"}, **MODEL}
     )
 
     assert emitted[1]["answer"] == {"version": "1.2"}
@@ -190,12 +191,12 @@ async def test_the_worker_reports_a_transient_model_failure_as_unavailable(monke
     emitted: list[dict[str, object]] = []
     monkeypatch.setattr(luna_worker, "emit", emitted.append)
 
-    await luna_worker.run({"goal": "g", "cdp_url": "wss://cdp.test", "timeout": 5.0})
+    await luna_worker.run({"goal": "g", "cdp_url": "wss://cdp.test", "timeout": 5.0, **MODEL})
     other = FakeResult([])
     other.status, other.error = "error", "ValueError: bad cell"
     fake_browser_use(monkeypatch, other)
     monkeypatch.setattr(sys, "stdin", io.StringIO("{}\n"))
-    await luna_worker.run({"goal": "g", "cdp_url": "wss://cdp.test", "timeout": 5.0})
+    await luna_worker.run({"goal": "g", "cdp_url": "wss://cdp.test", "timeout": 5.0, **MODEL})
 
     assert [e["status"] for e in emitted if e["event"] == "result"] == ["unavailable", "error"]
 
@@ -213,7 +214,7 @@ async def test_the_worker_still_answers_when_the_daemon_stalls_reading_the_page(
     emitted: list[dict[str, object]] = []
     monkeypatch.setattr(luna_worker, "emit", emitted.append)
 
-    await luna_worker.run({"goal": "g", "cdp_url": "wss://cdp.test", "timeout": 5.0})
+    await luna_worker.run({"goal": "g", "cdp_url": "wss://cdp.test", "timeout": 5.0, **MODEL})
 
     assert emitted[1]["url"] is None
     assert emitted[1]["answer"] == "the answer"

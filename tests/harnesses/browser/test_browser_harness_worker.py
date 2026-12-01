@@ -40,6 +40,17 @@ def test_a_messages_stream_counts_cached_input_and_is_billed_what_openrouter_rep
     assert (bill.input, bill.output, bill.served) == (11, 14, "anthropic/claude-haiku-5.5")
 
 
+def test_a_chat_completions_stream_counts_reasoning_and_is_billed_what_openrouter_reports() -> None:
+    bill = billed((FIXTURES / "openrouter-chat.sse").read_bytes(), "meta/muse-ember", Wire.CHAT_COMPLETIONS)
+    assert (bill.cost_usd, bill.input, bill.output, bill.reasoning, bill.served) == (
+        9.4e-06,
+        14,
+        16,
+        14,
+        "meta/muse-ember",
+    )
+
+
 def test_a_generation_without_a_reported_cost_is_unpriced() -> None:
     bill = billed(b'{"usage":{"input_tokens":5,"output_tokens":1}}', "m", Wire.RESPONSES)
     assert bill.cost_usd is None
@@ -69,6 +80,7 @@ def test_claude_code_events_give_the_answer_and_each_tool_call_with_its_result()
     [
         ("/api/v1/responses", "openrouter-responses.sse", Wire.RESPONSES),
         ("/api/v1/messages", "openrouter-messages.sse", Wire.MESSAGES),
+        ("/api/v1/chat/completions", "openrouter-chat.sse", Wire.CHAT_COMPLETIONS),
     ],
 )
 async def test_the_relay_streams_a_generation_through_unchanged_and_keeps_its_bill(

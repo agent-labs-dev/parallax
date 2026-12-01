@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict
 
 from parallax.harnesses.base import HarnessError, config_hash
 from parallax.harnesses.browser import luna_worker, oss_worker
-from parallax.harnesses.browser.browser_harness_worker import Agent
+from parallax.harnesses.browser.browser_harness_worker import Agent, Relay
 from parallax.harnesses.browser.clock import SESSION_INCLUDED, AttemptClock
 from parallax.harnesses.browser.cloud import (
     _failure,
@@ -1144,10 +1144,12 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
         over CDP and stops itself at the time the turn has left, so a run at its limit still reports its cost."""
         toolchain_request = self._worker_request(turn)
         browser = None
+        relay = Relay()
         result: dict[str, Any] = {}
         began = time.monotonic()
         try:
             async with (
+                relay.serving() as relay_url,
                 httpx.AsyncClient() as http,
                 cloud_browser(
                     http,
@@ -1166,6 +1168,8 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
                 left = self.seconds_left()
                 request = toolchain_request | {
                     "cdp_url": browser.cdp_url,
+                    # The worker's model calls go through the relay, which keeps what OpenRouter billed for each.
+                    "model_base_url": f"{relay_url}/api/v1",
                     "timeout": 86_400.0 if left is None else max(1.0, left - min(AGENT_RETURN_SECONDS, left / 2)),
                 }
                 worker = JsonWorker(
@@ -1177,8 +1181,9 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
                     self._agent_started(setup + (ready.get("open_seconds") or 0.0))
                     result = await worker.receive("result")
                     self._agent_finished()
+                    result["usage"], result["cost_lines"] = relay.report()
                     # Kept now, so a turn cancelled while the final page is read or the browser settles keeps it.
-                    self._record_costs(_mapping_list(result.get("cost_lines")))
+                    self._record_costs(result["cost_lines"])
                     result["ready"] = True
                     result["open_seconds"] = browser.open_seconds
                     result["final_page"] = await self.observe(browser.cdp_url, url=result.get("url"))
@@ -1190,16 +1195,11 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
             if browser is not None:
                 lines = list(browser.cost)
                 if self._turn_spending and "cost_lines" not in result:
-                    # The agent ran but never reported its model spend: that is unknown, not free, and the browser's
-                    # charges alone must not stand for the trial's whole cost.
-                    lines.append({"component": "model", "dollars": None})
+                    # What the relay saw billed; with no generation through it, the model spend is unknown, not free.
+                    lines.extend(relay.report()[1])
                 self._record_costs(lines)
             raise
-        # A worker that failed reports no cost: its model spend is unknown, not free.
-        model = (
-            _mapping_list(result["cost_lines"]) if "cost_lines" in result else [{"component": "model", "dollars": None}]
-        )
-        result["cost_lines"] = [*model, *browser.cost]
+        result["cost_lines"] = [*result["cost_lines"], *browser.cost]
         return result
 
 

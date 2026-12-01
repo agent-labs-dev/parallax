@@ -38,10 +38,12 @@ FORWARDED_HEADERS = ("authorization", "x-api-key", "content-type", "accept", "an
 
 
 class Wire(StrEnum):
-    """The generation API an agent calls: Codex uses OpenAI Responses, Claude Code Anthropic Messages."""
+    """The generation API an agent calls, named by its path's last segment: Codex uses OpenAI Responses, Claude Code
+    Anthropic Messages, browser-use 1.x's `ChatOpenAI` chat completions."""
 
     RESPONSES = "responses"
     MESSAGES = "messages"
+    CHAT_COMPLETIONS = "completions"
 
 
 class Agent(StrEnum):
@@ -90,7 +92,8 @@ class Billed:
 
 def billed(body: bytes, model: str, wire: Wire) -> Billed:
     """A generation's usage from its JSON body or its SSE stream: the last usage object, which on both wires is the
-    one OpenRouter adds its `cost` to (`response.completed` on Responses, `message_delta` on Messages)."""
+    one OpenRouter adds its `cost` to (`response.completed` on Responses, `message_delta` on Messages, the final chunk
+    on chat completions)."""
     text = body.decode(errors="replace")
     payloads = [line[len("data:") :].strip() for line in text.splitlines() if line.startswith("data:")] or [text]
     usage: dict[str, Any] = {}
@@ -113,13 +116,23 @@ def billed(body: bytes, model: str, wire: Wire) -> Billed:
             # input_tokens already counts the cached ones.
             cache_read, cache_write = int(_object(usage.get("input_tokens_details")).get("cached_tokens") or 0), 0
             total_input = int(usage.get("input_tokens") or 0)
+            output = int(usage.get("output_tokens") or 0)
             reasoning = int(_object(usage.get("output_tokens_details")).get("reasoning_tokens") or 0)
         case Wire.MESSAGES:
             # input_tokens counts only what was neither read from nor written to the cache.
             cache_read = int(usage.get("cache_read_input_tokens") or 0)
             cache_write = int(usage.get("cache_creation_input_tokens") or 0)
             total_input = int(usage.get("input_tokens") or 0) + cache_read + cache_write
+            output = int(usage.get("output_tokens") or 0)
             reasoning = int(_object(usage.get("output_tokens_details")).get("thinking_tokens") or 0)
+        case Wire.CHAT_COMPLETIONS:
+            # prompt_tokens already counts the cached ones; OpenRouter names cache writes in the same details.
+            details = _object(usage.get("prompt_tokens_details"))
+            cache_read = int(details.get("cached_tokens") or 0)
+            cache_write = int(details.get("cache_write_tokens") or 0)
+            total_input = int(usage.get("prompt_tokens") or 0)
+            output = int(usage.get("completion_tokens") or 0)
+            reasoning = int(_object(usage.get("completion_tokens_details")).get("reasoning_tokens") or 0)
         case _:
             assert_never(wire)
     return Billed(
@@ -128,7 +141,7 @@ def billed(body: bytes, model: str, wire: Wire) -> Billed:
         # A generation with no reported cost is unpriced, never free.
         cost_usd=float(cost) if isinstance(cost, int | float) else None,
         input=total_input,
-        output=int(usage.get("output_tokens") or 0),
+        output=output,
         cache_read=cache_read,
         cache_write=cache_write,
         reasoning=reasoning,

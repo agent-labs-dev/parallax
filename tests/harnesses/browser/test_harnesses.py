@@ -697,30 +697,24 @@ async def test_luna_keeps_the_browser_cost_of_a_cancelled_run(monkeypatch) -> No
     with pytest.raises(asyncio.CancelledError):
         await rig.harness.execute(TurnInput(index=1, text="find it", new_session=True))
     # The agent started, so its model spend is unknown, and the browser's charges are not the whole cost.
-    assert rig.harness.trial_costs() == {"model": None, "browser": 0.02}
+    assert rig.harness.trial_costs() == {"agent model": None, "browser": 0.02}
     await rig.harness.stop()
 
 
 async def test_luna_keeps_the_model_cost_when_the_turn_is_cancelled_after_the_agent_returned(monkeypatch) -> None:
     import asyncio
+    from pathlib import Path
 
-    rig = LunaRig(
-        monkeypatch,
-        observe_error=asyncio.CancelledError(),
-        events=[
-            {"event": "ready"},
-            {
-                "event": "result",
-                "status": "completed",
-                "answer": "ok",
-                "cost_lines": [{"component": "model", "dollars": 0.01}],
-            },
-            {"event": "stopped", "stopped": True},
-        ],
-    )
+    from parallax.harnesses.browser import harnesses
+    from parallax.harnesses.browser.browser_harness_worker import Relay, Wire, billed
+
+    rig = LunaRig(monkeypatch, observe_error=asyncio.CancelledError())
+    recorded = Path(__file__).with_name("fixtures").joinpath("openrouter-chat.sse").read_bytes()
+    bill = billed(recorded, "meta/muse-ember", Wire.CHAT_COMPLETIONS)
+    monkeypatch.setattr(harnesses, "Relay", lambda: Relay(bills=[bill]))
     with pytest.raises(asyncio.CancelledError):
         await rig.harness.execute(TurnInput(index=1, text="find it", new_session=True))
-    assert rig.harness.trial_costs() == {"model": 0.01, "browser": 0.02}
+    assert rig.harness.trial_costs() == {"agent model": 9.4e-06, "browser": 0.02}
     await rig.harness.stop()
 
 
@@ -734,7 +728,7 @@ async def test_luna_reports_the_model_spend_of_a_worker_that_failed_as_unknown(m
         ],
     )
     await rig.harness.turn(TurnInput(index=1, text="find it", new_session=True))
-    assert rig.harness.trial_costs() == {"model": None, "browser": 0.02}
+    assert rig.harness.trial_costs() == {"agent model": None, "browser": 0.02}
     await rig.harness.stop()
 
 
