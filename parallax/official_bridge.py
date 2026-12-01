@@ -174,7 +174,7 @@ def _judge_mind2web(request: dict[str, Any]) -> dict[str, Any]:
             model=request["judge_model"],
             messages=_labelled_images(messages),
             max_tokens=request["max_tokens"],
-            extra_body=request["sampling"],
+            extra_body={**request["sampling"], **request["routing"]},
         )
         if not _complete(response):
             raise RuntimeError("upstream judge returned no complete response")

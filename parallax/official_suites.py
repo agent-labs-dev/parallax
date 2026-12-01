@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field, JsonValue, model_validator
 
 from parallax.browser_evidence import BrowserEvidence, reported
 from parallax.extensions import GradeRequest, GradingPolicy, TaskExtension
-from parallax.judge import MissingEvidence
+from parallax.judge import JudgeConfig, MissingEvidence
 from parallax.judging import FALLBACK_MAX_TOKENS, FALLBACK_SAMPLING, Decision, FallbackCall, JudgePolicy, Judgment
 from parallax.models import (
     Area,
@@ -598,6 +598,10 @@ def _request(spec: SuiteSpec, req: GradeRequest, evidence: Any, artifact: Path) 
         payload["task"] = str(task_data.get("confirmed_task", req.task.turns[0].text))
         payload["max_tokens"] = FALLBACK_MAX_TOKENS
         payload["sampling"] = FALLBACK_SAMPLING.get(model, {})
+        # The routing Parallax's own judge sends, so a gateway serves only hosts that honour every field above.
+        judge = _config(req, spec)
+        gateway = req.judge_config or JudgeConfig(base_url=judge.base_url, api_key=judge.api_key)
+        payload["routing"] = gateway.routing()
     return payload
 
 

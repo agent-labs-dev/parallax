@@ -152,6 +152,7 @@ async def test_grade_sends_any_browser_evidence_to_the_upstream_judge(monkeypatc
     # The bridge sends the judge the reply budget and sampling Parallax's own judge pins for that model.
     assert seen["max_tokens"] == judging.FALLBACK_MAX_TOKENS
     assert seen["sampling"] == judging.FALLBACK_SAMPLING.get("configured/model", {})
+    assert seen["routing"] == JudgeConfig(base_url="https://judge.invalid/v1", api_key="test").routing()
     assert seen["task"] == "Complete the task"
     assert seen["screenshots"] == ["iVBORw=="]
     assert seen["actions"]
@@ -425,7 +426,8 @@ def _webjudge(monkeypatch, finish_reason: str) -> list[dict[str, object]]:
 def _mind2web_request(tmp_path, model: str = "deepseek/deepseek-v4.1-flash-1017") -> dict[str, object]:
     return {"task": "Complete the task", "actions": [], "screenshots": [], "artifact": str(tmp_path),
             "score_threshold": 3, "judge_model": model, "reasoning": "xhigh",
-            "max_tokens": judging.FALLBACK_MAX_TOKENS, "sampling": judging.FALLBACK_SAMPLING.get(model, {})}  # fmt: skip
+            "max_tokens": judging.FALLBACK_MAX_TOKENS, "sampling": judging.FALLBACK_SAMPLING.get(model, {}),
+            "routing": {"provider": {"require_parameters": True}}}  # fmt: skip
 
 
 @pytest.mark.parametrize("model", [*judging.FALLBACK_SAMPLING, "example/unpinned-judge"])
@@ -438,7 +440,8 @@ def test_every_mind2web_judge_model_gets_the_reply_budget_and_sampling_it_is_sen
     result = official_bridge._judge_mind2web(_mind2web_request(tmp_path, model))
     assert result["passed"] is True
     assert sent and all(call["max_tokens"] == judging.FALLBACK_MAX_TOKENS for call in sent)
-    assert all(call["extra_body"] == judging.FALLBACK_SAMPLING.get(model, {}) for call in sent)
+    expected = {**judging.FALLBACK_SAMPLING.get(model, {}), "provider": {"require_parameters": True}}
+    assert all(call["extra_body"] == expected for call in sent)
     assert all("reasoning_effort" not in call for call in sent)
 
 
