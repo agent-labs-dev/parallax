@@ -35,6 +35,7 @@ from parallax.box import (
     device_box,
     docker,
     snapshot,
+    trusted_verify,
     verify_docker,
     verify_host,
 )
@@ -167,6 +168,22 @@ async def test_host_verify_runs_on_a_copy(tmp_path: Path) -> None:
     assert missing.error is not None and missing.exit is None
     slow = await verify_host(snap, command_check(sys.executable, "-c", "import time; time.sleep(30)", timeout_s=1))
     assert slow.exit is None and slow.error is None and "timeout" in slow.stderr
+
+
+async def test_remote_verify_never_runs_agent_code_on_the_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from parallax.task import load_task
+
+    snap = tmp_path / "snap"
+    snap.mkdir()
+    ran = tmp_path / "ran"
+    script = f"import pathlib; pathlib.Path({str(ran)!r}).write_text('x')"
+    monkeypatch.setenv("PATH", str(tmp_path))  # no docker CLI
+    task = load_task(Path("tasks/core/files-desktop-fill-expense-form"))
+    outcomes = await trusted_verify(
+        task, snap, [command_check(sys.executable, "-c", script)], isolation=Isolation.REMOTE
+    )
+    assert not ran.exists()
+    assert outcomes["verify"].exit is None and "docker" in (outcomes["verify"].error or "")
 
 
 def local_image(tag: str) -> bool:
