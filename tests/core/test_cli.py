@@ -314,6 +314,28 @@ def test_show_evidence_unpacks_from_every_row_that_has_the_task(
     assert not (tmp_path / "agent-fast").exists()
 
 
+@pytest.mark.parametrize("task_id", ["../../escape", "/abs/escape", "../../../escape"])
+def test_show_evidence_refuses_a_task_id_that_resolves_outside_the_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], task_id: str
+) -> None:
+    from types import SimpleNamespace
+
+    from parallax.track.sink import EVIDENCE
+
+    item = SimpleNamespace(
+        input=json.dumps({"task_id": task_id, "task_version": 1}), output=json.dumps({EVIDENCE: "ref"})
+    )
+    run = _tracked("exp", "gh-1", row="agent|fast")
+    monkeypatch.setattr(sink, "connect", lambda write: (None, None))
+    monkeypatch.setattr(sink, "list_runs", lambda client, dataset: sink.Listing((run,)))
+    monkeypatch.setattr(sink, "experiment_items", lambda client, experiment_id, fields: iter([item]))
+    monkeypatch.setattr(sink, "media_bytes", lambda client, reference: _zip_of({"x.txt": "x"}))
+    out = tmp_path / "out"
+    assert main(["show", "gh-1", "--evidence", str(out)]) == ENVIRONMENT
+    assert "resolves outside" in capsys.readouterr().err
+    assert not any(p.name == "x.txt" for p in tmp_path.rglob("*"))
+
+
 def test_show_evidence_names_a_task_the_run_lacks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

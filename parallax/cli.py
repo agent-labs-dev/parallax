@@ -224,6 +224,8 @@ def download_evidence(client: Langfuse, run: RunRecord, out: Path, only: str | N
         if content is None:
             raise TrackError(f"{run.name}/{task.task_id}: Langfuse holds no evidence zip for this task")
         dest = out / run.row.replace("|", "-") / f"{task.task_id}@v{task.task_version}"
+        if not dest.resolve().is_relative_to(out.resolve()):
+            raise TrackError(f"{run.name}/{task.task_id}: evidence destination {dest} resolves outside {out}")
         extract_evidence(content, dest)
         print(dest)
         found += 1
