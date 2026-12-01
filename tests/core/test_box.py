@@ -593,3 +593,16 @@ async def test_a_failed_docker_command_reports_what_the_failing_step_printed(tmp
         await boxes.docker("build", "-f", "box.Dockerfile", ".")
     assert "returned a non-zero code: 1" in str(caught.value)
     assert "npm error 404 example-cli not found" in str(caught.value)
+
+
+async def test_a_failed_docker_command_keeps_the_first_failure_of_a_long_stderr(tmp_path, monkeypatch) -> None:
+    fake = tmp_path / "docker"
+    fake.write_text(
+        "#!/bin/sh\necho 'first failure: download refused' >&2\nyes 'later noise' | head -n 400 >&2\nexit 1\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    with pytest.raises(boxes.BoxError) as caught:
+        await boxes.docker("build", ".")
+    assert str(caught.value).count("later noise") == 400
+    assert "first failure: download refused" in str(caught.value)

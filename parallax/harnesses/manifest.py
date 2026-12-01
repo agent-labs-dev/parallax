@@ -360,9 +360,7 @@ class ManifestHarness(SubprocessHarness):
         script = f"mkdir -p {shlex.quote(str(Path(target).parent))} && cat > {shlex.quote(target)}"
         code, _out, err = await self._exec_container(["sh", "-c", script], stdin=data)
         if code != 0:
-            raise ManifestError(
-                f"{self.spec.info.name}: writing {target} in the task container failed: {err.strip()[-300:]}"
-            )
+            raise ManifestError(f"{self.spec.info.name}: writing {target} in the task container failed: {err.strip()}")
 
     @staticmethod
     def _artifact_cache() -> Path:
@@ -420,7 +418,7 @@ class ManifestHarness(SubprocessHarness):
         )
         _out, err = await process.communicate()
         if process.returncode != 0:
-            raise ManifestError(f"{self.spec.info.name}: copying artifact {name} failed: {err.decode()[-300:]}")
+            raise ManifestError(f"{self.spec.info.name}: copying artifact {name} failed: {err.decode()}")
 
     async def write_config(self, trial: Trial) -> None:
         if self.tb2_container is None:
@@ -440,7 +438,7 @@ class ManifestHarness(SubprocessHarness):
             code, _out, err = await self._exec_container(["sh", "-c", self.spec.tb2_install])
             if code != 0:
                 raise ManifestError(
-                    f"{self.spec.info.name}: tb2 install failed in the task container (exit {code}): {err.strip()[-300:]}"
+                    f"{self.spec.info.name}: tb2 install failed in the task container (exit {code}): {err.strip()}"
                 )
         values = self.tb2_values()
         for f in self.spec.config:

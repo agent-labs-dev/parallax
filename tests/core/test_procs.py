@@ -88,3 +88,10 @@ async def test_a_finished_command_reports_its_exit_and_check_raises_its_stderr(c
             done.check()
     else:
         assert done.check().stdout == b"ok\n"
+
+
+async def test_check_keeps_the_first_failure_of_a_long_stderr() -> None:
+    code = "import sys; print('root cause', file=sys.stderr); print('noise ' * 1000, file=sys.stderr); sys.exit(1)"
+    done = await procs.run([sys.executable, "-c", code], env=dict(os.environ))
+    with pytest.raises(procs.ProcError, match="root cause"):
+        done.check()

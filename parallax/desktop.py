@@ -57,9 +57,7 @@ def deskpilot(*argv: str, env: dict[str, str], timeout: float, cwd: str | None =
         ["deskpilot", "--session", *argv], env=env, capture_output=True, text=True, timeout=timeout, cwd=cwd
     )
     if done.returncode:
-        raise RuntimeError(
-            f"desktop session gate: deskpilot {' '.join(argv)}: {(done.stdout + done.stderr).strip()[-600:]}"
-        )
+        raise RuntimeError(f"desktop session gate: deskpilot {' '.join(argv)}: {(done.stdout + done.stderr).strip()}")
     return done.stdout
 
 
