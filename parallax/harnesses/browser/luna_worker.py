@@ -29,7 +29,6 @@ import time
 from typing import Any
 
 MODEL = "openai/gpt-6-luna"
-OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 URL_SECONDS = 5.0
 
 

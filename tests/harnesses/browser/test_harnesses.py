@@ -24,6 +24,7 @@ from browser_use_sdk.v4 import (
     SessionCostResponse,
 )
 from parallax.harnesses.browser.harnesses import (
+    BrowserHarnessBrowserUse1,
     BrowserHarnessCloud,
     BrowserHarnessLuna,
     BrowserHarnessOSS,
@@ -548,6 +549,16 @@ def test_luna_marks_a_row_that_names_another_model_invalid() -> None:
     request = harness._worker_request(TurnInput(index=1, text="find it", new_session=True))
     assert request["model"] == "openai/gpt-6-luna"
     assert harness.trial_invalid == ["asked for model openai/other, this arm runs openai/gpt-6-luna"]
+
+
+def test_browser_use_1_runs_the_trials_own_model_at_its_default_effort() -> None:
+    from parallax.models import Trial
+
+    harness = BrowserHarnessBrowserUse1()
+    harness._trial = Trial.model_construct(model="meta/muse-ember", env={})
+    request = harness._worker_request(TurnInput(index=1, text="find it", new_session=True))
+    assert (request["model"], request["reasoning_effort"]) == ("meta/muse-ember", None)
+    assert harness.trial_invalid == []
 
 
 async def test_luna_fails_its_preflight_without_the_openrouter_key(monkeypatch) -> None:

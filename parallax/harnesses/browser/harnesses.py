@@ -1129,7 +1129,6 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
         self._details.update(
             {
                 "agent_model": request["model"],
-                "model_base_url": luna_worker.OPENROUTER_BASE_URL,
                 "reasoning_effort": self.reasoning_effort,
                 "mode": "accessibility-tree",
                 "judge": False,
@@ -1181,6 +1180,7 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
                     self._agent_started(setup + (ready.get("open_seconds") or 0.0))
                     result = await worker.receive("result")
                     self._agent_finished()
+                    await relay.settled()
                     result["usage"], result["cost_lines"] = relay.report()
                     # Kept now, so a turn cancelled while the final page is read or the browser settles keeps it.
                     self._record_costs(result["cost_lines"])

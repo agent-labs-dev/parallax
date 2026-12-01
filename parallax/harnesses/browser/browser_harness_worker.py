@@ -154,6 +154,12 @@ class Relay:
 
     upstream: str = OPENROUTER
     bills: list[Billed] = field(default_factory=list)
+    # Streams still open: a client can stop at a stream's last event before the relay has recorded its bill.
+    _open: int = field(default=0, init=False, repr=False)
+    _idle: asyncio.Event = field(default_factory=asyncio.Event, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._idle.set()
 
     async def forward(self, request: Request) -> StreamingResponse:
         body = await request.body()
@@ -169,16 +175,23 @@ class Relay:
 
         async def stream() -> AsyncIterator[bytes]:
             received = bytearray()
+            self._open += 1
+            self._idle.clear()
             try:
                 # Decoded: the agent is told the upstream content type, never its compression.
                 async for chunk in upstream.aiter_bytes():
                     received.extend(chunk)
                     yield chunk
             finally:
-                await upstream.aclose()
-                await http.aclose()
+                # Recorded before any await, so a cancelled stream still counts. One cut before its usage event is
+                # unpriced, and makes the total unknown: OpenRouter bills a partial generation too.
                 if wire is not None and upstream.is_success:
                     self.bills.append(billed(bytes(received), model, wire))
+                self._open -= 1
+                if not self._open:
+                    self._idle.set()
+                await upstream.aclose()
+                await http.aclose()
 
         content_type = upstream.headers.get("content-type", "application/json")
         return StreamingResponse(stream(), status_code=upstream.status_code, media_type=content_type)
@@ -200,6 +213,10 @@ class Relay:
         finally:
             server.should_exit = True
             await task
+
+    async def settled(self) -> None:
+        """Wait until every stream the relay opened has recorded its bill."""
+        await self._idle.wait()
 
     def report(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Usage rows and the one agent-model cost line, unknown when any generation's cost is."""

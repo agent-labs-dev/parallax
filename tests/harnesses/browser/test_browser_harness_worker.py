@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import httpx
@@ -23,7 +24,7 @@ from parallax.harnesses.browser.browser_harness_worker import (
 from parallax.models import Step, StepKind
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -74,6 +75,40 @@ def test_claude_code_events_give_the_answer_and_each_tool_call_with_its_result()
     ]
 
 
+async def test_a_report_taken_once_the_client_has_the_last_event_includes_that_generation() -> None:
+    recorded = (FIXTURES / "openrouter-chat.sse").read_bytes()
+
+    async def upstream(request: Request) -> StreamingResponse:
+        async def events() -> AsyncIterator[bytes]:
+            yield recorded
+            await asyncio.sleep(0.3)  # the connection closes a moment after its last event
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+
+    app = Starlette(routes=[Route("/api/v1/chat/completions", upstream, methods=["POST"])])
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
+    task = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.01)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    relay = Relay(upstream=f"http://127.0.0.1:{port}")
+    try:
+        async with relay.serving() as url, httpx.AsyncClient() as http:
+            request = http.build_request("POST", f"{url}/api/v1/chat/completions", json={"model": "m", "stream": True})
+            response = await http.send(request, stream=True)
+            # An OpenAI client stops at `[DONE]`, which can reach it before the relay has recorded the bill.
+            async for line in response.aiter_lines():
+                if line == "data: [DONE]":
+                    break
+            await asyncio.wait_for(relay.settled(), 5)
+            cost = relay.report()[1]
+            await response.aclose()
+    finally:
+        server.should_exit = True
+        await task
+    assert cost == [{"component": "agent model", "dollars": 9.4e-06}]
+
+
 @pytest.mark.parametrize("compressed", [False, True], ids=["plain", "gzip"])
 @pytest.mark.parametrize(
     ("path", "fixture", "wire"),
@@ -109,11 +144,7 @@ async def test_the_relay_streams_a_generation_through_unchanged_and_keeps_its_bi
             response = await http.post(
                 f"{url}{path}", json={"model": "m", "stream": True}, headers={"authorization": "Bearer k"}
             )
-            # The relay records a bill as its stream closes, just after the client has the last byte.
-            for _ in range(100):
-                if relay.bills:
-                    break
-                await asyncio.sleep(0.01)
+            await relay.settled()
     finally:
         server.should_exit = True
         await task
