@@ -3,6 +3,7 @@
 from parallax.harnesses.browser.harnesses import (
     AgentBrowserRunner,
     BrowserHarness,
+    BrowserHarnessBrowserUse1,
     BrowserHarnessClaudeCode,
     BrowserHarnessCloud,
     BrowserHarnessLuna,
@@ -16,6 +17,7 @@ __all__ = [
     "BrowserHarness",
     "BrowserHarnessCloud",
     "BrowserHarnessOSS",
+    "BrowserHarnessBrowserUse1",
     "BrowserHarnessLuna",
     "BrowserHarnessClaudeCode",
     "BrowserHarnessRunner",

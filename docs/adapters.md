@@ -465,9 +465,9 @@ Source tasks may declare `secrets` as an alias to environment-variable mapping.
 The runner checks those variables before spending, and the browser base reads
 their values only at trial start. It scopes cloud V4 secret bindings to the
 task's start host and scrubs values from answers, steps and pages before evidence
-is written. The cloud and `browser-use-1-luna` adapters declare
-`credentials` (the latter scopes its `sensitive_data` to the start host the
-same way); the other built-in browser adapters declare only `browser`. A task may also declare `answer_schema`; cloud
+is written. The cloud, `browser-use-1-luna` and `browser-use-1` adapters declare
+`credentials` (the two browser-use 1.x arms scope their `sensitive_data` to the
+start host the same way); the other built-in browser adapters declare only `browser`. A task may also declare `answer_schema`; cloud
 V4 sends it as structured output, while other harnesses ignore it. `{today}` in
 a source prompt is replaced with the UTC date at trial start (`{today+N}` with
 the date N days later, `{next_monday}` and the other weekday names the first such
@@ -480,7 +480,8 @@ The built-in browser harness entry points are:
 |---|---|---|
 | `browser-use-cloud` | Hosted Cloud API, V3 or V4 | Provider-reported costs; `browser`, `credentials` |
 | `browser-use-oss` | Optional Python browser worker | Browser and model costs from the worker; `browser` |
-| `browser-use-1-luna` | Optional Python browser worker on browser-use 1.0.8 | Browser and model costs from the worker; `browser`, `credentials` |
+| `browser-use-1-luna` | Optional Python browser worker on browser-use 1.0.8 | Browser cost from the cloud browser, model cost as OpenRouter billed it through the relay; `browser`, `credentials` |
+| `browser-use-1` | The same worker, driven by `--model` (an OpenRouter id) at its default effort | Browser cost from the cloud browser, model cost as OpenRouter billed it through the relay; `browser`, `credentials` |
 | `browser-harness` | Browser Use's browser-harness skill run by Codex on a Cloud browser | Browser cost plus the model cost OpenRouter reports; `browser` |
 | `browser-harness-claude-code` | The same skill and browser, run by Claude Code | Browser cost plus the model cost OpenRouter reports; `browser` |
 | `agent-browser` | Vercel's agent-browser skill run by Codex on a Cloud browser | Browser cost plus the model cost OpenRouter reports; `browser` |
@@ -506,6 +507,10 @@ browser like every other arm. Its own judge is off because Parallax judges.
 Task secrets reach the agent only as browser-use `sensitive_data`, scoped to
 the task's start host. Naming any
 other model marks the row invalid, since the arm, not the caller, picks it.
+`browser-use-1` is the same worker and browser driven by the trial's own
+model instead (`--model meta/muse-ember`), at that model's default reasoning
+effort, to compare browser-use's harness on a product's own model with
+Browser Use's hosted agent.
 
 The two `browser-harness` harnesses compare coding agents on one skill, and
 `agent-browser` runs a different CLI and skill the same way. Before

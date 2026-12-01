@@ -1,0 +1,6 @@
+data: {"id":"gen-1796126397-24oiObwBVUhI8W7K0By6","object":"chat.completion.chunk","created":1796126397,"model":"meta/muse-ember","provider":"Google","choices":[{"index":0,"delta":{"content":"","role":"assistant"},"finish_reason":"length","native_finish_reason":"max_output_tokens"}]}
+
+data: {"id":"gen-1796126397-24oiObwBVUhI8W7K0By6","object":"chat.completion.chunk","created":1796126397,"model":"meta/muse-ember","provider":"Google","service_tier":null,"choices":[{"index":0,"delta":{"content":"","role":"assistant"},"finish_reason":"length","native_finish_reason":"max_output_tokens"}],"usage":{"prompt_tokens":14,"completion_tokens":16,"total_tokens":30,"cost":0.0000094,"is_byok":false,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0,"audio_tokens":0,"video_tokens":0},"cost_details":{"upstream_inference_cost":0.0000094,"upstream_inference_prompt_cost":0.0000014,"upstream_inference_completions_cost":0.000008},"completion_tokens_details":{"reasoning_tokens":14,"image_tokens":0,"audio_tokens":0}}}
+
+data: [DONE]
+

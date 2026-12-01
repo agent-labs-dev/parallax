@@ -24,6 +24,7 @@ from browser_use_sdk.v4 import (
     SessionCostResponse,
 )
 from parallax.harnesses.browser.harnesses import (
+    BrowserHarnessBrowserUse1,
     BrowserHarnessCloud,
     BrowserHarnessLuna,
     BrowserHarnessOSS,
@@ -550,6 +551,16 @@ def test_luna_marks_a_row_that_names_another_model_invalid() -> None:
     assert harness.trial_invalid == ["asked for model openai/other, this arm runs openai/gpt-6-luna"]
 
 
+def test_browser_use_1_runs_the_trials_own_model_at_its_default_effort() -> None:
+    from parallax.models import Trial
+
+    harness = BrowserHarnessBrowserUse1()
+    harness._trial = Trial.model_construct(model="meta/muse-ember", env={})
+    request = harness._worker_request(TurnInput(index=1, text="find it", new_session=True))
+    assert (request["model"], request["reasoning_effort"]) == ("meta/muse-ember", None)
+    assert harness.trial_invalid == []
+
+
 async def test_luna_fails_its_preflight_without_the_openrouter_key(monkeypatch) -> None:
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     from parallax.harnesses.base import HarnessError
@@ -697,30 +708,24 @@ async def test_luna_keeps_the_browser_cost_of_a_cancelled_run(monkeypatch) -> No
     with pytest.raises(asyncio.CancelledError):
         await rig.harness.execute(TurnInput(index=1, text="find it", new_session=True))
     # The agent started, so its model spend is unknown, and the browser's charges are not the whole cost.
-    assert rig.harness.trial_costs() == {"model": None, "browser": 0.02}
+    assert rig.harness.trial_costs() == {"agent model": None, "browser": 0.02}
     await rig.harness.stop()
 
 
 async def test_luna_keeps_the_model_cost_when_the_turn_is_cancelled_after_the_agent_returned(monkeypatch) -> None:
     import asyncio
+    from pathlib import Path
 
-    rig = LunaRig(
-        monkeypatch,
-        observe_error=asyncio.CancelledError(),
-        events=[
-            {"event": "ready"},
-            {
-                "event": "result",
-                "status": "completed",
-                "answer": "ok",
-                "cost_lines": [{"component": "model", "dollars": 0.01}],
-            },
-            {"event": "stopped", "stopped": True},
-        ],
-    )
+    from parallax.harnesses.browser import harnesses
+    from parallax.harnesses.browser.browser_harness_worker import Relay, Wire, billed
+
+    rig = LunaRig(monkeypatch, observe_error=asyncio.CancelledError())
+    recorded = Path(__file__).with_name("fixtures").joinpath("openrouter-chat.sse").read_bytes()
+    bill = billed(recorded, "meta/muse-ember", Wire.CHAT_COMPLETIONS)
+    monkeypatch.setattr(harnesses, "Relay", lambda: Relay(bills=[bill]))
     with pytest.raises(asyncio.CancelledError):
         await rig.harness.execute(TurnInput(index=1, text="find it", new_session=True))
-    assert rig.harness.trial_costs() == {"model": 0.01, "browser": 0.02}
+    assert rig.harness.trial_costs() == {"agent model": 9.4e-06, "browser": 0.02}
     await rig.harness.stop()
 
 
@@ -734,7 +739,7 @@ async def test_luna_reports_the_model_spend_of_a_worker_that_failed_as_unknown(m
         ],
     )
     await rig.harness.turn(TurnInput(index=1, text="find it", new_session=True))
-    assert rig.harness.trial_costs() == {"model": None, "browser": 0.02}
+    assert rig.harness.trial_costs() == {"agent model": None, "browser": 0.02}
     await rig.harness.stop()
 
 
