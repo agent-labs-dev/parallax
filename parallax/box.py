@@ -1247,17 +1247,20 @@ async def trusted_verify(
 ) -> dict[str, CommandOutcome]:
     """Runs each command check over a fresh copy of the snapshot, never in the agent's box.
 
-    docker: `--network none`, the snapshot mounted read-only and copied into a tmpfs.
-    host/remote: a subprocess in a temp copy (dev only; reports label it `web_isolation=flags`).
+    docker and remote: `--network none`, the snapshot mounted read-only and copied into a tmpfs. A remote
+    runner holds credentials (a stack env file) as its own OS user, and the checks run agent-written code
+    (a `conftest.py`), so remote never runs them on the host: without a docker daemon every check reports
+    the missing docker as its error instead of executing.
+    host: a subprocess in a temp copy (dev only; reports label it `web_isolation=flags`).
     """
     match isolation:
-        case Isolation.DOCKER:
+        case Isolation.DOCKER | Isolation.REMOTE:
             try:
                 image = await verify_image(task)
             except BoxError as exc:
                 return {c.id: CommandOutcome(exit=None, stdout="", stderr="", error=str(exc)) for c in checks}
             return {c.id: await verify_docker(image, snapshot_dir, c) for c in checks}
-        case Isolation.HOST | Isolation.REMOTE:
+        case Isolation.HOST:
             return {c.id: await verify_host(snapshot_dir, c) for c in checks}
         case _:
             assert_never(isolation)
