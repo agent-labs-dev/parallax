@@ -465,9 +465,9 @@ Source tasks may declare `secrets` as an alias to environment-variable mapping.
 The runner checks those variables before spending, and the browser base reads
 their values only at trial start. It scopes cloud V4 secret bindings to the
 task's start host and scrubs values from answers, steps and pages before evidence
-is written. The cloud and `browser-use-1-luna` adapters declare
-`credentials` (the latter scopes its `sensitive_data` to the start host the
-same way); the other built-in browser adapters declare only `browser`. A task may also declare `answer_schema`; cloud
+is written. The cloud, `browser-use-1-luna` and `browser-use-1` adapters declare
+`credentials` (the two browser-use 1.x arms scope their `sensitive_data` to the
+start host the same way); the other built-in browser adapters declare only `browser`. A task may also declare `answer_schema`; cloud
 V4 sends it as structured output, while other harnesses ignore it. `{today}` in
 a source prompt is replaced with the UTC date at trial start (`{today+N}` with
 the date N days later, `{next_monday}` and the other weekday names the first such

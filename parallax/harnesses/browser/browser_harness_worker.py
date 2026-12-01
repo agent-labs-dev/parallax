@@ -15,7 +15,7 @@ import os
 import shutil
 import signal
 import sys
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -28,6 +28,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import StreamingResponse
 from starlette.routing import Route
+from starlette.types import Receive, Scope, Send
 
 from parallax.harnesses.parsers import result_text
 
@@ -148,13 +149,27 @@ def billed(body: bytes, model: str, wire: Wire) -> Billed:
     )
 
 
+class _ClosingResponse(StreamingResponse):
+    """A streamed reply that runs `close` once it is done, whether it was sent in full, cut off or never started."""
+
+    def __init__(self, content: AsyncIterator[bytes], close: Callable[[], Awaitable[None]], **kwargs: Any) -> None:
+        super().__init__(content, **kwargs)
+        self._close = close
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._close()
+
+
 @dataclass
 class Relay:
     """Forwards the agent's model calls to OpenRouter and keeps what each generation was billed."""
 
     upstream: str = OPENROUTER
     bills: list[Billed] = field(default_factory=list)
-    # Streams still open: a client can stop at a stream's last event before the relay has recorded its bill.
+    # Calls still open: a client can stop at a stream's last event, or give up waiting, before the bill is recorded.
     _open: int = field(default=0, init=False, repr=False)
     _idle: asyncio.Event = field(default_factory=asyncio.Event, init=False, repr=False)
 
@@ -164,37 +179,47 @@ class Relay:
     async def forward(self, request: Request) -> StreamingResponse:
         body = await request.body()
         headers = {name: value for name, value in request.headers.items() if name.lower() in FORWARDED_HEADERS}
-        http = httpx.AsyncClient(timeout=httpx.Timeout(600, connect=30))
-        upstream = await http.send(
-            http.build_request(request.method, f"{self.upstream}{request.url.path}", params=request.query_params,
-                               headers=headers, content=body),
-            stream=True,
-        )  # fmt: skip
         model = str(_object(json.loads(body)).get("model", "unreported")) if body else "unreported"
         wire = next((w for w in Wire if request.url.path.endswith(f"/{w}")), None) if request.method == "POST" else None
+        received = bytearray()
+        upstream: httpx.Response | None = None
+        # Pending from the moment it is forwarded: a client that gives up while OpenRouter is still generating has
+        # already been billed for it.
+        self._open += 1
+        self._idle.clear()
+        http = httpx.AsyncClient(timeout=httpx.Timeout(600, connect=30))
+
+        async def close() -> None:
+            # Recorded before any await, so a cancelled call still counts. One cut before its usage event is
+            # unpriced, and makes the total unknown: OpenRouter bills a partial generation too.
+            if wire is not None and (upstream is None or upstream.is_success):
+                self.bills.append(billed(bytes(received), model, wire))
+            self._open -= 1
+            if not self._open:
+                self._idle.set()
+            if upstream is not None:
+                await upstream.aclose()
+            await http.aclose()
+
+        try:
+            upstream = await http.send(
+                http.build_request(request.method, f"{self.upstream}{request.url.path}", params=request.query_params,
+                                   headers=headers, content=body),
+                stream=True,
+            )  # fmt: skip
+        except BaseException:
+            await close()
+            raise
+        answered = upstream
 
         async def stream() -> AsyncIterator[bytes]:
-            received = bytearray()
-            self._open += 1
-            self._idle.clear()
-            try:
-                # Decoded: the agent is told the upstream content type, never its compression.
-                async for chunk in upstream.aiter_bytes():
-                    received.extend(chunk)
-                    yield chunk
-            finally:
-                # Recorded before any await, so a cancelled stream still counts. One cut before its usage event is
-                # unpriced, and makes the total unknown: OpenRouter bills a partial generation too.
-                if wire is not None and upstream.is_success:
-                    self.bills.append(billed(bytes(received), model, wire))
-                self._open -= 1
-                if not self._open:
-                    self._idle.set()
-                await upstream.aclose()
-                await http.aclose()
+            # Decoded: the agent is told the upstream content type, never its compression.
+            async for chunk in answered.aiter_bytes():
+                received.extend(chunk)
+                yield chunk
 
         content_type = upstream.headers.get("content-type", "application/json")
-        return StreamingResponse(stream(), status_code=upstream.status_code, media_type=content_type)
+        return _ClosingResponse(stream(), close, status_code=upstream.status_code, media_type=content_type)
 
     @asynccontextmanager
     async def serving(self) -> AsyncGenerator[str]:
@@ -215,7 +240,7 @@ class Relay:
             await task
 
     async def settled(self) -> None:
-        """Wait until every stream the relay opened has recorded its bill."""
+        """Wait until every call the relay forwarded has recorded its bill."""
         await self._idle.wait()
 
     def report(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:

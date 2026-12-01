@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gzip
 import json
 from collections.abc import AsyncIterator
@@ -107,6 +108,44 @@ async def test_a_report_taken_once_the_client_has_the_last_event_includes_that_g
         server.should_exit = True
         await task
     assert cost == [{"component": "agent model", "dollars": 9.4e-06}]
+
+
+async def test_a_call_the_client_gives_up_on_before_any_reply_is_still_in_the_report() -> None:
+    entered, release = asyncio.Event(), asyncio.Event()
+    body = b'{"model":"m","usage":{"prompt_tokens":5,"completion_tokens":1,"cost":0.02}}'
+
+    async def upstream(request: Request) -> Response:
+        entered.set()
+        await release.wait()
+        return Response(body, media_type="application/json")
+
+    app = Starlette(routes=[Route("/api/v1/chat/completions", upstream, methods=["POST"])])
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
+    task = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.01)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    relay = Relay(upstream=f"http://127.0.0.1:{port}")
+    try:
+        async with relay.serving() as url, httpx.AsyncClient() as http:
+            call = asyncio.create_task(http.post(f"{url}/api/v1/chat/completions", json={"model": "m"}))
+            await asyncio.wait_for(entered.wait(), 5)
+            # The worker's model timeout cancels its call while OpenRouter is still generating.
+            call.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await call
+            settled = asyncio.create_task(relay.settled())
+            await asyncio.sleep(0.05)
+            # Asserted after the relay stops: an assertion here would leave the upstream waiting on its release.
+            pending = not settled.done()
+            release.set()
+            await asyncio.wait_for(settled, 5)
+            cost = relay.report()[1]
+    finally:
+        server.should_exit = True
+        await task
+    assert pending, "the report did not wait for the call still being generated"
+    assert cost == [{"component": "agent model", "dollars": 0.02}]
 
 
 @pytest.mark.parametrize("compressed", [False, True], ids=["plain", "gzip"])
