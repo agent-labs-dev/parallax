@@ -95,6 +95,34 @@ async def test_a_browser_whose_discovery_fails_carries_its_settled_cost_on_the_e
     )
 
 
+async def test_a_browser_whose_stop_was_refused_as_already_stopped_still_settles_on_discovery_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Refused(Exception):
+        status_code = 409
+
+    class Browsers:
+        async def create(self, **_: object) -> SimpleNamespace:
+            return SimpleNamespace(id="browser-1", cdp_url="https://browser.test", live_url=None)
+
+        async def stop(self, _: str) -> SimpleNamespace:
+            raise Refused
+
+        async def get(self, _: str) -> SimpleNamespace:
+            return SimpleNamespace(status=BrowserSessionStatus.stopped, browser_cost="0.10", proxy_cost="0.02")
+
+    async def refused(_: httpx.AsyncClient, __: str) -> str:
+        raise cloud.Unavailable("cloud browser discovery returned HTTP 503")
+
+    monkeypatch.setattr(cloud, "PROXY_SETTLE_SECONDS", 0)
+    monkeypatch.setattr(cloud, "devtools_websocket", refused)
+    async with httpx.AsyncClient() as http:
+        with pytest.raises(cloud.Unavailable) as raised:
+            async with cloud.cloud_browser(http, client=SimpleNamespace(browsers=Browsers())):
+                pytest.fail("a browser that failed discovery must not be handed out")
+    assert cloud.discovery_failure_cost(raised.value)[0]["dollars"] == 0.10
+
+
 async def test_a_browser_created_without_a_cdp_url_is_stopped_and_settled(monkeypatch: pytest.MonkeyPatch) -> None:
     stopped: list[str] = []
 

@@ -291,6 +291,14 @@ def test_show_unpacks_a_tasks_uploaded_evidence(
     assert not (tmp_path / "agent-fast" / "beta@v1").exists()
 
 
+def test_show_evidence_refuses_a_directory_that_already_holds_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _evidence_run(monkeypatch)
+    assert main(["show", "gh-1", "--evidence", str(tmp_path), "--task", "alpha"]) == OK
+    assert main(["show", "gh-1", "--evidence", str(tmp_path), "--task", "alpha"]) == ENVIRONMENT
+
+
 def test_show_evidence_unpacks_from_every_row_that_has_the_task(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

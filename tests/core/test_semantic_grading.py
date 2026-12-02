@@ -563,6 +563,13 @@ async def test_a_steps_check_is_judged_from_the_harness_steps() -> None:
     assert STEPS_SCOPE in seen["state"]["diagnostic_scope"]
 
 
+def test_a_harness_without_a_tool_trace_supplies_no_tool_diagnostics() -> None:
+    from parallax.runner import NO_TOOL_TRACE, trace_evidence
+
+    assert trace_evidence([], {NO_TOOL_TRACE: True}) == {}
+    assert trace_evidence([], {}) == {"tool_diagnostics": []}
+
+
 async def test_a_steps_check_without_harness_steps_is_missing_evidence() -> None:
     task = TASK.model_copy(update={"checks": CheckSet(checks=(STEPS_CHECK,))})
     graded = await grade_checks(task, EV, None, None, None)

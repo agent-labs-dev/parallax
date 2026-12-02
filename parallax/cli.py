@@ -226,6 +226,10 @@ def download_evidence(client: Langfuse, run: RunRecord, out: Path, only: str | N
         dest = out / run.row.replace("|", "-") / f"{task.task_id}@v{task.task_version}"
         if not dest.resolve().is_relative_to(out.resolve()):
             raise TrackError(f"{run.name}/{task.task_id}: evidence destination {dest} resolves outside {out}")
+        if dest.exists() and any(dest.iterdir()):
+            raise TrackError(
+                f"{run.name}/{task.task_id}: {dest} already holds evidence; remove it or pass another directory"
+            )
         extract_evidence(content, dest)
         print(dest)
         found += 1

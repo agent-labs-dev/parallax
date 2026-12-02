@@ -224,7 +224,7 @@ async def cloud_browser(
             # Browser Use bills a browser whose discovery failed all the same: settle it as the exit below does, and
             # carry it on the error for the harness to record with the failed attempt.
             stopped = await asyncio.shield(_stop(client, browser_id))
-            settled = await asyncio.shield(_settled(client, browser_id)) if browser_id not in _open else None
+            settled = await asyncio.shield(_settled(client, browser_id))
             setattr(error, "browser_cost", cost_lines(settled or stopped, settled=settled is not None))  # noqa: B010 - the error type is the caller's
             raise
         browser = Browser(
