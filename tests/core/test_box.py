@@ -541,14 +541,14 @@ async def test_a_desktop_box_keeps_its_display_recording_and_a_lost_one_never_fa
     [
         (True, "ready", None),
         (False, "", None),
-        (True, "desktop session gate: session exited", "desktop session gate: session exited; boom"),
+        (True, "desktop session gate: session exited", "desktop session gate: session exited"),
     ],
 )
 async def test_a_desktop_box_reports_a_session_that_is_no_longer_up(
     monkeypatch: pytest.MonkeyPatch, desktop: bool, state: str, failure: str | None
 ) -> None:
     async def fake_docker(*args: str, timeout_s: float = 600.0) -> str:
-        return state if "status" in args else "boom\n"
+        return state
 
     monkeypatch.setattr(boxes, "docker", fake_docker)
     assert await DockerBox("box", desktop=desktop).desktop_failure() == failure

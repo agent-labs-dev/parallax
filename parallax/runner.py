@@ -153,6 +153,7 @@ INVALID_EXIT_SHARE = 0.10
 # box the run could not open would fail its probe again, missing evidence describes the trial's own
 # world state, a validity rejection is a judgment of the evidence that attempt produced, and a failed
 # teardown would strand more of the harness's remote resources rather than fewer.
+DESKTOP_LOST = "desktop session gone before the first turn: "
 RETRYABLE_INVALID = (
     "boot_error",
     "start: ",  # the harness's start raised; `finish` records it as the boot_error detail
@@ -164,6 +165,7 @@ RETRYABLE_INVALID = (
     "world evidence unavailable: ",
     "world internal error: ",
     "meter unreachable: ",
+    DESKTOP_LOST,  # the desktop session died before the agent's first turn
     ENVIRONMENT_INTERRUPTION,  # a site or provider outage the harness reported; waited out (`retry_wait_s`)
 )
 # A run that ended with one of these statuses faulted in execution on any harness; the row's `status` says so.
@@ -1343,7 +1345,9 @@ class TrialExecution:
             self.t.boot_ms = int((time.monotonic() - boot_start) * 1000)
             if isinstance(box, DockerBox) and (failure := await box.desktop_failure()) is not None:
                 # The session tears its apps down when a process of it exits: the agent would face a blank screen.
-                self.invalid.append(f"desktop session gone before the first turn: {failure}")
+                reason = f"{DESKTOP_LOST}{failure}"
+                self.invalid.append(reason)
+                self.t.status, self.t.error = TrajectoryStatus.HARNESS_ERROR, reason  # unmeasured: skips grading
                 return
             try:
                 if self.tau2_mcp is not None:

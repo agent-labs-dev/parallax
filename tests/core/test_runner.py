@@ -687,6 +687,8 @@ def _row(tmp_path: Path, verdict: Verdict, reason: str | None) -> TrialResult:
         ("execution incomplete: timeout; attribution requires semantic judging", True),
         # A site or provider outage the harness reported: waited out and retried.
         ("environment interruption: shop returned 503", True),
+        # The desktop session died before the agent's first turn: the agent was never measured.
+        ("desktop session gone before the first turn: desktop session gate: session exited", True),
         # The campaign budget refused the start: another attempt would be refused the same way.
         ("boot_error; budget refused: $0.30 of $0.50 is committed", False),
         # A harness or box the run could not open would fail its probe again.
