@@ -6,10 +6,16 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev65] - 2026-12-02
+
 ### Added
 
 - `parallax ci init --queue-label LABEL` runs a ready pull request's paid evaluation only once it carries that label.
   The workflow now skips drafts, and writes the desktop trial video upload.
+
+### Fixed
+
+- A trial whose desktop session is gone before the first turn is a boot error, so it is not graded and is retried; its `desktop.log` is kept in the trial folder.
 
 ## [2.0.0.dev64] - 2026-12-01
 
