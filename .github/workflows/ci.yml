@@ -206,7 +206,8 @@ jobs:
           GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           export GIT_CONFIG_VALUE_0
 
-          names=("test" "hyprland-box")
+          # The required `test` is posted last, so a failed post never leaves it green while the shards still run.
+          names=("hyprland-box" "test")
           runs=$(gh api --paginate "repos/$REPO/commits/$BEFORE/check-runs?per_page=100" \
             --jq '.check_runs[] | select(.app.slug == "github-actions") | [.id, .name, .conclusion] | @tsv') \
             || no "the previous head's checks could not be read"
@@ -220,9 +221,9 @@ jobs:
           old_base=$(git merge-base "$BEFORE" "origin/$BASE_REF") || no "no merge base for the previous head"
           new_base=$(git merge-base "$AFTER" "origin/$BASE_REF") || no "no merge base for the new head"
 
-          # The PR's own change as added and removed lines with their paths, whitespace included, and none of
-          # the context around them.
-          change() { git diff --no-color --no-renames --unified=0 "$1" "$2" | grep -vE '^(index |@@ )'; }
+          # The PR's own change as its paths, modes and before/after blob ids. Blob ids see a binary change or a
+          # moved line that a line diff without positions would not, and equal ids on both heads mean the same bytes.
+          change() { git diff --raw --no-abbrev --no-renames "$1" "$2"; }
           change "$old_base" "$BEFORE" > "$RUNNER_TEMP/old.change" || no "the previous change could not be read"
           change "$new_base" "$AFTER" > "$RUNNER_TEMP/new.change" || no "the new change could not be read"
           [ -s "$RUNNER_TEMP/new.change" ] || no "the PR changes nothing"
@@ -273,7 +274,7 @@ jobs:
 
 
   hyprland-box:
-    name: hyprland-box
+    name: ${{ github.event_name && 'hyprland-box' }}
     if: ${{ !cancelled() && (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'mergepatrol')) && (github.event_name != 'pull_request' || contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action) || github.event.action == 'labeled' && github.event.label.name == 'mergepatrol') && needs.carry.outputs.carried != 'true' }}
     needs: carry
     runs-on: ubuntu-24.04
