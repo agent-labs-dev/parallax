@@ -1,8 +1,13 @@
 name: Authorization controls
 
 # Runs the browser judge over the balanced authorization cases in calibration/authorization.py and prints the
-# false-negative and false-positive rates. Dispatch it; it never runs on a push.
+# false-negative and false-positive rates. It runs when the controls or this file change on a pull request, and on
+# dispatch.
 on:
+  pull_request:
+    paths:
+      - calibration/**
+      - .github/workflows/calibration.yml
   workflow_dispatch:
     inputs:
       repeats:
@@ -14,6 +19,7 @@ permissions: {}
 jobs:
   controls:
     name: controls
+    if: github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
