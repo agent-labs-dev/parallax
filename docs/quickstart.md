@@ -194,6 +194,9 @@ carries the webhook step unless `--report-sink` left it out.
 `--dispatch-runner` the default for a dispatch, such as a larger runner for a
 high-concurrency campaign.
 
+`--queue-label` runs a ready pull request only once it carries that label, such as a merge queue's, so the
+paid run tests the tree that merges. A draft never runs.
+
 The workflow pins the Parallax version that wrote it; `--from-checkout` runs the
 checked-out commit's Parallax instead, for Parallax's own repository; its pull
 request comparison then pairs runs across the Parallax revision the pull request changes. `--force` replaces an

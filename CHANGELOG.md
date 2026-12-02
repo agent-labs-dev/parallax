@@ -6,6 +6,11 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `parallax ci init --queue-label LABEL` runs a ready pull request's paid evaluation only once it carries that label.
+  The workflow now skips drafts, and writes the desktop trial video upload.
+
 ## [2.0.0.dev64] - 2026-12-01
 
 ### Security

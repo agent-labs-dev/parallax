@@ -4,17 +4,31 @@ name: ci
 # Semantic controls require LLM judge credentials and run separately; this gate validates task structure only.
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    # Cost tiers:
+    #   draft PR     nothing runs (a MergeLoop batch draft runs everything: it waits on the required checks there).
+    #   ready PR     the cheap required checks: lint, controls, public-scan, repository rules, workflows, secrets.
+    #   queued PR    the PR carries MergeLoop's `mergepatrol` label (`.mergeloop/mergeloop.yml`), so `labeled`
+    #                starts the tests and the Hyprland box, and every later push re-runs them unless `carry`
+    #                reuses the previous verdict.
+    #   fork PR      the cheap checks only, with no secrets; a maintainer queues it for the rest.
+    # A gated required job is skipped, never absent, so its name is an expression: a skipped job keeps the raw
+    # `${{ ... }}` text as its check name, which matches no required context, so the context stays pending until
+    # a run really executes it. A literal name would report `skipped`, which GitHub and MergeLoop count as a pass.
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled]
+  push:
+    # Post-merge validation of main: the cheap checks, which also seed the uv cache. MergeLoop tests the
+    # rebased head before it merges, so the heavy jobs do not run again here.
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push supersedes a PR run; main runs always finish, since they seed the caches PRs restore.
+# A PR's newer push cancels its older run. A label other than `mergepatrol` gets its own group so it cannot cancel
+# a run in flight. Every other event (a push to main, a dispatch) is its own group and is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && (contains(fromJSON('["opened","reopened","synchronize","ready_for_review","converted_to_draft"]'), github.event.action) || github.event.action == 'labeled' && github.event.label.name == 'mergepatrol') && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -22,7 +36,8 @@ env:
 
 jobs:
   lint:
-    name: lint
+    name: ${{ github.event_name && 'lint' }}
+    if: ${{ (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action) || github.event.action == 'labeled' && github.event.label.name == 'mergepatrol') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -102,6 +117,8 @@ jobs:
   # test directory lands in the second shard rather than in neither.
   test-shard:
     name: test (${{ matrix.shard.name }})
+    if: ${{ !cancelled() && (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'mergepatrol')) && (github.event_name != 'pull_request' || contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action) || github.event.action == 'labeled' && github.event.label.name == 'mergepatrol') && needs.carry.outputs.carried != 'true' }}
+    needs: carry
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -139,11 +156,99 @@ jobs:
           # shellcheck disable=SC2086
           uv run pytest -q -n auto --dist worksteal $SHARD_ARGS
 
-  # One stable `test` check for required-check settings, whatever the shard layout.
+  carry:
+    # A heavy run is a verdict on one head, and a required check belongs to one head's sha, so a push that
+    # changes nothing the tests read would run them again for the same answer. A queued PR's head moves without
+    # the author's code changing when MergeLoop rebases it or merges the trunk into it. This job decides whether
+    # the previous head's verdict still holds and, when it does, posts it under the heavy names; the tests then
+    # skip. Anything else (a first run, a changed diff, a previous head that did not pass in full, a git or API
+    # error) leaves `carried` unset and the tests run.
+    #
+    # A verdict carries only when ALL of these hold:
+    #   - `test` and `hyprland-box` passed on the previous head (a carried one counts: the chain reduces to a
+    #     real run),
+    #   - the PR's own change, taken against its merge base, is byte for byte the same on both heads (a conflict
+    #     resolution that edits it breaks this), and
+    #   - the trunk did not move: both heads share one merge base. Any trunk change can alter what the PR's tests
+    #     import or read, and no file list proves otherwise, so the heavy jobs run again.
+    # A MergeLoop batch is a different tree and never carries.
+    name: Carry the heavy verdict
+    if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'mergepatrol') && !(startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: write  # posts the carried verdicts as check runs
+    outputs:
+      carried: ${{ steps.carry.outputs.carried }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Carry the previous verdict
+        id: carry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -uo pipefail
+          no() {
+            echo "carried=false" >> "$GITHUB_OUTPUT"
+            echo "Not carrying: $1" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_VALUE_0
+
+          # The required `test` is posted last, so a failed post never leaves it green while the shards still run.
+          names=("hyprland-box" "test")
+          runs=$(gh api --paginate "repos/$REPO/commits/$BEFORE/check-runs?per_page=100" \
+            --jq '.check_runs[] | select(.app.slug == "github-actions") | [.id, .name, .conclusion] | @tsv') \
+            || no "the previous head's checks could not be read"
+          for name in "${names[@]}"; do
+            verdict=$(printf '%s\n' "$runs" | awk -F'\t' -v n="$name" '$2 == n && $1 > m { m = $1; c = $3 } END { print c }')
+            [ "$verdict" = "success" ] || no "$name was '${verdict:-absent}' on the previous head"
+          done
+
+          git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "$BEFORE" \
+            || no "the previous head or the base could not be fetched"
+          old_base=$(git merge-base "$BEFORE" "origin/$BASE_REF") || no "no merge base for the previous head"
+          new_base=$(git merge-base "$AFTER" "origin/$BASE_REF") || no "no merge base for the new head"
+
+          # The PR's own change as its paths, modes and before/after blob ids. Blob ids see a binary change or a
+          # moved line that a line diff without positions would not, and equal ids on both heads mean the same bytes.
+          change() { git diff --raw --no-abbrev --no-renames "$1" "$2"; }
+          change "$old_base" "$BEFORE" > "$RUNNER_TEMP/old.change" || no "the previous change could not be read"
+          change "$new_base" "$AFTER" > "$RUNNER_TEMP/new.change" || no "the new change could not be read"
+          [ -s "$RUNNER_TEMP/new.change" ] || no "the PR changes nothing"
+          cmp -s "$RUNNER_TEMP/old.change" "$RUNNER_TEMP/new.change" || no "the PR's own change differs from the tested one"
+
+          # Disjoint files do not make independent tests: trunk can change code, a dependency, a fixture or a
+          # config the PR's tests read. Only an unmoved trunk proves the merged tree is the tested one.
+          [ "$old_base" = "$new_base" ] || no "the trunk moved from $old_base to $new_base"
+
+          summary="Carried from $BEFORE: the PR's change is identical and the trunk has not moved."
+          for name in "${names[@]}"; do
+            gh api -X POST "repos/$REPO/check-runs" \
+              -f name="$name" -f head_sha="$AFTER" -f status=completed -f conclusion=success \
+              -f "output[title]=Carried forward" -f "output[summary]=$summary" > /dev/null \
+              || no "could not post $name"
+          done
+          echo "carried=true" >> "$GITHUB_OUTPUT"
+          echo "$summary" >> "$GITHUB_STEP_SUMMARY"
+
+  # The required `test`: one stable check for required-check settings, whatever the shard layout.
   test:
-    name: test
-    if: always()
-    needs: test-shard
+    name: ${{ github.event_name && 'test' }}
+    if: ${{ !cancelled() && (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'mergepatrol')) && (github.event_name != 'pull_request' || contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action) || github.event.action == 'labeled' && github.event.label.name == 'mergepatrol') && needs.carry.outputs.carried != 'true' }}
+    needs: [carry, test-shard]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -152,7 +257,8 @@ jobs:
           RESULT: ${{ needs.test-shard.result }}
 
   controls:
-    name: controls
+    name: ${{ github.event_name && 'controls' }}
+    if: ${{ (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action) || github.event.action == 'labeled' && github.event.label.name == 'mergepatrol') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -168,7 +274,9 @@ jobs:
 
 
   hyprland-box:
-    name: hyprland-box
+    name: ${{ github.event_name && 'hyprland-box' }}
+    if: ${{ !cancelled() && (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository || contains(github.event.pull_request.labels.*.name, 'mergepatrol')) && (github.event_name != 'pull_request' || contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action) || github.event.action == 'labeled' && github.event.label.name == 'mergepatrol') && needs.carry.outputs.carried != 'true' }}
+    needs: carry
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -179,7 +287,7 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      # Hyprland draws on the host's vkms display, which Firecracker runners lack.
+      # Hyprland draws on the host's vkms display.
       - name: Load vkms
         run: sudo modprobe vkms || { sudo apt-get update -q && sudo apt-get install -yq "linux-modules-extra-$(uname -r)" && sudo modprobe vkms; }
       - name: Build the image and run a session in a box
@@ -196,7 +304,8 @@ jobs:
           docker run --rm "$tag" claude --version
 
   public-scan:
-    name: public-scan
+    name: ${{ github.event_name && 'public-scan' }}
+    if: ${{ (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action) || github.event.action == 'labeled' && github.event.label.name == 'mergepatrol') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -227,7 +336,8 @@ jobs:
           uv run python scripts/scan_public.py "$root" --wheel --docker-context
 
   rules:
-    name: repository rules
+    name: ${{ github.event_name && 'repository rules' }}
+    if: ${{ (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action) || github.event.action == 'labeled' && github.event.label.name == 'mergepatrol') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -242,7 +352,8 @@ jobs:
       - run: uv run --no-project python ci/rules/run.py
 
   workflows:
-    name: workflows
+    name: ${{ github.event_name && 'workflows' }}
+    if: ${{ (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action) || github.event.action == 'labeled' && github.event.label.name == 'mergepatrol') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -258,7 +369,8 @@ jobs:
         run: uvx zizmor==1.30.1 --offline --pedantic .github/workflows
 
   secrets:
-    name: secrets
+    name: ${{ github.event_name && 'secrets' }}
+    if: ${{ (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action) || github.event.action == 'labeled' && github.event.label.name == 'mergepatrol') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

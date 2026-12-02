@@ -339,7 +339,7 @@ def cmd_ci_init(a: argparse.Namespace) -> int:
     path = write_workflow(
         a.path, suite=a.suite, harness=a.harness, model=a.model, repeats=a.repeats, install=a.install,
         isolation=a.isolation.value, branch=a.branch, force=a.force, runner=a.runner,
-        dispatch_runner=a.dispatch_runner, from_checkout=a.from_checkout,
+        dispatch_runner=a.dispatch_runner, from_checkout=a.from_checkout, queue_label=a.queue_label,
         upstreams=csv(a.upstream), report_sinks=csv(a.report_sink),
     )  # fmt: skip
     print(f"wrote {path}\nnext: set the repository variables and secrets it names, then open a pull request")
@@ -501,6 +501,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--branch", default="main", help="the default branch, whose runs are the baseline")
     p.add_argument("--runner", default="ubuntu-24.04", help="runner label for push and pull request runs")
     p.add_argument("--dispatch-runner", help="default runner label for a dispatched campaign (default: --runner)")
+    p.add_argument(
+        "--queue-label",
+        metavar="LABEL",
+        help="run a ready pull request only once it carries this label (the merge queue's); without it every ready "
+        "pull request runs",
+    )
     p.add_argument(
         "--upstream", default="openai,anthropic", metavar="WIRE[,WIRE]",
         help="the meter's wires the repository's models use, from openai and anthropic (default: %(default)s); "
