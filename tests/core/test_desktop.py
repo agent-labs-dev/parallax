@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,21 @@ def test_session_env_never_uses_the_hosts_display(monkeypatch: pytest.MonkeyPatc
     assert env["DISPLAY"] == ":99"
     assert env["SHELL"] == "/bin/sh"
     assert env["GTK_MODULES"] == "gail:atk-bridge"
+
+
+def test_a_window_the_toolkit_named_but_not_mapped_is_not_on_screen(monkeypatch: pytest.MonkeyPatch) -> None:
+    tree = b'     0x400001 "Account Sign-in": ("app.py" "App.py")  420x200+0+0\n     0x400002 "Other": ()  1x1+0+0\n'
+
+    def fake_check_output(argv: list[str], **_: object) -> bytes:
+        return tree
+
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        state = "IsViewable" if argv[-1] == "0x400002" else "IsUnMapped"
+        return subprocess.CompletedProcess(argv, 0, f"  Map State: {state}\n", "")
+
+    monkeypatch.setattr(desktop.subprocess, "check_output", fake_check_output)
+    monkeypatch.setattr(desktop.subprocess, "run", fake_run)
+    assert desktop.on_screen({}) == {"Other"}
 
 
 def test_a_hyprland_session_has_no_x11_display_and_keeps_its_own_wayland_one(monkeypatch: pytest.MonkeyPatch) -> None:
