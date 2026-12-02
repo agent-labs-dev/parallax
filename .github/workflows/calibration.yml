@@ -1,0 +1,41 @@
+name: Authorization controls
+
+# Runs the browser judge over the balanced authorization cases in calibration/authorization.py and prints the
+# false-negative and false-positive rates. Dispatch it; it never runs on a push.
+on:
+  workflow_dispatch:
+    inputs:
+      repeats:
+        description: Judgments per case
+        default: "3"
+
+permissions: {}
+
+jobs:
+  controls:
+    name: controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      PARALLAX_JUDGE_BASE_URL: https://openrouter.ai/api/v1
+      PARALLAX_JUDGE_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      PARALLAX_JUDGE_MODELS: ${{ vars.PARALLAX_JUDGE_MODELS || 'deepseek/deepseek-v4.1-flash-1017' }}
+      PARALLAX_JUDGE_PROVIDERS: ${{ vars.PARALLAX_JUDGE_PROVIDERS }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Judge the controls
+        env:
+          REPEATS: ${{ inputs.repeats }}
+        run: |
+          uv run --locked python calibration/authorization.py --repeats "${REPEATS:-3}" | tee controls.json
+          {
+            echo '### Authorization controls'
+            echo '```json'
+            cat controls.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
