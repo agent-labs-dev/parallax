@@ -235,7 +235,8 @@ jobs:
 
           # The trunk may change what the PR's tests read, so a carry needs the trunk's changes to leave every file
           # the PR changes alone. Both lists are NUL-separated and renames are split, so a moved file counts on both
-          # sides. An unmoved trunk has an empty list. Any unrelated trunk change is covered by `lint`, a need of
+          # sides. The identical blob ids above already imply this; it is kept as the stated rule and a second guard.
+          # An unmoved trunk has an empty list. Any unrelated trunk change is covered by `lint`, a need of
           # this job, whose whole-package type check ran on the new head.
           git diff --name-only --no-renames -z "$new_base" "$AFTER" | sort -z > "$RUNNER_TEMP/pr.files" \
             || no "the PR's files could not be read"
