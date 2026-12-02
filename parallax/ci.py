@@ -29,9 +29,9 @@ TEMPLATE = """\
 {header}name: Parallax evals
 
 on:
-  # A draft runs nothing.{queue_comment}
+  # A draft runs nothing; converting a PR to draft cancels its run.{queue_comment}
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review{labeled}]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft{labeled}]
   push:
     branches: [{branch}]
   # A campaign: each dispatch gets a fresh runner, so every run starts from the same clean machine.

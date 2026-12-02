@@ -15,7 +15,7 @@ on:
     # A gated required job is skipped, never absent, so its name is an expression: a skipped job keeps the raw
     # `${{ ... }}` text as its check name, which matches no required context, so the context stays pending until
     # a run really executes it. A literal name would report `skipped`, which GitHub and MergeLoop count as a pass.
-    types: [opened, reopened, synchronize, ready_for_review, labeled]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled]
   push:
     # Post-merge validation of main: the cheap checks, which also seed the uv cache. MergeLoop tests the
     # rebased head before it merges, so the heavy jobs do not run again here.
@@ -28,7 +28,7 @@ permissions:
 # A PR's newer push cancels its older run. A label other than `mergepatrol` gets its own group so it cannot cancel
 # a run in flight. Every other event (a push to main, a dispatch) is its own group and is never cancelled.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && (contains(fromJSON('["opened","reopened","synchronize","ready_for_review"]'), github.event.action) || github.event.action == 'labeled' && github.event.label.name == 'mergepatrol') && github.ref || github.run_id }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && (contains(fromJSON('["opened","reopened","synchronize","ready_for_review","converted_to_draft"]'), github.event.action) || github.event.action == 'labeled' && github.event.label.name == 'mergepatrol') && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -169,7 +169,9 @@ jobs:
     #     real run),
     #   - the PR's own change, taken against its merge base, is byte for byte the same on both heads (a conflict
     #     resolution that edits it breaks this), and
-    #   - what the trunk moved between the two merge bases touches none of the files the PR changes.
+    #   - what the trunk moved between the two merge bases is documentation only (Markdown or docs/) and touches
+    #     none of the files the PR changes. Any other trunk change can alter what the PR's tests import or
+    #     run, so the heavy jobs run again.
     # A MergeLoop batch is a different tree and never carries.
     name: Carry the heavy verdict
     if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'mergepatrol') && !(startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -229,12 +231,16 @@ jobs:
           [ -s "$RUNNER_TEMP/new.change" ] || no "the PR changes nothing"
           cmp -s "$RUNNER_TEMP/old.change" "$RUNNER_TEMP/new.change" || no "the PR's own change differs from the tested one"
 
+          # Disjoint files do not make independent tests (trunk can change code the PR's tests import), so the
+          # trunk may only have moved documentation: a Markdown file or anything under docs/.
           git diff --name-only "$old_base" "$new_base" | sort > "$RUNNER_TEMP/trunk.files"
           git diff --name-only "$new_base" "$AFTER" | sort > "$RUNNER_TEMP/pr.files"
+          code=$(grep -vE '(\.md$|^docs/)' "$RUNNER_TEMP/trunk.files") || true
+          [ -z "$code" ] || no "the trunk moved beyond documentation: $(echo "$code" | head -5 | tr '\n' ' ')"
           overlap=$(comm -12 "$RUNNER_TEMP/trunk.files" "$RUNNER_TEMP/pr.files")
           [ -z "$overlap" ] || no "the trunk moved in files the PR changes: $(echo "$overlap" | head -5 | tr '\n' ' ')"
 
-          summary="Carried from $BEFORE: the PR's change is identical and the trunk moved only in files it does not touch."
+          summary="Carried from $BEFORE: the PR's change is identical and the trunk moved only documentation."
           for name in "${names[@]}"; do
             gh api -X POST "repos/$REPO/check-runs" \
               -f name="$name" -f head_sha="$AFTER" -f status=completed -f conclusion=success \
