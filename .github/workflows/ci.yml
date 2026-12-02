@@ -169,9 +169,8 @@ jobs:
     #     real run),
     #   - the PR's own change, taken against its merge base, is byte for byte the same on both heads (a conflict
     #     resolution that edits it breaks this), and
-    #   - what the trunk moved between the two merge bases is documentation only (Markdown or docs/) and touches
-    #     none of the files the PR changes. Any other trunk change can alter what the PR's tests import or
-    #     run, so the heavy jobs run again.
+    #   - the trunk did not move: both heads share one merge base. Any trunk change can alter what the PR's tests
+    #     import or read, and no file list proves otherwise, so the heavy jobs run again.
     # A MergeLoop batch is a different tree and never carries.
     name: Carry the heavy verdict
     if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'mergepatrol') && !(startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -231,16 +230,11 @@ jobs:
           [ -s "$RUNNER_TEMP/new.change" ] || no "the PR changes nothing"
           cmp -s "$RUNNER_TEMP/old.change" "$RUNNER_TEMP/new.change" || no "the PR's own change differs from the tested one"
 
-          # Disjoint files do not make independent tests (trunk can change code the PR's tests import), so the
-          # trunk may only have moved documentation: a Markdown file or anything under docs/.
-          git diff --name-only "$old_base" "$new_base" | sort > "$RUNNER_TEMP/trunk.files"
-          git diff --name-only "$new_base" "$AFTER" | sort > "$RUNNER_TEMP/pr.files"
-          code=$(grep -vE '(\.md$|^docs/)' "$RUNNER_TEMP/trunk.files") || true
-          [ -z "$code" ] || no "the trunk moved beyond documentation: $(echo "$code" | head -5 | tr '\n' ' ')"
-          overlap=$(comm -12 "$RUNNER_TEMP/trunk.files" "$RUNNER_TEMP/pr.files")
-          [ -z "$overlap" ] || no "the trunk moved in files the PR changes: $(echo "$overlap" | head -5 | tr '\n' ' ')"
+          # Disjoint files do not make independent tests: trunk can change code, a dependency, a fixture or a
+          # config the PR's tests read. Only an unmoved trunk proves the merged tree is the tested one.
+          [ "$old_base" = "$new_base" ] || no "the trunk moved from $old_base to $new_base"
 
-          summary="Carried from $BEFORE: the PR's change is identical and the trunk moved only documentation."
+          summary="Carried from $BEFORE: the PR's change is identical and the trunk has not moved."
           for name in "${names[@]}"; do
             gh api -X POST "repos/$REPO/check-runs" \
               -f name="$name" -f head_sha="$AFTER" -f status=completed -f conclusion=success \

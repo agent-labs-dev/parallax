@@ -1,4 +1,4 @@
-"""The carry job reuses a heavy verdict only when the rebased tree is still the tested one."""
+"""The carry job reuses a heavy verdict only while the trunk has not moved."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ fi
 """
 
 
-def _carried(tmp_path: Path, trunk_file: str) -> bool:
+def _carried(tmp_path: Path, trunk_file: str | None) -> bool:
     origin = tmp_path / "origin.git"
     subprocess.run(["git", "init", "--bare", "-q", str(origin)], check=True)
     repo = tmp_path / "repo"
@@ -44,11 +44,14 @@ def _carried(tmp_path: Path, trunk_file: str) -> bool:
     (repo / "app.py").write_text("from policy import LIMIT\nassert 8 <= LIMIT\n")
     before = commit("the PR")
     git("switch", "-q", "main")
-    (repo / trunk_file).write_text("LIMIT = 5\n" if trunk_file.endswith(".py") else "changed\n")
-    commit("trunk moves")
+    if trunk_file:
+        (repo / trunk_file).write_text("LIMIT = 5\n" if trunk_file.endswith(".py") else "changed\n")
+        commit("trunk moves")
     git("push", "-q", "origin", "main", "feature")
     git("switch", "-q", "feature")
     git("rebase", "-q", "main")
+    if not trunk_file:
+        git("commit", "-q", "--amend", "-m", "the PR, reworded")
     after = git("rev-parse", "HEAD")
 
     tools = tmp_path / "bin"
@@ -81,6 +84,6 @@ def _carried(tmp_path: Path, trunk_file: str) -> bool:
     return "carried=true" in output.read_text()
 
 
-@pytest.mark.parametrize(("trunk_file", "carried"), [("policy.py", False), ("docs/notes.md", True)])
-def test_carry_only_across_a_documentation_only_trunk_move(tmp_path: Path, trunk_file: str, carried: bool) -> None:
+@pytest.mark.parametrize(("trunk_file", "carried"), [("policy.py", False), ("docs/notes.md", False), (None, True)])
+def test_carry_only_while_the_trunk_has_not_moved(tmp_path: Path, trunk_file: str | None, carried: bool) -> None:
     assert _carried(tmp_path, trunk_file) is carried
