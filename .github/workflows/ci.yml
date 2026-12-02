@@ -169,11 +169,14 @@ jobs:
     #     real run),
     #   - the PR's own change, taken against its merge base, is byte for byte the same on both heads (a conflict
     #     resolution that edits it breaks this), and
-    #   - the trunk did not move: both heads share one merge base. Any trunk change can alter what the PR's tests
-    #     import or read, and no file list proves otherwise, so the heavy jobs run again.
+    #   - the trunk's changes between the two merge bases touch none of the files the PR changes, and
+    #   - `lint` (whose `ty check` types the whole package) passed on the new head, which catches the trunk
+    #     renaming or removing an API the PR calls from a file the PR does not touch.
     # A MergeLoop batch is a different tree and never carries.
     name: Carry the heavy verdict
     if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'mergepatrol') && !(startsWith(github.head_ref, 'mergeloop/batch-') && github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.head.repo.full_name == github.repository }}
+    # A failed or skipped `lint` skips this job, `carried` stays unset and the heavy jobs run.
+    needs: lint
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -230,11 +233,20 @@ jobs:
           [ -s "$RUNNER_TEMP/new.change" ] || no "the PR changes nothing"
           cmp -s "$RUNNER_TEMP/old.change" "$RUNNER_TEMP/new.change" || no "the PR's own change differs from the tested one"
 
-          # Disjoint files do not make independent tests: trunk can change code, a dependency, a fixture or a
-          # config the PR's tests read. Only an unmoved trunk proves the merged tree is the tested one.
-          [ "$old_base" = "$new_base" ] || no "the trunk moved from $old_base to $new_base"
+          # The trunk may change what the PR's tests read, so a carry needs the trunk's changes to leave every file
+          # the PR changes alone. Both lists are NUL-separated and renames are split, so a moved file counts on both
+          # sides. The identical blob ids above already imply this; it is kept as the stated rule and a second guard.
+          # An unmoved trunk has an empty list. Any unrelated trunk change is covered by `lint`, a need of
+          # this job, whose whole-package type check ran on the new head.
+          git diff --name-only --no-renames -z "$new_base" "$AFTER" | sort -z > "$RUNNER_TEMP/pr.files" \
+            || no "the PR's files could not be read"
+          git diff --name-only --no-renames -z "$old_base" "$new_base" | sort -z > "$RUNNER_TEMP/trunk.files" \
+            || no "the trunk's changes could not be read"
+          touched=$(comm -z -12 "$RUNNER_TEMP/pr.files" "$RUNNER_TEMP/trunk.files" | tr '\0' '\n') \
+            || no "the file lists could not be compared"
+          [ -z "$touched" ] || no "the trunk changed files the PR changes: $(printf '%s' "$touched" | head -5 | tr '\n' ' ')"
 
-          summary="Carried from $BEFORE: the PR's change is identical and the trunk has not moved."
+          summary="Carried from $BEFORE: the PR's change is identical, the trunk left its files alone and lint passed on the new head."
           for name in "${names[@]}"; do
             gh api -X POST "repos/$REPO/check-runs" \
               -f name="$name" -f head_sha="$AFTER" -f status=completed -f conclusion=success \

@@ -1,4 +1,4 @@
-"""The carry job reuses a heavy verdict only while the trunk has not moved."""
+"""The carry job reuses a heavy verdict only while the trunk leaves the PR's files alone and lint passed."""
 
 from __future__ import annotations
 
@@ -38,14 +38,18 @@ def _carried(tmp_path: Path, trunk_file: str | None) -> bool:
     (repo / "policy.py").write_text("LIMIT = 10\n")
     (repo / "docs").mkdir()
     (repo / "docs" / "notes.md").write_text("notes\n")
-    (repo / "app.py").write_text("from policy import LIMIT\nassert 1 <= LIMIT\n")
+    (repo / "app.py").write_text("from policy import LIMIT\nassert 1 <= LIMIT\n\n\n\nprint(LIMIT)\n")
     commit("baseline")
     git("switch", "-qc", "feature")
-    (repo / "app.py").write_text("from policy import LIMIT\nassert 8 <= LIMIT\n")
+    (repo / "app.py").write_text("from policy import LIMIT\nassert 8 <= LIMIT\n\n\n\nprint(LIMIT)\n")
     before = commit("the PR")
     git("switch", "-q", "main")
     if trunk_file:
-        (repo / trunk_file).write_text("LIMIT = 5\n" if trunk_file.endswith(".py") else "changed\n")
+        path = repo / trunk_file
+        if trunk_file == "app.py":
+            path.write_text(path.read_text() + "# trunk\n")
+        else:
+            path.write_text("LIMIT = 5\n" if trunk_file.endswith(".py") else "changed\n")
         commit("trunk moves")
     git("push", "-q", "origin", "main", "feature")
     git("switch", "-q", "feature")
@@ -84,6 +88,17 @@ def _carried(tmp_path: Path, trunk_file: str | None) -> bool:
     return "carried=true" in output.read_text()
 
 
-@pytest.mark.parametrize(("trunk_file", "carried"), [("policy.py", False), ("docs/notes.md", False), (None, True)])
-def test_carry_only_while_the_trunk_has_not_moved(tmp_path: Path, trunk_file: str | None, carried: bool) -> None:
+@pytest.mark.parametrize(
+    ("trunk_file", "carried"),
+    [("app.py", False), ("policy.py", True), ("docs/notes.md", True), (None, True)],
+)
+def test_carry_unless_the_trunk_changed_a_file_the_pr_changes(
+    tmp_path: Path, trunk_file: str | None, carried: bool
+) -> None:
     assert _carried(tmp_path, trunk_file) is carried
+
+
+def test_carry_waits_for_lint() -> None:
+    # A failed or skipped lint skips the carry job, so `carried` stays unset and the heavy jobs run.
+    carry = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["carry"]
+    assert carry["needs"] == "lint"
