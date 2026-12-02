@@ -173,6 +173,19 @@ def test_ci_init_writes_a_workflow_that_runs_compares_and_comments(tmp_path: Pat
     assert main([*argv, "--force"]) == OK
 
 
+def test_ci_init_runs_no_draft_and_waits_for_the_queue_label_when_given_one(tmp_path: Path) -> None:
+    path = tmp_path / "parallax.yml"
+    argv = ["ci", "init", "--suite", "core", "--harness", "hermes", "--path", str(path)]
+    assert main(argv) == OK
+    plain = yaml.safe_load(path.read_text())
+    assert "labeled" not in plain[True]["pull_request"]["types"] and "draft" in plain["jobs"]["evaluate"]["if"]
+    assert main([*argv, "--queue-label", "queue", "--force"]) == OK
+    queued = yaml.safe_load(path.read_text())
+    assert "labeled" in queued[True]["pull_request"]["types"]
+    assert "labels.*.name, 'queue'" in queued["jobs"]["evaluate"]["if"]
+    assert "-label" in queued["concurrency"]["group"]
+
+
 @pytest.mark.parametrize("wire", ["openai", "anthropic"])
 def test_ci_init_names_only_the_upstream_wire_it_is_given(tmp_path: Path, wire: str) -> None:
     path = tmp_path / "parallax.yml"

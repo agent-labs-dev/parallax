@@ -4,9 +4,15 @@ name: ci
 # Semantic controls require LLM judge credentials and run separately; this gate validates task structure only.
 
 on:
+  # A draft runs nothing. A ready pull request runs the cheap checks; the tests and the Hyprland box run
+  # once it carries the MergeLoop queue label (`label` in .mergeloop/mergeloop.yml), which MergeLoop sets
+  # after it rebases, so that run tests the tree that merges. A pull request from a fork has no label to wait
+  # for and runs everything, without secrets. The required `test` is a commit status that only such a run
+  # posts (report-gate.sh): an unqueued pull request has none, so it stays "expected", never skipped.
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +20,8 @@ permissions:
 
 # A newer push supersedes a PR run; main runs always finish, since they seed the caches PRs restore.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Another label's event gets its own group: it must not cancel a queued run in progress.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'mergepatrol' && '-label' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -23,6 +30,7 @@ env:
 jobs:
   lint:
     name: lint
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -102,6 +110,7 @@ jobs:
   # test directory lands in the second shard rather than in neither.
   test-shard:
     name: test (${{ matrix.shard.name }})
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || contains(github.event.pull_request.labels.*.name, 'mergepatrol')) && (github.event.action != 'labeled' || github.event.label.name == 'mergepatrol') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -139,20 +148,43 @@ jobs:
           # shellcheck disable=SC2086
           uv run pytest -q -n auto --dist worksteal $SHARD_ARGS
 
-  # One stable `test` check for required-check settings, whatever the shard layout.
+  # The required `test`. On a same-repo pull request this job is "test gate" and reports `test` as a commit
+  # status only when the tests ran, so an unqueued pull request has no `test` and cannot merge on a skipped one.
   test:
-    name: test
-    if: always()
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'test gate' || 'test' }}
+    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || contains(github.event.pull_request.labels.*.name, 'mergepatrol')) && (github.event.action != 'labeled' || github.event.label.name == 'mergepatrol') }}
     needs: test-shard
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write  # the `test` commit status
     steps:
-      - run: test "$RESULT" = success
+      - id: gate
         env:
           RESULT: ${{ needs.test-shard.result }}
+        run: |
+          if [ "$RESULT" = success ]; then echo ok=ok >> "$GITHUB_OUTPUT"; else echo ok=fail >> "$GITHUB_OUTPUT"; fi
+      - name: Check out the status script
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Post the status
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          OK: ${{ steps.gate.outputs.ok }}
+        run: bash .github/scripts/report-gate.sh test "$OK" "Tested in run $GITHUB_RUN_ID"
+      - name: Fail when the tests did not pass
+        if: ${{ steps.gate.outputs.ok != 'ok' }}
+        run: exit 1
 
   controls:
     name: controls
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -169,6 +201,7 @@ jobs:
 
   hyprland-box:
     name: hyprland-box
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || contains(github.event.pull_request.labels.*.name, 'mergepatrol')) && (github.event.action != 'labeled' || github.event.label.name == 'mergepatrol') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -197,6 +230,7 @@ jobs:
 
   public-scan:
     name: public-scan
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -228,6 +262,7 @@ jobs:
 
   rules:
     name: repository rules
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -243,6 +278,7 @@ jobs:
 
   workflows:
     name: workflows
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -259,6 +295,7 @@ jobs:
 
   secrets:
     name: secrets
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
