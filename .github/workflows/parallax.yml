@@ -49,7 +49,7 @@ on:
         required: true
       runner:
         description: Runner label
-        default: "blacksmith-16vcpu-ubuntu-2404"
+        default: "ubuntu-24.04"
 
 # Each job widens these for itself.
 permissions: {}
@@ -98,16 +98,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
-      - name: Refuse a Hyprland suite on Firecracker
-        # Its box needs the vkms module, which a Firecracker runner cannot load.
-        if: ${{ contains(inputs.runner || 'ubuntu-24.04', 'blacksmith') && contains(inputs.suite, 'hyprland') }}
-        run: |
-          echo "::error::a hyprland desktop task needs a runner that can load vkms: dispatch it with runner=ubuntu-24.04"
-          exit 1
       - name: Load vkms
-        # A hyprland desktop task's box drives the kernel's virtual display, so it runs where the module loads: GitHub's
-        # own runners do, a Firecracker one does not and runs no such task.
-        if: ${{ !contains(inputs.runner || 'ubuntu-24.04', 'blacksmith') }}
+        # A hyprland desktop task's box drives the kernel's virtual display, so it needs a runner that can load the module.
         run: |
           sudo modprobe vkms || { sudo apt-get update -q && sudo apt-get install -yq "linux-modules-extra-$(uname -r)" && sudo modprobe vkms; }
       - name: Evaluate

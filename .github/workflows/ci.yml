@@ -179,7 +179,7 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      # Hyprland draws on the host's vkms display, which Firecracker runners lack.
+      # Hyprland draws on the host's vkms display.
       - name: Load vkms
         run: sudo modprobe vkms || { sudo apt-get update -q && sudo apt-get install -yq "linux-modules-extra-$(uname -r)" && sudo modprobe vkms; }
       - name: Build the image and run a session in a box
