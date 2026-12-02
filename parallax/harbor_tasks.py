@@ -461,10 +461,10 @@ async def _check_container_image(container: str, spec: HarborTaskSpec) -> None:
         return
     code, image_id, err = await _docker("inspect", "--format", "{{.Image}}", container)
     if code != 0:
-        raise HarborTaskError(f"cannot inspect container {container!r}: {err.strip()[-300:]}")
+        raise HarborTaskError(f"cannot inspect container {container!r}: {err.strip()}")
     code, out, err = await _docker("image", "inspect", "--format", "{{json .RepoDigests}}", image_id.strip())
     if code != 0:
-        raise HarborTaskError(f"cannot inspect the container image: {err.strip()[-300:]}")
+        raise HarborTaskError(f"cannot inspect the container image: {err.strip()}")
     try:
         digests = [str(item).rsplit("@", 1)[-1] for item in json.loads(out or "[]")]
     except (ValueError, TypeError) as exc:
@@ -523,7 +523,7 @@ async def run_verifier(container: str, data: JsonObject) -> dict[str, JsonValue]
     tests = Path(str(data["task_dir"])) / "tests"
     code, out, err = await _docker("inspect", "--format", "{{.State.Running}}", container)
     if code != 0 or out.strip() != "true":
-        raise HarborTaskError(f"container {container!r} is not a live task container: {err.strip()[-300:]}")
+        raise HarborTaskError(f"container {container!r} is not a live task container: {err.strip()}")
     await _check_container_image(container, spec)
     timeout = spec.verifier_timeout_s
     # Restart kills every process the agent left (a self-respawning reward writer included)
@@ -531,19 +531,19 @@ async def run_verifier(container: str, data: JsonObject) -> dict[str, JsonValue]
     # sends SIGKILL at once: a stop grace only waits on a PID 1 that ignores SIGTERM.
     code, _out, err = await _docker("restart", "-t", "0", container)
     if code != 0:
-        return _infra(f"restarting the task container failed (exit {code}): {err.strip()[-300:]}", copy_exit=code)
+        return _infra(f"restarting the task container failed (exit {code}): {err.strip()}", copy_exit=code)
     code, _out, err = await _docker(
         "exec", "-u", "0", container, "sh", "-c", "rm -rf /tests /logs/verifier; mkdir -p /tests /logs/verifier"
     )
     if code != 0:
         if _docker_failed(code, err):
             return _infra(f"docker failed preparing /tests (exit {code})", copy_exit=code)
-        return _agent(f"preparing /tests failed (exit {code}): {err.strip()[-300:]}", copy_exit=code)
+        return _agent(f"preparing /tests failed (exit {code}): {err.strip()}", copy_exit=code)
     code, _out, err = await _docker("cp", f"{tests}/.", f"{container}:/tests")
     if code != 0:
         if _docker_failed(code, err):
             return _infra(f"docker failed copying pinned tests (exit {code})", copy_exit=code)
-        return _agent(f"copying pinned tests failed (exit {code}): {err.strip()[-300:]}", copy_exit=code)
+        return _agent(f"copying pinned tests failed (exit {code}): {err.strip()}", copy_exit=code)
     # Upstream Harbor executes the test script directly (its shebang chooses the shell), as root.
     command = (
         f"mkdir -p /logs/verifier; chmod +x /tests/test.sh; "
@@ -670,7 +670,7 @@ async def start_task_container(
     ref = _image_ref(spec)
     code, _out, err = await _docker("pull", ref, timeout=IMAGE_PULL_TIMEOUT_S)
     if code != 0:
-        raise HarborTaskError(f"pulling task image {ref} failed (exit {code}): {err.strip()[-300:]}")
+        raise HarborTaskError(f"pulling task image {ref} failed (exit {code}): {err.strip()}")
     # Docker's default capability set, as upstream Harbor uses: `--cap-drop ALL` breaks apt in
     # most TB2 test scripts (`setgroups`/`seteuid` fail). `no-new-privileges` alone was verified
     # to keep `apt-get` working on a Debian image.
@@ -680,11 +680,11 @@ async def start_task_container(
     )  # fmt: skip
     code, out, err = await _docker(*argv)
     if code != 0:
-        raise HarborTaskError(f"starting task container failed (exit {code}): {err.strip()[-300:]}")
+        raise HarborTaskError(f"starting task container failed (exit {code}): {err.strip()}")
     if spec.network_mode == "public" and network is not None:
         code, _out, err = await _docker("network", "connect", network, container)
         if code != 0:
-            raise HarborTaskError(f"joining the run network failed (exit {code}): {err.strip()[-300:]}")
+            raise HarborTaskError(f"joining the run network failed (exit {code}): {err.strip()}")
     return container
 
 
@@ -706,7 +706,7 @@ async def remove_container(container: str) -> None:
     else:
         code, _out, err = task.result()
         if code != 0 and "No such container" not in err:
-            logger.warning("removing task container %s failed (exit %s): %s", container, code, err.strip()[-300:])
+            logger.warning("removing task container %s failed (exit %s): %s", container, code, err.strip())
     if cancelled:
         raise asyncio.CancelledError
 
@@ -720,7 +720,7 @@ async def sweep_run_containers(run_id: str) -> None:
     try:
         code, out, err = await _docker("ps", "-aq", "--filter", f"label={RUN_LABEL}={run_id}")
         if code != 0:
-            logger.warning("sweeping run %s containers failed (exit %s): %s", run_id, code, err.strip()[-300:])
+            logger.warning("sweeping run %s containers failed (exit %s): %s", run_id, code, err.strip())
             return
         for container in out.split():
             await remove_container(container)
@@ -737,12 +737,12 @@ async def run_solution(container: str, data: JsonObject) -> tuple[int | None, st
     solution = Path(str(data["task_dir"])) / "solution"
     code, _out, err = await _docker("cp", f"{solution}/.", f"{container}:/solution")
     if code != 0:
-        return code, f"copying solution failed: {err.strip()[-300:]}"
+        return code, f"copying solution failed: {err.strip()}"
     code, out, err = await _docker(
         "exec", "-u", "0", container, "sh", "-c",
         "chmod +x /solution/solve.sh; /solution/solve.sh", timeout=float(spec.agent_timeout_s + 30),
     )  # fmt: skip
-    return code, (err or out).strip()[-300:]
+    return code, (err or out).strip()
 
 
 # ---------------------------------------------------------------------------

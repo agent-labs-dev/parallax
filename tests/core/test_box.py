@@ -35,6 +35,7 @@ from parallax.box import (
     device_box,
     docker,
     snapshot,
+    trusted_verify,
     verify_docker,
     verify_host,
 )
@@ -167,6 +168,22 @@ async def test_host_verify_runs_on_a_copy(tmp_path: Path) -> None:
     assert missing.error is not None and missing.exit is None
     slow = await verify_host(snap, command_check(sys.executable, "-c", "import time; time.sleep(30)", timeout_s=1))
     assert slow.exit is None and slow.error is None and "timeout" in slow.stderr
+
+
+async def test_remote_verify_never_runs_agent_code_on_the_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from parallax.task import load_task
+
+    snap = tmp_path / "snap"
+    snap.mkdir()
+    ran = tmp_path / "ran"
+    script = f"import pathlib; pathlib.Path({str(ran)!r}).write_text('x')"
+    monkeypatch.setenv("PATH", str(tmp_path))  # no docker CLI
+    task = load_task(Path("tasks/core/files-desktop-fill-expense-form"))
+    outcomes = await trusted_verify(
+        task, snap, [command_check(sys.executable, "-c", script)], isolation=Isolation.REMOTE
+    )
+    assert not ran.exists()
+    assert outcomes["verify"].exit is None and "docker" in (outcomes["verify"].error or "")
 
 
 def local_image(tag: str) -> bool:
@@ -593,3 +610,16 @@ async def test_a_failed_docker_command_reports_what_the_failing_step_printed(tmp
         await boxes.docker("build", "-f", "box.Dockerfile", ".")
     assert "returned a non-zero code: 1" in str(caught.value)
     assert "npm error 404 example-cli not found" in str(caught.value)
+
+
+async def test_a_failed_docker_command_keeps_the_first_failure_of_a_long_stderr(tmp_path, monkeypatch) -> None:
+    fake = tmp_path / "docker"
+    fake.write_text(
+        "#!/bin/sh\necho 'first failure: download refused' >&2\nyes 'later noise' | head -n 400 >&2\nexit 1\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    with pytest.raises(boxes.BoxError) as caught:
+        await boxes.docker("build", ".")
+    assert str(caught.value).count("later noise") == 400
+    assert "first failure: download refused" in str(caught.value)

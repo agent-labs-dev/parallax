@@ -1,8 +1,8 @@
-"""JSON-line worker for browser-use 1.x in Browser Use's fast gateway configuration.
+"""JSON-line worker for browser-use 1.x with an OpenRouter model, in accessibility-tree mode.
 
-The model is fixed by the arm, not the trial: GPT-6 Luna through OpenRouter at
-low reasoning effort, run in browser-use's accessibility-tree mode. OpenRouter serves it
-under the OpenAI-compatible id `openai/gpt-6-luna`, and `ChatOpenAI` with a
+The arm names the model and its reasoning effort. `browser-use-1-luna` is Browser Use's own fast gateway
+configuration: GPT-6 Luna through OpenRouter at low reasoning effort; `browser-use-1` runs the trial's model at its
+own default effort. `ChatOpenAI` with a
 non-OpenAI `base_url` sends chat completions with `reasoning_effort` as-is, so
 the effort goes on the model, not `Agent(reasoning=...)`, which such servers do
 not receive. Parallax judges every run itself, so browser-use's own judge,
@@ -10,7 +10,9 @@ which defaults to on and spends a model call, is off.
 
 Parallax opens the cloud browser (the shared screen, the explicit proxy, the task's start page loaded) and hands the
 worker its CDP URL, so every arm starts on the same page in the same browser. The worker attaches, runs the agent
-inside the time the host leaves it, and reports the page it ended on.
+inside the time the host leaves it, and reports the page it ended on. Its model calls go through the host's relay
+(`model_base_url`), which keeps the cost OpenRouter bills for each: browser-use prices only the models its price table
+knows.
 """
 
 from __future__ import annotations
@@ -27,7 +29,6 @@ import time
 from typing import Any
 
 MODEL = "openai/gpt-6-luna"
-OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 URL_SECONDS = 5.0
 
 
@@ -45,13 +46,20 @@ async def run(request: dict[str, object]) -> None:
         agent_mode = next(m for m in importlib.import_module("browser_use.repl.session").MODES if m != "default")
         key = os.environ.get("OPENROUTER_API_KEY")
         if not key:
-            raise RuntimeError("browser-use-1-luna needs OPENROUTER_API_KEY for its model")
+            raise RuntimeError("a browser-use 1.x worker needs OPENROUTER_API_KEY for its model")
         # The host's limit for this turn, so a browser whose stop is missed stops itself (cloud.browser_minutes).
         browser = browser_type(cdp_url=request["cdp_url"], keep_alive=True)
         started = time.monotonic()
         await browser.start()
         emit({"event": "ready", "open_seconds": time.monotonic() - started})
-        llm = chat_openai(MODEL, base_url=OPENROUTER_BASE_URL, api_key=key, reasoning_effort="low")
+        # The arm names the model and its effort; an effort of None sends none, so the model runs at its own default.
+        effort = request.get("reasoning_effort")
+        llm = chat_openai(
+            request["model"],
+            base_url=request["model_base_url"],
+            api_key=key,
+            **({"reasoning_effort": effort} if effort else {}),
+        )
         sensitive = request.get("sensitive_data")
         schema = request.get("answer_schema")
         agent = agent_type(
@@ -64,7 +72,7 @@ async def run(request: dict[str, object]) -> None:
             # The schema the judge is shown is the one the agent answers to; a JSON-schema dict takes StructuredDict.
             output_model_schema=importlib.import_module("pydantic_ai").StructuredDict(schema) if schema else None,
         )
-        # The time the host leaves the agent, so a run at its limit still returns its usage and cost.
+        # The time the host leaves the agent, so a run at its limit still returns.
         result = await agent.run(max_steps=1_000_000, timeout=request["timeout"])
         served = models(result.messages)
         structured = result.structured_output
@@ -78,9 +86,6 @@ async def run(request: dict[str, object]) -> None:
                 "successful": result.is_successful(),
                 "step_log": steps(result.messages),
                 "actual_models": served,
-                "usage": [{**result.usage, "model": served[0]}] if len(served) == 1 else [],
-                # None when browser-use has no price for the model: unpriced, never free.
-                "cost_lines": [{"component": "model", "dollars": result.cost_usd}],
             }
         )
         await asyncio.to_thread(sys.stdin.readline)
@@ -106,7 +111,7 @@ def unavailable_or(result: Any) -> str:
 
 async def active_url(browser: Any) -> str | None:
     """The page the agent's tab ended on, so the host reads that page and not a guess among several tabs. The daemon
-    can stall, and the result with its cost must still reach the host, so the read is bounded."""
+    can stall, and the result must still reach the host, so the read is bounded."""
 
     def read() -> str | None:
         browser.remember_tab()
@@ -118,6 +123,10 @@ async def active_url(browser: Any) -> str | None:
     read_done: concurrent.futures.Future[str | None] = concurrent.futures.Future()
 
     def run_read() -> None:
+        # Running, so the timeout below gives up on the read without cancelling it: a read that answers late
+        # settles a future nobody awaits, instead of setting a result on a cancelled one.
+        if not read_done.set_running_or_notify_cancel():
+            return
         try:
             read_done.set_result(read())
         except Exception as error:

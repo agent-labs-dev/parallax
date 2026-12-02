@@ -98,7 +98,7 @@ async def _run(*argv: str | Path, env: dict[str, str] | None = None) -> str:
     out, err = await proc.communicate()
     if proc.returncode != 0:
         command = " ".join(str(part) for part in argv[:4])
-        raise HarnessError(f"{command} failed: {err.decode(errors='replace').strip()[-500:]}")
+        raise HarnessError(f"{command} failed: {err.decode(errors='replace').strip()}")
     return out.decode().strip()
 
 

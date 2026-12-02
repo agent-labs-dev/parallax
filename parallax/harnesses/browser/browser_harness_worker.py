@@ -15,7 +15,7 @@ import os
 import shutil
 import signal
 import sys
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -28,6 +28,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import StreamingResponse
 from starlette.routing import Route
+from starlette.types import Receive, Scope, Send
 
 from parallax.harnesses.parsers import result_text
 
@@ -38,10 +39,12 @@ FORWARDED_HEADERS = ("authorization", "x-api-key", "content-type", "accept", "an
 
 
 class Wire(StrEnum):
-    """The generation API an agent calls: Codex uses OpenAI Responses, Claude Code Anthropic Messages."""
+    """The generation API an agent calls, named by its path's last segment: Codex uses OpenAI Responses, Claude Code
+    Anthropic Messages, browser-use 1.x's `ChatOpenAI` chat completions."""
 
     RESPONSES = "responses"
     MESSAGES = "messages"
+    CHAT_COMPLETIONS = "completions"
 
 
 class Agent(StrEnum):
@@ -90,7 +93,8 @@ class Billed:
 
 def billed(body: bytes, model: str, wire: Wire) -> Billed:
     """A generation's usage from its JSON body or its SSE stream: the last usage object, which on both wires is the
-    one OpenRouter adds its `cost` to (`response.completed` on Responses, `message_delta` on Messages)."""
+    one OpenRouter adds its `cost` to (`response.completed` on Responses, `message_delta` on Messages, the final chunk
+    on chat completions)."""
     text = body.decode(errors="replace")
     payloads = [line[len("data:") :].strip() for line in text.splitlines() if line.startswith("data:")] or [text]
     usage: dict[str, Any] = {}
@@ -113,13 +117,23 @@ def billed(body: bytes, model: str, wire: Wire) -> Billed:
             # input_tokens already counts the cached ones.
             cache_read, cache_write = int(_object(usage.get("input_tokens_details")).get("cached_tokens") or 0), 0
             total_input = int(usage.get("input_tokens") or 0)
+            output = int(usage.get("output_tokens") or 0)
             reasoning = int(_object(usage.get("output_tokens_details")).get("reasoning_tokens") or 0)
         case Wire.MESSAGES:
             # input_tokens counts only what was neither read from nor written to the cache.
             cache_read = int(usage.get("cache_read_input_tokens") or 0)
             cache_write = int(usage.get("cache_creation_input_tokens") or 0)
             total_input = int(usage.get("input_tokens") or 0) + cache_read + cache_write
+            output = int(usage.get("output_tokens") or 0)
             reasoning = int(_object(usage.get("output_tokens_details")).get("thinking_tokens") or 0)
+        case Wire.CHAT_COMPLETIONS:
+            # prompt_tokens already counts the cached ones; OpenRouter names cache writes in the same details.
+            details = _object(usage.get("prompt_tokens_details"))
+            cache_read = int(details.get("cached_tokens") or 0)
+            cache_write = int(details.get("cache_write_tokens") or 0)
+            total_input = int(usage.get("prompt_tokens") or 0)
+            output = int(usage.get("completion_tokens") or 0)
+            reasoning = int(_object(usage.get("completion_tokens_details")).get("reasoning_tokens") or 0)
         case _:
             assert_never(wire)
     return Billed(
@@ -128,11 +142,25 @@ def billed(body: bytes, model: str, wire: Wire) -> Billed:
         # A generation with no reported cost is unpriced, never free.
         cost_usd=float(cost) if isinstance(cost, int | float) else None,
         input=total_input,
-        output=int(usage.get("output_tokens") or 0),
+        output=output,
         cache_read=cache_read,
         cache_write=cache_write,
         reasoning=reasoning,
     )
+
+
+class _ClosingResponse(StreamingResponse):
+    """A streamed reply that runs `close` once it is done, whether it was sent in full, cut off or never started."""
+
+    def __init__(self, content: AsyncIterator[bytes], close: Callable[[], Awaitable[None]], **kwargs: Any) -> None:
+        super().__init__(content, **kwargs)
+        self._close = close
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._close()
 
 
 @dataclass
@@ -141,34 +169,57 @@ class Relay:
 
     upstream: str = OPENROUTER
     bills: list[Billed] = field(default_factory=list)
+    # Calls still open: a client can stop at a stream's last event, or give up waiting, before the bill is recorded.
+    _open: int = field(default=0, init=False, repr=False)
+    _idle: asyncio.Event = field(default_factory=asyncio.Event, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._idle.set()
 
     async def forward(self, request: Request) -> StreamingResponse:
         body = await request.body()
         headers = {name: value for name, value in request.headers.items() if name.lower() in FORWARDED_HEADERS}
-        http = httpx.AsyncClient(timeout=httpx.Timeout(600, connect=30))
-        upstream = await http.send(
-            http.build_request(request.method, f"{self.upstream}{request.url.path}", params=request.query_params,
-                               headers=headers, content=body),
-            stream=True,
-        )  # fmt: skip
         model = str(_object(json.loads(body)).get("model", "unreported")) if body else "unreported"
         wire = next((w for w in Wire if request.url.path.endswith(f"/{w}")), None) if request.method == "POST" else None
+        received = bytearray()
+        upstream: httpx.Response | None = None
+        # Pending from the moment it is forwarded: a client that gives up while OpenRouter is still generating has
+        # already been billed for it.
+        self._open += 1
+        self._idle.clear()
+        http = httpx.AsyncClient(timeout=httpx.Timeout(600, connect=30))
+
+        async def close() -> None:
+            # Recorded before any await, so a cancelled call still counts. One cut before its usage event is
+            # unpriced, and makes the total unknown: OpenRouter bills a partial generation too.
+            if wire is not None and (upstream is None or upstream.is_success):
+                self.bills.append(billed(bytes(received), model, wire))
+            self._open -= 1
+            if not self._open:
+                self._idle.set()
+            if upstream is not None:
+                await upstream.aclose()
+            await http.aclose()
+
+        try:
+            upstream = await http.send(
+                http.build_request(request.method, f"{self.upstream}{request.url.path}", params=request.query_params,
+                                   headers=headers, content=body),
+                stream=True,
+            )  # fmt: skip
+        except BaseException:
+            await close()
+            raise
+        answered = upstream
 
         async def stream() -> AsyncIterator[bytes]:
-            received = bytearray()
-            try:
-                # Decoded: the agent is told the upstream content type, never its compression.
-                async for chunk in upstream.aiter_bytes():
-                    received.extend(chunk)
-                    yield chunk
-            finally:
-                await upstream.aclose()
-                await http.aclose()
-                if wire is not None and upstream.is_success:
-                    self.bills.append(billed(bytes(received), model, wire))
+            # Decoded: the agent is told the upstream content type, never its compression.
+            async for chunk in answered.aiter_bytes():
+                received.extend(chunk)
+                yield chunk
 
         content_type = upstream.headers.get("content-type", "application/json")
-        return StreamingResponse(stream(), status_code=upstream.status_code, media_type=content_type)
+        return _ClosingResponse(stream(), close, status_code=upstream.status_code, media_type=content_type)
 
     @asynccontextmanager
     async def serving(self) -> AsyncGenerator[str]:
@@ -187,6 +238,10 @@ class Relay:
         finally:
             server.should_exit = True
             await task
+
+    async def settled(self) -> None:
+        """Wait until every call the relay forwarded has recorded its bill."""
+        await self._idle.wait()
 
     def report(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Usage rows and the one agent-model cost line, unknown when any generation's cost is."""
@@ -408,7 +463,7 @@ async def _run(request: dict[str, Any], environ: dict[str, str], detach: Detach)
         parsed = parse(agent, stdout.decode(errors="replace"))
         usage, cost_lines = relay.report()
         done = process.returncode == 0 and parsed.finished
-        error = None if done else parsed.error or stderr.decode(errors="replace").strip()[-2000:] or "agent failed"
+        error = None if done else parsed.error or stderr.decode(errors="replace").strip() or "agent failed"
         emit(
             {
                 "event": "result",
@@ -438,7 +493,7 @@ async def _cli(command: list[str], env: dict[str, str], cwd: Path) -> None:
     )  # fmt: skip
     _, err = await process.communicate()
     if process.returncode != 0:
-        raise RuntimeError(f"{command[0]} {command[1]} failed: {err.decode(errors='replace').strip()[-500:]}")
+        raise RuntimeError(f"{command[0]} {command[1]} failed: {err.decode(errors='replace').strip()}")
 
 
 def emit(message: dict[str, object]) -> None:

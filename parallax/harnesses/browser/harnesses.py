@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict
 
 from parallax.harnesses.base import HarnessError, config_hash
 from parallax.harnesses.browser import luna_worker, oss_worker
-from parallax.harnesses.browser.browser_harness_worker import Agent
+from parallax.harnesses.browser.browser_harness_worker import Agent, Relay
 from parallax.harnesses.browser.clock import SESSION_INCLUDED, AttemptClock
 from parallax.harnesses.browser.cloud import (
     _failure,
@@ -1036,7 +1036,7 @@ class BrowserHarnessOSS(BrowserHarness):
         )  # fmt: skip
         out, err = await proc.communicate()
         if proc.returncode != 0:
-            raise HarnessError(f"browser-use runtime failed to start: {err.decode(errors='replace').strip()[-500:]}")
+            raise HarnessError(f"browser-use runtime failed to start: {err.decode(errors='replace').strip()}")
         return f"browser-use {out.decode().strip()}"
 
     def _worker_request(self, turn: TurnInput) -> dict[str, Any]:
@@ -1102,7 +1102,8 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
 
     pin = "browser-use-1"
     worker_file = luna_worker.__file__
-    fixed_model = luna_worker.MODEL
+    fixed_model: str | None = luna_worker.MODEL
+    reasoning_effort: str | None = "low"
 
     async def version(self, box: Any) -> str:
         """The runtime check, plus the model key the worker cannot run without: `credential_env` is any-of and
@@ -1124,11 +1125,11 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
             request["sensitive_data"] = dict(self._secret_values)
         # The schema the judge is shown is the schema the agent answers to.
         request["answer_schema"] = self._answer_schema
+        request["reasoning_effort"] = self.reasoning_effort
         self._details.update(
             {
-                "agent_model": luna_worker.MODEL,
-                "model_base_url": luna_worker.OPENROUTER_BASE_URL,
-                "reasoning_effort": "low",
+                "agent_model": request["model"],
+                "reasoning_effort": self.reasoning_effort,
                 "mode": "accessibility-tree",
                 "judge": False,
             }
@@ -1142,10 +1143,12 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
         over CDP and stops itself at the time the turn has left, so a run at its limit still reports its cost."""
         toolchain_request = self._worker_request(turn)
         browser = None
+        relay = Relay()
         result: dict[str, Any] = {}
         began = time.monotonic()
         try:
             async with (
+                relay.serving() as relay_url,
                 httpx.AsyncClient() as http,
                 cloud_browser(
                     http,
@@ -1164,6 +1167,8 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
                 left = self.seconds_left()
                 request = toolchain_request | {
                     "cdp_url": browser.cdp_url,
+                    # The worker's model calls go through the relay, which keeps what OpenRouter billed for each.
+                    "model_base_url": f"{relay_url}/api/v1",
                     "timeout": 86_400.0 if left is None else max(1.0, left - min(AGENT_RETURN_SECONDS, left / 2)),
                 }
                 worker = JsonWorker(
@@ -1175,8 +1180,10 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
                     self._agent_started(setup + (ready.get("open_seconds") or 0.0))
                     result = await worker.receive("result")
                     self._agent_finished()
+                    await relay.settled()
+                    result["usage"], result["cost_lines"] = relay.report()
                     # Kept now, so a turn cancelled while the final page is read or the browser settles keeps it.
-                    self._record_costs(_mapping_list(result.get("cost_lines")))
+                    self._record_costs(result["cost_lines"])
                     result["ready"] = True
                     result["open_seconds"] = browser.open_seconds
                     result["final_page"] = await self.observe(browser.cdp_url, url=result.get("url"))
@@ -1188,17 +1195,30 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
             if browser is not None:
                 lines = list(browser.cost)
                 if self._turn_spending and "cost_lines" not in result:
-                    # The agent ran but never reported its model spend: that is unknown, not free, and the browser's
-                    # charges alone must not stand for the trial's whole cost.
-                    lines.append({"component": "model", "dollars": None})
+                    # What the relay saw billed; with no generation through it, the model spend is unknown, not free.
+                    lines.extend(relay.report()[1])
                 self._record_costs(lines)
             raise
-        # A worker that failed reports no cost: its model spend is unknown, not free.
-        model = (
-            _mapping_list(result["cost_lines"]) if "cost_lines" in result else [{"component": "model", "dollars": None}]
-        )
-        result["cost_lines"] = [*model, *browser.cost]
+        result["cost_lines"] = [*result["cost_lines"], *browser.cost]
         return result
+
+
+class BrowserHarnessBrowserUse1(BrowserHarnessLuna):
+    """browser-use 1.x driven by the trial's own model, an OpenRouter id (`--model meta/muse-ember`), at that model's
+    default reasoning effort: the open-source harness as a product would run it on its own model rather than Browser
+    Use's. Everything else (browser, accessibility-tree mode, judge off, scoped secrets) is `browser-use-1-luna`'s."""
+
+    info = _info(
+        "browser-use-1",
+        source_url="https://github.com/browser-use/browser-use",
+        pins_model=True,
+        credentials=True,
+        credential_env=("BROWSER_USE_API_KEY",),
+        install="pip install --no-cache-dir 'browser-use==1.0.8'",
+    )
+
+    fixed_model = None
+    reasoning_effort = None
 
 
 class BrowserHarnessRunner(BrowserHarness):

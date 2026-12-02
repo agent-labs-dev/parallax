@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gzip
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import httpx
@@ -23,7 +25,7 @@ from parallax.harnesses.browser.browser_harness_worker import (
 from parallax.models import Step, StepKind
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -38,6 +40,17 @@ def test_a_messages_stream_counts_cached_input_and_is_billed_what_openrouter_rep
     bill = billed((FIXTURES / "openrouter-messages.sse").read_bytes(), "anthropic/claude-haiku-5.5", Wire.MESSAGES)
     assert bill.cost_usd is not None and bill.cost_usd > 0
     assert (bill.input, bill.output, bill.served) == (11, 14, "anthropic/claude-haiku-5.5")
+
+
+def test_a_chat_completions_stream_counts_reasoning_and_is_billed_what_openrouter_reports() -> None:
+    bill = billed((FIXTURES / "openrouter-chat.sse").read_bytes(), "meta/muse-ember", Wire.CHAT_COMPLETIONS)
+    assert (bill.cost_usd, bill.input, bill.output, bill.reasoning, bill.served) == (
+        9.4e-06,
+        14,
+        16,
+        14,
+        "meta/muse-ember",
+    )
 
 
 def test_a_generation_without_a_reported_cost_is_unpriced() -> None:
@@ -63,12 +76,85 @@ def test_claude_code_events_give_the_answer_and_each_tool_call_with_its_result()
     ]
 
 
+async def test_a_report_taken_once_the_client_has_the_last_event_includes_that_generation() -> None:
+    recorded = (FIXTURES / "openrouter-chat.sse").read_bytes()
+
+    async def upstream(request: Request) -> StreamingResponse:
+        async def events() -> AsyncIterator[bytes]:
+            yield recorded
+            await asyncio.sleep(0.3)  # the connection closes a moment after its last event
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+
+    app = Starlette(routes=[Route("/api/v1/chat/completions", upstream, methods=["POST"])])
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
+    task = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.01)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    relay = Relay(upstream=f"http://127.0.0.1:{port}")
+    try:
+        async with relay.serving() as url, httpx.AsyncClient() as http:
+            request = http.build_request("POST", f"{url}/api/v1/chat/completions", json={"model": "m", "stream": True})
+            response = await http.send(request, stream=True)
+            # An OpenAI client stops at `[DONE]`, which can reach it before the relay has recorded the bill.
+            async for line in response.aiter_lines():
+                if line == "data: [DONE]":
+                    break
+            await asyncio.wait_for(relay.settled(), 5)
+            cost = relay.report()[1]
+            await response.aclose()
+    finally:
+        server.should_exit = True
+        await task
+    assert cost == [{"component": "agent model", "dollars": 9.4e-06}]
+
+
+async def test_a_call_the_client_gives_up_on_before_any_reply_is_still_in_the_report() -> None:
+    entered, release = asyncio.Event(), asyncio.Event()
+    body = b'{"model":"m","usage":{"prompt_tokens":5,"completion_tokens":1,"cost":0.02}}'
+
+    async def upstream(request: Request) -> Response:
+        entered.set()
+        await release.wait()
+        return Response(body, media_type="application/json")
+
+    app = Starlette(routes=[Route("/api/v1/chat/completions", upstream, methods=["POST"])])
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
+    task = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.01)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    relay = Relay(upstream=f"http://127.0.0.1:{port}")
+    try:
+        async with relay.serving() as url, httpx.AsyncClient() as http:
+            call = asyncio.create_task(http.post(f"{url}/api/v1/chat/completions", json={"model": "m"}))
+            await asyncio.wait_for(entered.wait(), 5)
+            # The worker's model timeout cancels its call while OpenRouter is still generating.
+            call.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await call
+            settled = asyncio.create_task(relay.settled())
+            await asyncio.sleep(0.05)
+            # Asserted after the relay stops: an assertion here would leave the upstream waiting on its release.
+            pending = not settled.done()
+            release.set()
+            await asyncio.wait_for(settled, 5)
+            cost = relay.report()[1]
+    finally:
+        server.should_exit = True
+        await task
+    assert pending, "the report did not wait for the call still being generated"
+    assert cost == [{"component": "agent model", "dollars": 0.02}]
+
+
 @pytest.mark.parametrize("compressed", [False, True], ids=["plain", "gzip"])
 @pytest.mark.parametrize(
     ("path", "fixture", "wire"),
     [
         ("/api/v1/responses", "openrouter-responses.sse", Wire.RESPONSES),
         ("/api/v1/messages", "openrouter-messages.sse", Wire.MESSAGES),
+        ("/api/v1/chat/completions", "openrouter-chat.sse", Wire.CHAT_COMPLETIONS),
     ],
 )
 async def test_the_relay_streams_a_generation_through_unchanged_and_keeps_its_bill(
@@ -97,11 +183,7 @@ async def test_the_relay_streams_a_generation_through_unchanged_and_keeps_its_bi
             response = await http.post(
                 f"{url}{path}", json={"model": "m", "stream": True}, headers={"authorization": "Bearer k"}
             )
-            # The relay records a bill as its stream closes, just after the client has the last byte.
-            for _ in range(100):
-                if relay.bills:
-                    break
-                await asyncio.sleep(0.01)
+            await relay.settled()
     finally:
         server.should_exit = True
         await task

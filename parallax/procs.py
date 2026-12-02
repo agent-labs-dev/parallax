@@ -17,7 +17,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 TERM_GRACE_S = 5.0  # a stopped child's own teardown (closing sessions, releasing a lease) needs time
-STDERR_TAIL = 2000  # characters of stderr a failed command's error carries: the reason is printed last
 
 
 class ProcError(RuntimeError):
@@ -69,10 +68,10 @@ class Completed:
     stderr: bytes
 
     def check(self) -> Completed:
-        """Self when the command exited 0; raises `ProcError` with its stderr's tail otherwise."""
+        """Self when the command exited 0; raises `ProcError` with its stderr otherwise."""
         if self.returncode != 0:
-            tail = self.stderr.decode("utf-8", errors="replace").strip()[-STDERR_TAIL:]
-            raise ProcError(f"{self.argv[0]} exited {self.returncode}: {tail}")
+            stderr = self.stderr.decode("utf-8", errors="replace").strip()
+            raise ProcError(f"{self.argv[0]} exited {self.returncode}: {stderr}")
         return self
 
 

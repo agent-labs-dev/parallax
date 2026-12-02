@@ -248,7 +248,7 @@ async def run_version(info: HarnessInfo, box: BoxHandle) -> str:
     code, out, err = await proc.communicate(None, VERSION_TIMEOUT_S)
     lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
     if code != 0 or not lines:
-        raise HarnessError(f"{info.name}: {' '.join(info.version_cmd)} exited {code}: {err.strip()[-300:]}")
+        raise HarnessError(f"{info.name}: {' '.join(info.version_cmd)} exited {code}: {err.strip()}")
     return lines[0]
 
 
