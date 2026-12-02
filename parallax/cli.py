@@ -502,7 +502,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--runner", default="ubuntu-24.04", help="runner label for push and pull request runs")
     p.add_argument("--dispatch-runner", help="default runner label for a dispatched campaign (default: --runner)")
     p.add_argument(
-        "--queue-label", metavar="LABEL",
+        "--queue-label",
+        metavar="LABEL",
         help="run a ready pull request only once it carries this label (the merge queue's); without it every ready "
         "pull request runs",
     )

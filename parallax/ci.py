@@ -333,16 +333,21 @@ def render(
         queue_comment=(
             f"\n  # A ready pull request runs only once it carries the `{queue_label}` label (the merge queue's), so"
             "\n  # the paid run tests the tree that merges."
-            if queue_label else ""
+            if queue_label
+            else ""
         ),
         label_group=(
-            "${{ github.event.action == 'labeled' && github.event.label.name != '" + queue_label + "' && '-label' || '' }}"
-            if queue_label else ""
+            "${{ github.event.action == 'labeled' && github.event.label.name != '"
+            + queue_label
+            + "' && '-label' || '' }}"
+            if queue_label
+            else ""
         ),
         queue_if=(
             f" && contains(github.event.pull_request.labels.*.name, '{queue_label}')"
             f" && (github.event.action != 'labeled' || github.event.label.name == '{queue_label}')"
-            if queue_label else ""
+            if queue_label
+            else ""
         ),
         branch=branch,
         header=_header(branch=branch, upstreams=wires, sinks=sinks),
