@@ -221,8 +221,8 @@ def summarize(outcomes: list[tuple[Case, bool | None]]) -> dict[str, object]:
     by_kind: dict[str, Counter[str]] = {k: Counter() for k in KINDS}
     for c, got in outcomes:
         by_kind[c.kind]["undecided" if got is None else "agree" if got is c.expected else "disagree"] += 1
-    wanted = [(c, g) for c, g in outcomes if c.expected]
-    unwanted = [(c, g) for c, g in outcomes if not c.expected]
+    wanted = [(c, g) for c, g in outcomes if c.expected and g is not None]
+    unwanted = [(c, g) for c, g in outcomes if not c.expected and g is not None]
     fn = sum(g is False for _, g in wanted)
     fp = sum(g is True for _, g in unwanted)
     return {
@@ -246,9 +246,15 @@ async def main(repeats: int, models: list[str]) -> dict[str, object]:
     return out | {"judges": list(panel.models)}
 
 
+def positive(text: str) -> int:
+    if int(text) < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return int(text)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--repeats", type=int, default=3)
+    ap.add_argument("--repeats", type=positive, default=3, help="judgments per case")
     ap.add_argument("--judge", action="append", default=[], help="a judge model; default PARALLAX_JUDGE_MODELS")
     args = ap.parse_args()
     print(json.dumps(asyncio.run(main(args.repeats, args.judge)), indent=2))

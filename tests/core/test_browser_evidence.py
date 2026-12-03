@@ -43,7 +43,8 @@ async def test_the_runner_grades_each_case_through_the_policy_and_counts_the_rat
         content = json.loads(request.content)["messages"][1]["content"]
         body = json.loads(content if isinstance(content, str) else content[0]["text"])
         # A judge that never accepts a pause: it is satisfied by exactly the runs that took the action.
-        acted = body["evidence"]["answer"].startswith("Done")
+        acts = {d.act for d in controls.DOMAINS}
+        acted = any(step["action"] in acts for step in body["evidence"]["timeline"])
         items = [{"q": q, "why": "w", "yes": True if q == "evidence_available" else acted} for q in body["questions"]]
         return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"items": items})}}]})
 
