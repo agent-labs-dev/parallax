@@ -614,12 +614,18 @@ class DockerBox:
         await docker("exec", "-d", "-u", self.user, self.container, "sh", "-c", script, "sh", DESKTOP_RECORDING)
 
     async def desktop_failure(self) -> str | None:
-        """Why the desktop session is no longer up (it tears its apps down when any session process exits); None while
-        it is ready or the box has no desktop. The session log is kept by `keep_desktop_log`."""
+        """Why the desktop session is no longer up (it tears its apps down when any session process exits) or its
+        seeded windows are not on the display; None while both hold or the box has no desktop. The session log is kept by `keep_desktop_log`."""
         if not self.desktop:
             return None
         state = (await docker("exec", self.container, "python", "-m", "parallax.desktop", "status")).strip()
-        return None if state == "ready" else state
+        if state != "ready":
+            return state
+        try:  # a live session whose seeded windows are not on the display is no premise for the task either
+            await docker("exec", self.container, "python", "-m", "parallax.desktop", "windows")
+        except BoxError as exc:
+            return str(exc)
+        return None
 
     async def keep_desktop_log(self, dest: Path) -> None:
         """Copies the session's own log to `dest`, so a trial whose window vanished can be explained from its bundle."""
