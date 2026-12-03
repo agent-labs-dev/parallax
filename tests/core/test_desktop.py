@@ -47,6 +47,24 @@ def test_a_window_the_toolkit_named_but_not_mapped_is_not_on_screen(monkeypatch:
     assert desktop.on_screen({}) == {'Say "hi"': "0x400002"}
 
 
+def test_a_service_that_exits_before_it_is_ready_fails_its_gate() -> None:
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    with pytest.raises(RuntimeError, match="accessibility bus gate"):
+        desktop.wait_until(lambda: False, gone, "accessibility bus", 30)
+
+
+def test_a_name_is_owned_only_when_the_bus_says_true(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            argv, 0, "   boolean true\n" if argv[-1] == "string:a.b" else "   boolean false\n", ""
+        )
+
+    monkeypatch.setattr(desktop.subprocess, "run", fake_run)
+    assert desktop.name_owned("--session", "a.b", {})
+    assert not desktop.name_owned("--session", "c.d", {})
+
+
 def test_a_hyprland_session_has_no_x11_display_and_keeps_its_own_wayland_one(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-host")

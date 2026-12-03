@@ -6,6 +6,12 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The x11 desktop session starts its services in order, each on a readiness signal: the window manager has published
+  `_NET_SUPPORTING_WM_CHECK` before the accessibility bus starts, and the bus owns its registry name before any seeded
+  app launches. An app started beside a still-starting window manager or accessibility bus could stay off screen.
+
 ## [2.0.0.dev66] - 2026-12-03
 
 ### Fixed
