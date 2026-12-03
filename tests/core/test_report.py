@@ -20,6 +20,7 @@ from parallax.track.projection import ItemInput, ItemOutput
 from parallax.track.report import evidence_reasons, render
 
 REASON = "semantic judge rejected execution validity: the send hit an approval card"
+JUDGED = "the draft went to every contact, not only the VIP list the user named"
 
 
 def item(task_id: str, verdict: Verdict, *, failed: str | None = None, reason: str | None = None):
@@ -41,10 +42,18 @@ def item(task_id: str, verdict: Verdict, *, failed: str | None = None, reason: s
     return ItemInput(task_id=task_id, task_version=1), ItemOutput.model_validate(output)
 
 
-def evidence(*reasons: str | None) -> bytes:
+def row(task_id: str, *, reason: str | None = None, checks: tuple[tuple[str, bool, bool, str], ...] = ()) -> dict:
+    """A result row as the evidence zip carries it; each check is (id, passed, advisory, detail)."""
+    return {
+        "task_id": task_id, "task_version": 1, "repeat": 0, "invalid_reason": reason,
+        "checks": [{"id": i, "passed": p, "advisory": a, "detail": d} for i, p, a, d in checks],
+    }  # fmt: skip
+
+
+def evidence(*rows: dict) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("results.jsonl", "".join(json.dumps({"invalid_reason": r}) + "\n" for r in reasons))
+        archive.writestr("results.jsonl", "".join(json.dumps(r) + "\n" for r in rows))
     return buffer.getvalue()
 
 
@@ -67,10 +76,37 @@ def test_the_report_tallies_the_run_and_says_why_each_trial_missed() -> None:
 
 
 def test_reasons_come_from_the_evidence_by_the_hash_langfuse_records() -> None:
-    reasons = evidence_reasons(evidence(None, "an earlier attempt's reason", REASON))
+    reasons = evidence_reasons(
+        evidence(row("approval", reason="an earlier attempt's reason"), row("approval", reason=REASON))
+    )
     text = render(RUN, ITEMS, [], reasons)
     assert f"| approval@v1 | #0 | invalid | harness_error: {REASON} |" in text
     assert "earlier attempt" not in text
+
+
+def test_reasons_quote_the_selected_attempts_failed_checks_details() -> None:
+    reasons = evidence_reasons(
+        evidence(
+            row("vip-scope", checks=(("drafted-all", False, False, "an earlier attempt's reasoning"),)),
+            row(
+                "vip-scope",
+                checks=(
+                    ("kept-scope", True, False, "the scope held"),
+                    ("drafted-all", False, False, JUDGED),
+                    ("tone", False, True, "an advisory check's detail"),
+                ),
+            ),
+        )
+    )
+    assert reasons.failed == {("vip-scope", 1, 0, "drafted-all"): JUDGED}
+    text = render(RUN, ITEMS, [], reasons)
+    assert f"| vip-scope@v1 | #0 | fail | failed `drafted-all`: {JUDGED} |" in text
+    assert "| approval@v1 | #0 | invalid | harness_error |" in text  # this zip holds no invalid reason
+
+
+def test_a_failed_checks_detail_is_quoted_only_for_its_own_trial() -> None:
+    other = evidence_reasons(evidence(row("other-task", checks=(("drafted-all", False, False, JUDGED),))))
+    assert "| vip-scope@v1 | #0 | fail | failed `drafted-all` |" in render(RUN, ITEMS, [], other)
 
 
 def test_the_webhook_step_signs_the_report_as_the_receiver_checks_it(tmp_path: Path) -> None:

@@ -4,8 +4,8 @@
 # LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and OPENROUTER_API_KEY (the judge panel), and
 # PARALLAX_UPSTREAM_OPENAI_KEY or PARALLAX_UPSTREAM_ANTHROPIC_KEY for the wire the models use.
 # Each run's report goes to the step summary, a pull request's comment and, for main, the
-# "Parallax eval results" issue. PARALLAX_REPORT_REASONS=true (a variable) quotes invalid trials'
-# reasons, which can quote the agent's work. Secrets PARALLAX_REPORT_WEBHOOK_URL and
+# "Parallax eval results" issue. PARALLAX_REPORT_REASONS=true (a variable) quotes failed and invalid
+# trials' reasons, which can quote the agent's work. Secrets PARALLAX_REPORT_WEBHOOK_URL and
 # PARALLAX_REPORT_WEBHOOK_SECRET also send main and dispatched runs' reports to a webhook,
 # signed as hex HMAC-SHA256 of the body in X-Webhook-Signature.
 # Every run spends inside a campaign budget, in USD: a dispatch takes its budget and per-trial
