@@ -23,7 +23,6 @@ from parallax.track.compare import RunRecord
 from parallax.track.projection import ItemInput, ItemOutput, RepeatDetail
 
 RESULTS = "results.jsonl"  # the item's result rows inside its evidence zip (upload.Evidence)
-REASON_CHARS = 300
 
 
 @dataclass(frozen=True)
@@ -77,8 +76,7 @@ def evidence_reasons(zip_bytes: bytes) -> Reasons:
 
 
 def cell(text: str) -> str:
-    flat = " ".join(text.split()).replace("|", "\\|")
-    return flat if len(flat) <= REASON_CHARS else flat[: REASON_CHARS - 1] + "…"
+    return " ".join(text.split()).replace("|", "\\|")
 
 
 def why(trial: Trial, reasons: Reasons) -> str:
