@@ -198,21 +198,24 @@ def cmd_show(a: argparse.Namespace) -> int:
 def cmd_report(a: argparse.Namespace) -> int:
     from parallax.models import Verdict
     from parallax.track.projection import ItemInput, ItemOutput
-    from parallax.track.report import evidence_reasons, render
+    from parallax.track.report import Reasons, evidence_reasons, render
     from parallax.track.sink import EVIDENCE, connect, decode, experiment_items, find_runs, list_runs, media_bytes
 
     client, project = connect(write=False)
     links = pairs(a.link, "--link")
     for run in find_runs(list_runs(client, a.dataset).runs, a.run):
-        items, reasons = [], {}
+        items, reasons = [], Reasons()
         for item in experiment_items(client, run.id, "core,io"):
             output = decode(item.output)
             task, result = ItemInput.model_validate(decode(item.input)), ItemOutput.model_validate(output)
             items.append((task, result))
-            invalid = any(r.verdict is Verdict.INVALID and r.invalid_reason_sha256 for r in result.repeats)
+            quotable = any(
+                r.verdict is Verdict.FAIL or (r.verdict is Verdict.INVALID and r.invalid_reason_sha256)
+                for r in result.repeats
+            )
             evidence = (
                 media_bytes(client, output.get(EVIDENCE))
-                if a.reasons and invalid and isinstance(output, dict)
+                if a.reasons and quotable and isinstance(output, dict)
                 else None
             )
             if evidence is not None:
@@ -429,7 +432,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("run", help="run id or experiment name")
     p.add_argument(
         "--reasons", action="store_true",
-        help="quote invalid trials' reasons from their evidence; they can quote the agent's work, so keep it "
+        help="quote failed checks' details (a judge's reasoning) and invalid trials' reasons from their evidence; they can quote the agent's work, so keep it "
         "to reports only people who may read the evidence see",
     )  # fmt: skip
     p.add_argument("--link", action="append", default=[], metavar="LABEL=URL", help="a link under the report")
