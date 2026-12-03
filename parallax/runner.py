@@ -1289,6 +1289,7 @@ class TrialExecution:
             return
         folder = self.dir if self.s.videos is None else self.s.videos / self.plan.rel_dir
         folder.mkdir(parents=True, exist_ok=True)
+        await box.keep_desktop_log(folder / "desktop.log")
         await box.keep_recording(folder / "desktop.mp4")
 
     async def unregister(self, control: ControlClient) -> None:
@@ -1350,6 +1351,14 @@ class TrialExecution:
                 self.t.status, self.t.error = TrialExecution.boot_failed(exc)
                 return
             self.t.boot_ms = int((time.monotonic() - boot_start) * 1000)
+            if isinstance(box, DockerBox) and (failure := await box.desktop_failure()) is not None:
+                # The session tears its apps down when a process of it exits: the agent would face a blank screen.
+                # A box that did not come up whole is a boot error: nothing is graded and the "box: " prefix retries it.
+                self.t.status, self.t.error = (
+                    TrajectoryStatus.BOOT_ERROR,
+                    f"box: desktop session gone before the first turn: {failure}",
+                )
+                return
             try:
                 if self.tau2_mcp is not None:
                     await self.tau2_loop(harness)

@@ -191,8 +191,7 @@ saves (`files_from`) built by `solution/build_scenes.py`.
 `session = "hyprland"` runs the task in deskpilot's standalone headless session instead of Xvfb: a Wayland
 desktop (Hyprland on the kernel's virtual display, vkms, rendered in software), for a harness that drives apps
 through deskpilot. It needs a host that can `sudo modprobe vkms`; the box is given that one display node and its
-group, nothing else. GitHub's `ubuntu-24.04` runners can; a Firecracker runner (Blacksmith) cannot, so such a task
-runs only there. The image is its own Arch Linux recipe (`parallax/desktop-hyprland.Dockerfile`), so `packages` are
+group, nothing else. GitHub's `ubuntu-24.04` runners can; a microVM runner that cannot load kernel modules cannot run such a task. The image is its own Arch Linux recipe (`parallax/desktop-hyprland.Dockerfile`), so `packages` are
 Arch Linux package names, and it carries the harness install, px-clock and the parallax wheel like any box image.
 
 ```toml

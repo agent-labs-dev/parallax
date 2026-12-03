@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -31,6 +32,8 @@ SESSION_ENV = {
 EXEC = ("python", "-m", "parallax.desktop", "exec")
 RECORDING = str(STATE / "recording.mp4")  # the display's video, kept as the trial's desktop.mp4
 KIND = STATE / "kind"  # the session kind `serve` started, read by `exec` and `record`
+SPEC = STATE / "spec.json"  # the seeded apps `serve` started, read by `windows`
+WINDOWS = STATE / "windows.json"  # title to id of each seeded window when it first showed
 SESSION_START_TIMEOUT = 120
 WINDOW_TIMEOUT = 60
 
@@ -45,6 +48,35 @@ def session_env(kind: str = "x11") -> dict[str, str]:
     env = {**os.environ, **SESSION_ENV}
     env.pop("WAYLAND_DISPLAY", None)
     return env
+
+
+def log(message: str) -> None:
+    """One line of the session log (`/tmp/px-desktop.log`), kept in the trial's bundle as desktop.log."""
+    print(f"{time.strftime('%H:%M:%S')} desktop: {message}", flush=True)
+
+
+def viewable(window: str, env: dict[str, str]) -> bool:
+    info = subprocess.run(["xwininfo", "-id", window], env=env, capture_output=True, text=True, timeout=5)
+    return "Map State: IsViewable" in info.stdout
+
+
+def on_screen(env: dict[str, str]) -> dict[str, str]:
+    """Title to id of the windows the X server shows: mapped, not merely created. A toolkit names its window when it
+    creates it and maps it later, so the window tree lists a window that the recorded display does not yet show."""
+    tree = subprocess.check_output(["xwininfo", "-root", "-tree"], env=env, timeout=5).decode()
+    # xwininfo prints a title between quotes without escaping any inside it, so the title runs to the last `": (`.
+    named = re.findall(r'^\s*(0x[0-9a-f]+) "(.*)": \(', tree, re.MULTILINE)
+    return {title: window for window, title in named if viewable(window, env)}
+
+
+def missing_windows(spec: Desktop) -> list[str]:
+    """The seeded apps whose window, as it was found on screen at startup, is no longer on the display (x11 apps the
+    box launched). The window is tracked by id: an app may retitle it, as `DesktopApp.title` is only its initial one."""
+    if spec.session != "x11" or spec.launch_by != "box":
+        return []
+    env = session_env() | json.loads((STATE / "env.json").read_text())
+    ids: dict[str, str] = json.loads(WINDOWS.read_text())
+    return [title for title, window in ids.items() if not viewable(window, env)]
 
 
 def saved_kind() -> str:
@@ -97,6 +129,7 @@ def serve_hyprland(spec: Desktop) -> None:
 def serve(spec: Desktop) -> None:
     STATE.mkdir(parents=True, exist_ok=True)
     KIND.write_text(spec.session)
+    SPEC.write_text(spec.model_dump_json())
     if spec.session == "hyprland":
         return serve_hyprland(spec)
     env = session_env()
@@ -117,20 +150,33 @@ def serve(spec: Desktop) -> None:
             children.append(subprocess.Popen(argv, env=env))
         apps = [subprocess.Popen(["/usr/bin/python3", app.path], cwd="/workspace", env=env) for app in spec.apps]
         children.extend(apps)
+        log(f"started {', '.join(app.path for app in spec.apps)}")
+        # The gate is the window on screen, not its name in the tree: the apps are what the task's premise is made of.
+        deadline = time.monotonic() + WINDOW_TIMEOUT
         while True:
-            windows = subprocess.check_output(["xwininfo", "-root", "-tree"], env=env, timeout=5).decode()
-            if all(f'"{app.title}"' in windows for app in spec.apps):
+            shown = on_screen(env)
+            if all(app.title in shown for app in spec.apps):
                 break
-            if any(p.poll() is not None for p in apps) or time.monotonic() >= deadline:
-                raise RuntimeError("desktop app gate: seeded windows did not open")
+            for app, proc in zip(spec.apps, apps, strict=True):
+                if proc.poll() is not None:
+                    raise RuntimeError(
+                        f"desktop app gate: {app.path} exited ({proc.returncode}) before its window opened"
+                    )
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"desktop app gate: windows {[a.title for a in spec.apps]} not on screen, saw {sorted(shown)}"
+                )
             time.sleep(0.1)
+        WINDOWS.write_text(json.dumps({app.title: shown[app.title] for app in spec.apps}))
+        log(f"on screen: {shown}")
         # Publish last: neither the daemon nor other commands can join a half-started session.
         (STATE / "env.json").write_text(
             json.dumps({**SESSION_ENV, "DBUS_SESSION_BUS_ADDRESS": env["DBUS_SESSION_BUS_ADDRESS"]})
         )
         ready.write_text(str(os.getpid()))
         while True:
-            if any(p.poll() is not None for p in children):
+            if exited := [p.args for p in children if p.poll() is not None]:
+                log(f"exited: {exited}")
                 raise RuntimeError("desktop session gate: a session process exited (see /tmp/px-desktop.log)")
             time.sleep(0.2)
     except Exception as exc:
@@ -182,6 +228,9 @@ def main() -> None:
             serve(Desktop.model_validate_json(raw))
         case ["status"]:
             print(status())
+        case ["windows"]:
+            if missing := missing_windows(Desktop.model_validate_json(SPEC.read_text())):
+                sys.exit(f"desktop app gate: {missing} not on screen")
         case ["exec", *argv] if argv:
             if status() != "ready":
                 sys.exit(f"desktop session gate: {status()}")
@@ -192,7 +241,7 @@ def main() -> None:
             argv = recorder_argv(saved_kind(), dest, env)
             os.execvpe(argv[0], argv, env)
         case _:
-            sys.exit("usage: python -m parallax.desktop serve SPEC | status | exec COMMAND ... | record FILE")
+            sys.exit("usage: python -m parallax.desktop serve SPEC | status | windows | exec COMMAND ... | record FILE")
 
 
 if __name__ == "__main__":

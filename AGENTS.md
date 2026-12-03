@@ -21,7 +21,7 @@ conformance desktop-hyprland --lint-only`, the docs link check and the public sc
   run starts from the same clean machine. Offline tests and checks still run locally.
 - The workflow file is generated: change the template in `parallax/ci.py`, then regenerate it with
   `parallax ci init --suite conformance --harness oracle --repeats 1 --dispatch-runner
-  blacksmith-16vcpu-ubuntu-2404 --from-checkout --force`.
+  ubuntu-24.04 --queue-label mergepatrol --from-checkout --force`.
 - The repository's own rules live in `ci/rules/checks/`, one file per rule id with fixtures under
   `ci/rules/check-tests/<id>/`. Suppress a hit with a `# rule-ignore: <id> - <reason>` comment line at
   most three lines above it, the reason stating why the site is safe. `run.py --test` runs the fixtures.
