@@ -6,6 +6,7 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev67] - 2026-12-03
 ### Fixed
 
 - The x11 desktop session starts its services in order, each on a readiness signal: the window manager has published
