@@ -6,6 +6,14 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev66] - 2026-12-03
+
+### Fixed
+
+- The desktop session gate waits until the seeded window is viewable on screen, not only created, with a 60 s deadline.
+  A trial whose seeded window is missing right before the first turn is a boot error, so it is retried and never graded.
+- `desktop.log` records app start, window-on-screen and process-exit events.
+
 ## [2.0.0.dev65] - 2026-12-02
 
 ### Added
