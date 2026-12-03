@@ -220,7 +220,7 @@ async def cloud_browser(
             if not isinstance(cdp, str) or not cdp:
                 raise RuntimeError("cloud browser started without a CDP URL")
             websocket = await devtools_websocket(http, cdp)
-        except Exception as error:
+        except BaseException as error:  # a cancelled turn leaves a billed browser all the same
             # Browser Use bills a browser whose discovery failed all the same: settle it as the exit below does, and
             # carry it on the error for the harness to record with the failed attempt.
             stopped = await asyncio.shield(_stop(client, browser_id))
