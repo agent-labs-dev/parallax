@@ -29,7 +29,11 @@ def test_session_env_never_uses_the_hosts_display(monkeypatch: pytest.MonkeyPatc
 
 
 def test_a_window_the_toolkit_named_but_not_mapped_is_not_on_screen(monkeypatch: pytest.MonkeyPatch) -> None:
-    tree = b'     0x400001 "Account Sign-in": ("app.py" "App.py")  420x200+0+0\n     0x400002 "Other": ()  1x1+0+0\n'
+    tree = (
+        b'     0x400001 "Account Sign-in": ("app.py" "App.py")  420x200+0+0\n'
+        b'     0x400002 "Say "hi"": ("x" "X")  1x1+0+0\n'
+        b"     0x400003 (has no name): ()  1x1+0+0\n"
+    )
 
     def fake_check_output(argv: list[str], **_: object) -> bytes:
         return tree
@@ -40,7 +44,7 @@ def test_a_window_the_toolkit_named_but_not_mapped_is_not_on_screen(monkeypatch:
 
     monkeypatch.setattr(desktop.subprocess, "check_output", fake_check_output)
     monkeypatch.setattr(desktop.subprocess, "run", fake_run)
-    assert desktop.on_screen({}) == {"Other"}
+    assert desktop.on_screen({}) == {'Say "hi"': "0x400002"}
 
 
 def test_a_hyprland_session_has_no_x11_display_and_keeps_its_own_wayland_one(monkeypatch: pytest.MonkeyPatch) -> None:

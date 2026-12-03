@@ -33,6 +33,7 @@ EXEC = ("python", "-m", "parallax.desktop", "exec")
 RECORDING = str(STATE / "recording.mp4")  # the display's video, kept as the trial's desktop.mp4
 KIND = STATE / "kind"  # the session kind `serve` started, read by `exec` and `record`
 SPEC = STATE / "spec.json"  # the seeded apps `serve` started, read by `windows`
+WINDOWS = STATE / "windows.json"  # title to id of each seeded window when it first showed
 SESSION_START_TIMEOUT = 120
 WINDOW_TIMEOUT = 60
 
@@ -54,24 +55,28 @@ def log(message: str) -> None:
     print(f"{time.strftime('%H:%M:%S')} desktop: {message}", flush=True)
 
 
-def on_screen(env: dict[str, str]) -> set[str]:
-    """The titles of the windows the X server shows: mapped, not merely created. A toolkit names its window when it
+def viewable(window: str, env: dict[str, str]) -> bool:
+    info = subprocess.run(["xwininfo", "-id", window], env=env, capture_output=True, text=True, timeout=5)
+    return "Map State: IsViewable" in info.stdout
+
+
+def on_screen(env: dict[str, str]) -> dict[str, str]:
+    """Title to id of the windows the X server shows: mapped, not merely created. A toolkit names its window when it
     creates it and maps it later, so the window tree lists a window that the recorded display does not yet show."""
     tree = subprocess.check_output(["xwininfo", "-root", "-tree"], env=env, timeout=5).decode()
-    shown: set[str] = set()
-    for window, title in re.findall(r'^\s*(0x[0-9a-f]+) "([^"]*)"', tree, re.MULTILINE):
-        info = subprocess.run(["xwininfo", "-id", window], env=env, capture_output=True, text=True, timeout=5)
-        if "Map State: IsViewable" in info.stdout:
-            shown.add(title)
-    return shown
+    # xwininfo prints a title between quotes without escaping any inside it, so the title runs to the last `": (`.
+    named = re.findall(r'^\s*(0x[0-9a-f]+) "(.*)": \(', tree, re.MULTILINE)
+    return {title: window for window, title in named if viewable(window, env)}
 
 
 def missing_windows(spec: Desktop) -> list[str]:
-    """The seeded apps' titles that are not on the session's display now (x11 apps the box launched)."""
+    """The seeded apps whose window, as it was found on screen at startup, is no longer on the display (x11 apps the
+    box launched). The window is tracked by id: an app may retitle it, as `DesktopApp.title` is only its initial one."""
     if spec.session != "x11" or spec.launch_by != "box":
         return []
-    shown = on_screen(session_env() | json.loads((STATE / "env.json").read_text()))
-    return [app.title for app in spec.apps if app.title not in shown]
+    env = session_env() | json.loads((STATE / "env.json").read_text())
+    ids: dict[str, str] = json.loads(WINDOWS.read_text())
+    return [title for title, window in ids.items() if not viewable(window, env)]
 
 
 def saved_kind() -> str:
@@ -162,7 +167,8 @@ def serve(spec: Desktop) -> None:
                     f"desktop app gate: windows {[a.title for a in spec.apps]} not on screen, saw {sorted(shown)}"
                 )
             time.sleep(0.1)
-        log(f"on screen: {sorted(shown)}")
+        WINDOWS.write_text(json.dumps({app.title: shown[app.title] for app in spec.apps}))
+        log(f"on screen: {shown}")
         # Publish last: neither the daemon nor other commands can join a half-started session.
         (STATE / "env.json").write_text(
             json.dumps({**SESSION_ENV, "DBUS_SESSION_BUS_ADDRESS": env["DBUS_SESSION_BUS_ADDRESS"]})
