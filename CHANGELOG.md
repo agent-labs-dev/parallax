@@ -6,6 +6,8 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev68] - 2026-12-04
+
 ### Fixed
 
 - Terminal-Bench 2 grading no longer restarts the task container, so services the agent started (sshd, nginx) are
