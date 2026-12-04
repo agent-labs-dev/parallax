@@ -226,6 +226,9 @@ class RunOptions(Model):
     # Where desktop trials' videos are kept, one per trial directory name; None keeps each in its trial directory,
     # which an upload deletes. A separate directory outlives the upload, for a workflow artifact.
     videos: Path | None = None
+    # The id `compare`, `show` and `report` select the tracked run by (its `run_id` metadata), chosen by whoever
+    # submits the run; None records the run's container label uuid instead.
+    run_id: str | None = None
 
 
 @runtime_checkable
@@ -2146,7 +2149,7 @@ def manifest_for(
 ) -> RunManifest:
     tasks = {p.task.id: p.task.hash for p in plans}
     return RunManifest(
-        run_id=run_id, live_session=session, created_at=datetime.now(UTC), parallax_version=__version__,
+        run_id=opts.run_id or run_id, live_session=session, created_at=datetime.now(UTC), parallax_version=__version__,
         harnesses=tuple(h.info for h in harnesses),
         models=tuple(dict.fromkeys(p.model for p in plans)), tasks=tuple(sorted(tasks.items())),
         repeats=opts.repeats, judge=opts.judge, isolation=opts.isolation, selection=opts.selection,
@@ -2179,9 +2182,9 @@ async def run_async(
         plans_h = [await plan_harness(h, chosen, opts.isolation, svc.network) for h in harnesses]
         plans = only_pairs(plan_trials(chosen, plans_h, models, opts), opts.pairs)
         opts.out.mkdir(parents=True, exist_ok=True)  # only now: a run interrupted in setup leaves no husk
-        # A fresh uuid per run (never the output basename, which two runs can share): it labels
-        # every task container this run starts, is recorded in manifest.json, and cleanup sweeps
-        # only containers carrying this uuid, so a same-named run's containers are untouched.
+        # A fresh uuid per run (never the output basename, which two runs can share): it labels every task container
+        # this run starts, is manifest.json's run_id unless the caller chose one, and cleanup sweeps only containers
+        # carrying this uuid, so a same-named run's containers are untouched.
         run_uuid = uuid.uuid4().hex
         feed_session = live_session(opts.out)
         (opts.out / "manifest.json").write_text(

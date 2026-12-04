@@ -954,3 +954,9 @@ def test_tau2_refuses_a_docker_box_that_cannot_reach_its_tool_server():
     assert not runner.tau2_unreachable(tau2, docker, Isolation.HOST)
     assert not runner.tau2_unreachable(tau2, remote, Isolation.DOCKER)  # a device box reaches it as a remote product
     assert not runner.tau2_unreachable(load_task(TASKS / "mini-mail"), docker, Isolation.DOCKER)
+
+
+def test_the_manifest_records_the_submitted_run_id_else_the_container_label(tmp_path: Path) -> None:
+    chosen = runner.manifest_for(RunOptions(out=tmp_path, run_id="cm-main-2045"), [], [], "s", "9cc0")
+    assert chosen.run_id == "cm-main-2045"
+    assert runner.manifest_for(RunOptions(out=tmp_path), [], [], "s", "9cc0").run_id == "9cc0"

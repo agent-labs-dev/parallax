@@ -133,7 +133,7 @@ jobs:
             --repeats "${{REPEATS:-{repeats}}}" --concurrency "${{CONCURRENCY:-4}}" --isolation {isolation} \\
             --budget "${{BUDGET:?every run needs a campaign budget}}" \\
             --reserve "${{RESERVE:?every run needs a per-trial reserve}}" \\
-            --out "runs/$RUN_ID" --videos "videos/$RUN_ID" --note "${{NOTE:-$BRANCH ${{GITHUB_SHA::8}}}}" "${{meta[@]}}"
+            --run-id "$RUN_ID" --out "runs/$RUN_ID" --videos "videos/$RUN_ID" --note "${{NOTE:-$BRANCH ${{GITHUB_SHA::8}}}}" "${{meta[@]}}"
       - name: Keep desktop trial videos
         # Each desktop trial records its display; the videos are for reading a run, not for Langfuse.
         if: ${{{{ !cancelled() }}}}
