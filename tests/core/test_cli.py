@@ -44,7 +44,7 @@ def test_baseline_prefers_an_exact_run_reference_over_metadata_with_an_equals_si
 
 
 def test_a_submitted_run_id_selects_its_run_in_compare_and_show() -> None:
-    run = _tracked("2026-11-01 00:00 nebula/m 7f3c", "cm-main-2045")
+    run = _tracked("2026-11-01 00:00 agent/m 7f3c", "cm-main-2045")
     where, named = cli.baseline_args(["cm-main-2045"], [run])
     assert (where, named) == ({}, [run])
     assert sink.find_runs([run], "cm-main-2045") == [run]
