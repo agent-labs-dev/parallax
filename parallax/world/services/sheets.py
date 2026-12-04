@@ -8,6 +8,7 @@ Tables:
 
 from __future__ import annotations
 
+import math
 from typing import ClassVar
 
 from pydantic import Field, JsonValue
@@ -73,7 +74,7 @@ class SheetsService(Service):
         existing = self._rows(sheet_id)
         position = int(get_num(existing[-1], "position")) + 1 if existing else 1
         row: JsonObject = {"id": self.world.new_id("row_"), "sheet": sheet_id, "position": position}
-        row |= {col: args.values.get(col) for col in str_list(sheet, "columns")}
+        row |= {col: _user_entered(args.values.get(col)) for col in str_list(sheet, "columns")}
         self.world.table("sheets.rows")[get_str(row, "id")] = row
         return row
 
@@ -111,7 +112,7 @@ class SheetsService(Service):
         row = require(self.world, "sheets.rows", row_id, "row")
         sheet = require(self.world, "sheets.sheets", get_str(row, "sheet"), "sheet")
         _check_columns(sheet, values)
-        new: JsonObject = {**row, **values}
+        new: JsonObject = {**row, **{col: _user_entered(value) for col, value in values.items()}}
         self.world.table("sheets.rows")[row_id] = new
         return new
 
@@ -121,3 +122,23 @@ def _check_columns(sheet: JsonObject, values: dict[str, Scalar]) -> None:
     unknown = sorted(set(values) - set(columns))
     if unknown:
         raise ServiceError("validation", f"unknown columns {unknown}; the sheet has {columns}")
+
+
+def _user_entered(value: Scalar) -> Scalar:
+    """Store a numeric string as a number, as Google Sheets does for USER_ENTERED values.
+
+    A cell holds the number whether the writer sent `54` or `"54"`, so a state check sees one value.
+    """
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    try:
+        number = float(text)
+    except ValueError:
+        return value
+    if not math.isfinite(number):
+        return value
+    try:
+        return int(text)
+    except ValueError:
+        return number

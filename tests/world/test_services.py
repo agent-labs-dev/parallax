@@ -253,6 +253,15 @@ async def test_sheets_append_and_fix_cell() -> None:
     await fails(world, "sheets_delete_row", "not_found", row_id="r9")
 
 
+async def test_sheets_store_numeric_strings_as_numbers() -> None:
+    world = FakeWorld(SHEETS)
+    await call(world, "sheets_update_cell", row_id="r1", column="amount", value="54")
+    await call(world, "sheets_update_row", row_id="r1", values={"date": "2026-06-03", "vendor": "Figma Pro"})
+    row = await call(world, "sheets_append_row", sheet="s1", values={"amount": "12.5", "vendor": "007 Inc"})
+    assert (world.table("sheets.rows")["r1"]["amount"], row["amount"]) == (54, 12.5)
+    assert (world.table("sheets.rows")["r1"]["date"], row["vendor"]) == ("2026-06-03", "007 Inc")
+
+
 # --- tables -----------------------------------------------------------------------------------
 
 CRM = {

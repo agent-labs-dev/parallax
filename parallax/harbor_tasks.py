@@ -5,9 +5,9 @@ Upstream tasks are Harbor task directories, not Parallax task directories, so th
 at run time, verified against a per-file SHA-256 manifest, and kept in the user cache; no dataset
 bytes are committed. Grading is structured, not answer-text matching: parallax itself starts the
 task container for a trial (`Trial.task_container`), the harness acts inside it, and after the
-harness stops parallax restarts that container (killing every process it held, keeping its
-filesystem), replaces `/tests` and `/logs/verifier` with the pinned tests, and runs `tests/test.sh`
-there, reading the reward only from the verifier reward file. A verifier timeout fails the trial
+harness stops parallax replaces `/tests` and `/logs/verifier` in that container with the pinned
+tests, leaving every process the agent started running (its services are part of what the tests
+check), and runs `tests/test.sh` there, reading the reward only from the verifier reward file. A verifier timeout fails the trial
 whatever reward was written, as upstream Harbor's `_verify_with_timeout` raises before any reward
 file is read. Parallax removes the container after grading on every path. A harness that cannot
 act in that container does not declare `live_container` and scores NA. The oracle and null
@@ -510,8 +510,7 @@ async def run_verifier(container: str, data: JsonObject) -> dict[str, JsonValue]
     Reward comes only from `/logs/verifier/reward.json` or `reward.txt` (upstream Harbor's
     `EnvironmentPaths`). `failure_kind` is typed: `infrastructure` only when docker itself fails
     (the daemon is unreachable, the CLI exits 125, or the image or container is missing per
-    `docker inspect`), so the trial is unjudged; after the owned container has restarted, any
-    in-container failure (a copy that fills the disk, a broken `sh`, a missing or unparsable
+    `docker inspect`), so the trial is unjudged; any in-container failure (a copy that fills the disk, a broken `sh`, a missing or unparsable
     reward) is the agent's and scores as a failure. A verifier timeout fails the trial whatever
     reward was written, matching upstream Harbor: `Trial._verify_with_timeout` in
     `harbor/trial/trial.py` wraps `Verifier.verify()` in `asyncio.wait_for` and raises
@@ -526,12 +525,6 @@ async def run_verifier(container: str, data: JsonObject) -> dict[str, JsonValue]
         raise HarborTaskError(f"container {container!r} is not a live task container: {err.strip()}")
     await _check_container_image(container, spec)
     timeout = spec.verifier_timeout_s
-    # Restart kills every process the agent left (a self-respawning reward writer included)
-    # while keeping the filesystem and Docker network policy the agent worked under. `-t 0`
-    # sends SIGKILL at once: a stop grace only waits on a PID 1 that ignores SIGTERM.
-    code, _out, err = await _docker("restart", "-t", "0", container)
-    if code != 0:
-        return _infra(f"restarting the task container failed (exit {code}): {err.strip()}", copy_exit=code)
     code, _out, err = await _docker(
         "exec", "-u", "0", container, "sh", "-c", "rm -rf /tests /logs/verifier; mkdir -p /tests /logs/verifier"
     )
