@@ -10,6 +10,10 @@ mail:
        subject: "Lunch on Friday?",
        body: "Are you free for lunch on Friday? Sam",
        date: "2026-06-02T12:30:00+01:00", labels: [inbox]}
+  sent:
+    - {id: s0, thread: t0, from: alex@northwind.test, to: [team@northwind.test], cc: [], bcc: [],
+       subject: "Q2 churn report", body: "Hi all, the Q2 churn report. Monthly churn: 3.1 percent. Alex",
+       in_reply_to: null, date: "2026-03-04T09:00:00+00:00", draft: null}
 drive:
   folders:
     - {id: f1, name: Reports, parent: null}
@@ -35,9 +39,9 @@ drive:
         Agreed to review the hiring plan on Thursday.
 chat:
   channels:
-    - {id: ch_team, name: team, members: [alex@northwind.test, dana.reyes@northwind.test, sam.okafor@northwind.test], topic: "Team channel", created: "2026-01-05T09:00:00+00:00"}
+    - {id: ch_general, name: general, members: [alex@northwind.test, dana.reyes@northwind.test, sam.okafor@northwind.test], topic: "General chat", created: "2026-01-05T09:00:00+00:00"}
   messages:
-    - {id: g1, channel: ch_team, author: sam.okafor@northwind.test, text: "Morning all.", ts: "2026-06-03T08:30:00+01:00", thread_id: null}
+    - {id: g1, channel: ch_general, author: sam.okafor@northwind.test, text: "Morning all.", ts: "2026-06-03T08:30:00+01:00", thread_id: null}
 contacts:
   people:
     - {id: c1, name: Northwind Team, email: team@northwind.test, company: Northwind, title: "", notes: "Team mailing list"}
