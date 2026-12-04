@@ -43,6 +43,24 @@ def test_baseline_prefers_an_exact_run_reference_over_metadata_with_an_equals_si
     assert named == [run]
 
 
+def test_a_submitted_run_id_selects_its_run_in_compare_and_show() -> None:
+    run = _tracked("2026-11-01 00:00 nebula/m 7f3c", "cm-main-2045")
+    where, named = cli.baseline_args(["cm-main-2045"], [run])
+    assert (where, named) == ({}, [run])
+    assert sink.find_runs([run], "cm-main-2045") == [run]
+
+
+def test_run_passes_the_submitted_run_id_to_the_runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    chosen: list[str | None] = []
+    monkeypatch.setattr(sink, "connect", lambda write: (None, None))
+    monkeypatch.setattr(runner, "run", lambda tasks, harnesses, models, opts: chosen.append(opts.run_id) or tmp_path)
+    monkeypatch.setattr(runner, "latest_results", lambda *args: [])
+    monkeypatch.setattr(upload, "seal", lambda run_dir, *, dataset, note, meta: None)
+    monkeypatch.setattr(cli, "upload_one", lambda run_dir: OK)
+    assert main([*RUN, "--run-id", "cm-main-2045"]) == OK
+    assert chosen == ["cm-main-2045"]
+
+
 def test_baseline_rejects_a_reference_to_no_tracked_run() -> None:
     with pytest.raises(cli.UsageError, match="matched no run"):
         cli.baseline_args(["gh-missing"], [])
@@ -85,6 +103,8 @@ def test_nothing_pending_is_not_an_error(tmp_path: Path) -> None:
     [
         ["check", "no-such-task", "--tasks", TASKS, "--lint-only"],
         [*RUN, "--world-port", "17801"],
+        [*RUN, "--run-id", ""],
+        [*RUN, "--run-id", "x" * 201],
         [*RUN, "--provenance", "no-equals-sign"],
         *([*RUN, "--pair", pair, "--dry-run"] for pair in ("mini-repo", "=m/x", "mini-repo=")),
         *(["ci", "init", "--suite", "core", "--harness", "oracle", "--runner", r] for r in ("a: b", "a'b")),
@@ -251,6 +271,7 @@ def test_a_dispatch_overrides_the_defaults_and_records_no_baseline(tmp_path: Pat
         evaluate(script, tmp_path, GITHUB_EVENT_NAME="push", SUITE="", HARNESS="", MODEL="", BUDGET="", RESERVE="0.5")
     assert push[:6] == ["run", "core", "conf-*", "--harness", "oracle", "--repeats"] and "branch=main" in push
     assert "--model" not in push and push[push.index("--note") + 1] == "main aaaaaaaa"
+    assert push[push.index("--run-id") + 1] == "gh-1-1"  # the id the Report and Compare steps select the run by
     dispatch = evaluate(
         script, tmp_path, GITHUB_EVENT_NAME="workflow_dispatch", SUITE="lite", HARNESS="hermes", MODEL="openai/gpt-5-mini",
         REPEATS="1", CONCURRENCY="8", NOTE="scale run B", BUDGET="20", RESERVE="1",

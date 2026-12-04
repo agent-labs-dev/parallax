@@ -90,6 +90,9 @@ Record context with `--note` (the experiment description) and `--meta KEY=VALUE`
 parallax run lite --harness hermes --model openai/gpt-6-sol --meta branch=main --note "new system prompt"
 ```
 
+`--run-id ID` names the run for `show`, `compare` and `report`, so a script that submits a run can
+select it by the id it chose; without it a run gets a fresh uuid.
+
 **Interrupted runs.** `parallax run ... --resume runs/<dir>` finishes the
 trials of a run that stopped part way. If the run finished but the upload
 failed, the run stays under `runs/` and `parallax upload --resume` completes
