@@ -78,7 +78,7 @@ its handle to the harness as the typed `Trial.task_container` field (a manifest 
 it as `{task_container}`), and removes it after grading on every path, including a failed start
 and a cancelled trial (the removal is shielded, so a second cancellation cannot strand it). The
 run uuid is a fresh uuid per run, recorded in the run's `manifest.json` as `run_id` unless
-`--run-id` names the run, never the output basename (which two runs can share); at run start and
+`--run-id` names the run or a resume keeps the id it already holds, never the output basename (which two runs can share); at run start and
 exit the runner sweeps containers carrying only that run's `parallax.run` label, so cleanup cannot remove another run's live
 container. A harness with `LIVE_CONTAINER` acts inside that container; one without it scores
 NA before the run, never a graded 0.

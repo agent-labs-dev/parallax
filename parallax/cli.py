@@ -402,7 +402,7 @@ def run_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None
     )  # fmt: skip
     p.add_argument(
         "--run-id", metavar="ID",
-        help="the id compare, show and report select this run by (default: a resumed run's id, else a fresh uuid)",
+        help="the id compare, show and report select this run by (default: a resumed run's id, else a fresh uuid); reusing another run's id merges the two",
     )  # fmt: skip
     p.add_argument("--resume", type=Path, metavar="RUN_DIR", help="continue an interrupted run")
     p.add_argument("--concurrency", type=int, default=4)

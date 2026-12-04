@@ -227,7 +227,7 @@ class RunOptions(Model):
     # which an upload deletes. A separate directory outlives the upload, for a workflow artifact.
     videos: Path | None = None
     # The id `compare`, `show` and `report` select the tracked run by (its `run_id` metadata), chosen by whoever
-    # submits the run; None records the run's container label uuid instead.
+    # submits the run; None keeps a resumed run's id, else records the run's container label uuid.
     run_id: str | None = None
 
 
@@ -2144,12 +2144,23 @@ def live_session(out: Path) -> str:
     return f"{out.name}-{secrets.token_hex(4)}"
 
 
+def tracked_run_id(out: Path, chosen: str | None, fresh: str) -> str:
+    """The id `show`, `compare` and `report` select the run by: the caller's choice, else the one its manifest already
+    holds on a resume (so the resumed trials join the same run), else the run's fresh container uuid."""
+    if chosen:
+        return chosen
+    manifest = out / "manifest.json"
+    if manifest.is_file():
+        return RunManifest.model_validate_json(manifest.read_text()).run_id
+    return fresh
+
+
 def manifest_for(
     opts: RunOptions, plans: Sequence[TrialPlan], harnesses: Sequence[HarnessPlan], session: str, run_id: str
 ) -> RunManifest:
     tasks = {p.task.id: p.task.hash for p in plans}
     return RunManifest(
-        run_id=opts.run_id or run_id, live_session=session, created_at=datetime.now(UTC), parallax_version=__version__,
+        run_id=run_id, live_session=session, created_at=datetime.now(UTC), parallax_version=__version__,
         harnesses=tuple(h.info for h in harnesses),
         models=tuple(dict.fromkeys(p.model for p in plans)), tasks=tuple(sorted(tasks.items())),
         repeats=opts.repeats, judge=opts.judge, isolation=opts.isolation, selection=opts.selection,
@@ -2183,12 +2194,13 @@ async def run_async(
         plans = only_pairs(plan_trials(chosen, plans_h, models, opts), opts.pairs)
         opts.out.mkdir(parents=True, exist_ok=True)  # only now: a run interrupted in setup leaves no husk
         # A fresh uuid per run (never the output basename, which two runs can share): it labels every task container
-        # this run starts, is manifest.json's run_id unless the caller chose one, and cleanup sweeps only containers
-        # carrying this uuid, so a same-named run's containers are untouched.
+        # this run starts, is manifest.json's run_id unless the caller chose one or a resume keeps its own, and cleanup
+        # sweeps only containers carrying this uuid, so a same-named run's containers are untouched.
         run_uuid = uuid.uuid4().hex
         feed_session = live_session(opts.out)
+        tracked = tracked_run_id(opts.out, opts.run_id, run_uuid)
         (opts.out / "manifest.json").write_text(
-            manifest_for(opts, plans, plans_h, feed_session, run_uuid).model_dump_json(indent=2)
+            manifest_for(opts, plans, plans_h, feed_session, tracked).model_dump_json(indent=2)
         )
         prov = provenance.collect(opts.out, opts.provenance_extra)
         provenance.write(opts.out, prov)
