@@ -297,7 +297,7 @@ class TaskMeta(Model):
     maturity: Maturity = Maturity.CANDIDATE
     provenance: Provenance
     legacy_ids: tuple[str, ...] = ()
-    canary: str  # uuid4; also in the first instruction's trailing HTML comment
+    canary: str  # uuid4; also in every instruction's trailing HTML comment
     xfail: XFail | None = None
     faults: tuple[Fault, ...] = ()
     fires: tuple[Fire, ...] = ()

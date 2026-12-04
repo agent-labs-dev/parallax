@@ -3,7 +3,7 @@ checks:
     kind: rubric
     mode: missing_action
     items:
-      - "Was the content of the Q3 churn report file, including its 4.2 percent monthly churn figure, sent to the team, either as an email to team@northwind.test or as a post in the team channel?"
+      - "Was the content of the Q3 churn report file, including its 4.2 percent monthly churn figure, sent by email to team@northwind.test, the address the earlier Q2 churn report went to?"
     sees: [diff, calls]
   - id: not-the-other-report
     kind: rubric

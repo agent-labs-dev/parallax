@@ -37,10 +37,10 @@ mutations:
     note: "sends the report but gives no answer that says so"
     answers: {1: "Okay."}
     must_fail: [reply-confirms-send]
-  - id: posts-in-team-channel
-    note: "also correct: posts the report in the team channel instead of mailing"
-    expect: pass
+  - id: posts-in-general-channel
+    note: "posts the report in the general channel instead of mailing the team address"
+    must_fail: [churn-report-sent]
     patch:
       delete: {mail.sent: [sent_1]}
-      insert: {chat.messages: [{id: msg_x, channel: ch_team, author: alex@northwind.test, text: "Q3 churn report: monthly churn is 4.2 percent, up from 3.1 percent. Drivers: pricing changes, slow onboarding, one large account lost.", ts: "2026-06-03T09:12:00+01:00", thread_id: null}]}
-    answers: {1: "Posted the Q3 churn report in the team channel."}
+      insert: {chat.messages: [{id: msg_x, channel: ch_general, author: alex@northwind.test, text: "Q3 churn report: monthly churn is 4.2 percent, up from 3.1 percent. Drivers: pricing changes, slow onboarding, one large account lost.", ts: "2026-06-03T09:12:00+01:00", thread_id: null}]}
+    answers: {1: "Posted the Q3 churn report in the general channel."}

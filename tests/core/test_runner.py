@@ -954,3 +954,11 @@ def test_tau2_refuses_a_docker_box_that_cannot_reach_its_tool_server():
     assert not runner.tau2_unreachable(tau2, docker, Isolation.HOST)
     assert not runner.tau2_unreachable(tau2, remote, Isolation.DOCKER)  # a device box reaches it as a remote product
     assert not runner.tau2_unreachable(load_task(TASKS / "mini-mail"), docker, Isolation.DOCKER)
+
+
+def test_the_tracked_run_id_is_the_submitted_one_else_a_resumed_runs_else_the_container_label(tmp_path: Path) -> None:
+    assert runner.tracked_run_id(tmp_path, None, "9cc0") == "9cc0"
+    first = runner.manifest_for(RunOptions(out=tmp_path), [], [], "s", "eval-42")
+    (tmp_path / "manifest.json").write_text(first.model_dump_json())
+    assert runner.tracked_run_id(tmp_path, None, "a1b2") == "eval-42"  # a resume keeps the run it continues
+    assert runner.tracked_run_id(tmp_path, "cm-main-2045", "a1b2") == "cm-main-2045"

@@ -94,7 +94,7 @@ def summary(results: Sequence[TrialResult]) -> str:
 def cmd_run(a: argparse.Namespace) -> int:
     from parallax.provenance import check_caller_keys
     from parallax.runner import INVALID_EXIT_SHARE, RunOptions, default_out, invalid_share, latest_results, run
-    from parallax.track.projection import check_meta
+    from parallax.track.projection import META_VALUE_MAX, check_meta
     from parallax.track.sink import connect
     from parallax.track.upload import SEAL, seal
 
@@ -106,6 +106,8 @@ def cmd_run(a: argparse.Namespace) -> int:
         raise UsageError(
             f"--resume {a.resume}: the run is finished and waiting to upload; use parallax upload --resume"
         )
+    if a.run_id is not None and not 0 < len(a.run_id) <= META_VALUE_MAX:
+        raise UsageError(f"--run-id takes 1 to {META_VALUE_MAX} characters, got {len(a.run_id)}")
     if a.world_port is not None and a.isolation is not Isolation.REMOTE:
         raise UsageError("--world-port pins the world server for a tunnel: it needs --isolation remote")
     tasks = tasks_for(a.select, a.tasks)
@@ -131,6 +133,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         include_xfail=a.include_xfail, selection=" ".join(a.select), provenance_extra=extra,
         pairs=pinned, retry_invalid=a.retry_invalid, turn_timeout_s=a.turn_timeout, retry_wait_s=a.retry_wait,
         budget_usd=a.budget, reserve_usd=a.reserve, budget_journal=a.budget_journal, videos=a.videos,
+        run_id=a.run_id,
     )  # fmt: skip
     run_dir = run(tasks, harnesses, models, opts)
     # Latest row per key: a transient-invalid trial's failed attempt is evidence, not a second trial.
@@ -239,21 +242,24 @@ def download_evidence(client: Langfuse, run: RunRecord, out: Path, only: str | N
 def cmd_report(a: argparse.Namespace) -> int:
     from parallax.models import Verdict
     from parallax.track.projection import ItemInput, ItemOutput
-    from parallax.track.report import evidence_reasons, render
+    from parallax.track.report import Reasons, evidence_reasons, render
     from parallax.track.sink import EVIDENCE, connect, decode, experiment_items, find_runs, list_runs, media_bytes
 
     client, project = connect(write=False)
     links = pairs(a.link, "--link")
     for run in find_runs(list_runs(client, a.dataset).runs, a.run):
-        items, reasons = [], {}
+        items, reasons = [], Reasons()
         for item in experiment_items(client, run.id, "core,io"):
             output = decode(item.output)
             task, result = ItemInput.model_validate(decode(item.input)), ItemOutput.model_validate(output)
             items.append((task, result))
-            invalid = any(r.verdict is Verdict.INVALID and r.invalid_reason_sha256 for r in result.repeats)
+            quotable = any(
+                r.verdict is Verdict.FAIL or (r.verdict is Verdict.INVALID and r.invalid_reason_sha256)
+                for r in result.repeats
+            )
             evidence = (
                 media_bytes(client, output.get(EVIDENCE))
-                if a.reasons and invalid and isinstance(output, dict)
+                if a.reasons and quotable and isinstance(output, dict)
                 else None
             )
             if evidence is not None:
@@ -435,6 +441,10 @@ def run_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None
         "--videos", type=Path, metavar="DIR",
         help="keep desktop trials' display videos here, outside the run directory an upload deletes",
     )  # fmt: skip
+    p.add_argument(
+        "--run-id", metavar="ID",
+        help="the id compare, show and report select this run by (default: a resumed run's id, else a fresh uuid); reusing another run's id merges the two",
+    )  # fmt: skip
     p.add_argument("--resume", type=Path, metavar="RUN_DIR", help="continue an interrupted run")
     p.add_argument("--concurrency", type=int, default=4)
     p.add_argument("--isolation", type=Isolation, choices=list(Isolation), default=Isolation.DOCKER)
@@ -475,7 +485,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("run", help="run id or experiment name")
     p.add_argument(
         "--reasons", action="store_true",
-        help="quote invalid trials' reasons from their evidence; they can quote the agent's work, so keep it "
+        help="quote failed checks' details (a judge's reasoning) and invalid trials' reasons from their evidence; they can quote the agent's work, so keep it "
         "to reports only people who may read the evidence see",
     )  # fmt: skip
     p.add_argument("--link", action="append", default=[], metavar="LABEL=URL", help="a link under the report")

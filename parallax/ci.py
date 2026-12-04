@@ -133,7 +133,7 @@ jobs:
             --repeats "${{REPEATS:-{repeats}}}" --concurrency "${{CONCURRENCY:-4}}" --isolation {isolation} \\
             --budget "${{BUDGET:?every run needs a campaign budget}}" \\
             --reserve "${{RESERVE:?every run needs a per-trial reserve}}" \\
-            --out "runs/$RUN_ID" --videos "videos/$RUN_ID" --note "${{NOTE:-$BRANCH ${{GITHUB_SHA::8}}}}" "${{meta[@]}}"
+            --run-id "$RUN_ID" --out "runs/$RUN_ID" --videos "videos/$RUN_ID" --note "${{NOTE:-$BRANCH ${{GITHUB_SHA::8}}}}" "${{meta[@]}}"
       - name: Keep desktop trial videos
         # Each desktop trial records its display; the videos are for reading a run, not for Langfuse.
         if: ${{{{ !cancelled() }}}}
@@ -225,21 +225,21 @@ def _header(*, branch: str, upstreams: Sequence[str], sinks: Sequence[str]) -> s
     if "issue" in sinks:
         lines += [
             f"# Each run's report goes to the step summary, a pull request's comment and, for {branch}, the",
-            '# "Parallax eval results" issue. PARALLAX_REPORT_REASONS=true (a variable) quotes invalid trials\'',
+            '# "Parallax eval results" issue. PARALLAX_REPORT_REASONS=true (a variable) quotes failed and invalid',
         ]
     else:
         lines += [
             "# Each run's report goes to the step summary and a pull request's comment.",
-            "# PARALLAX_REPORT_REASONS=true (a variable) quotes invalid trials'",
+            "# PARALLAX_REPORT_REASONS=true (a variable) quotes failed and invalid",
         ]
     if "webhook" in sinks:
         lines += [
-            "# reasons, which can quote the agent's work. Secrets PARALLAX_REPORT_WEBHOOK_URL and",
+            "# trials' reasons, which can quote the agent's work. Secrets PARALLAX_REPORT_WEBHOOK_URL and",
             f"# PARALLAX_REPORT_WEBHOOK_SECRET also send {branch} and dispatched runs' reports to a webhook,",
             "# signed as hex HMAC-SHA256 of the body in X-Webhook-Signature.",
         ]
     else:
-        lines.append("# reasons, which can quote the agent's work.")
+        lines.append("# trials' reasons, which can quote the agent's work.")
     lines += [
         "# Every run spends inside a campaign budget, in USD: a dispatch takes its budget and per-trial",
         "# reserve as inputs, and push and pull request runs use the variables PARALLAX_BUDGET_USD and",

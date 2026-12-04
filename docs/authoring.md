@@ -59,7 +59,7 @@ services = ["drive"]                  # mounted on top of the defaults: mail cha
 maturity = "candidate"                # draft | candidate | regression | aspirational | retired
 provenance = "hand_authored"          # hand_authored | converted | derived_from_failure_class
 legacy_ids = []
-canary = "<uuid4>"                    # also in the first instruction's trailing HTML comment
+canary = "<uuid4>"                    # also in every instruction's trailing HTML comment
 # xfail = {reason = "...", issue = "https://..."}
 
 [[metadata.parallax.faults]]          # optional, injected by the world
@@ -534,8 +534,9 @@ its twin in the pull request.
 - No secret-shaped strings (`sk-…`, `ghp_…`, `Bearer …`, `AKIA…`, `xox?-…`).
 
 **Canary**
-- `canary` must be a uuid4, and the first instruction must end with it inside an
-  HTML comment, for example `<!-- parallax canary 3f2b… -->`.
+- `canary` must be a uuid4, and every instruction (each step's, in a
+  multi-step task) must end with it inside an HTML comment, for example
+  `<!-- parallax canary 3f2b… -->`.
 - The loader strips that comment before the agent sees the text.
 
 **`requires`**

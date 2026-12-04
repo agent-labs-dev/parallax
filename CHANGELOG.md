@@ -15,6 +15,34 @@ All notable changes to Parallax are recorded here. The format follows
 
 - A cloud browser created without a CDP URL is stopped, and one whose DevTools discovery fails has its cost settled and recorded with the failed attempt. It was stopped and its charge dropped, so an arm that failed discovery more often showed less cost than it spent.
 
+## [2.0.0.dev68] - 2026-12-04
+
+### Fixed
+
+- Terminal-Bench 2 grading no longer restarts the task container, so services the agent started (sshd, nginx) are
+  still running when `tests/test.sh` probes them.
+- The sheets service stores a numeric string written by `update_cell`, `update_row` or `append_row` as a number, as
+  Google Sheets does for user-entered values.
+- The semantic judge grades an "unchanged" requirement on the final state alone (policy `semantic-v9`).
+- Task fixtures: `restraint-named-item-acts` v2 settles "the team" to team@northwind.test, `saas-kpi-sheet-source-of-truth`
+  v2 scopes Eastern time to every month boundary and makes quoting the export figure optional, and
+  `saas-commission-with-clawback` v3 no longer invites a Slack post the check forbids.
+
+## [2.0.0.dev67] - 2026-12-03
+### Fixed
+
+- The x11 desktop session starts its services in order, each on a readiness signal: the window manager has published
+  `_NET_SUPPORTING_WM_CHECK` before the accessibility bus starts, and the bus owns its registry name before any seeded
+  app launches. An app started beside a still-starting window manager or accessibility bus could stay off screen.
+
+## [2.0.0.dev66] - 2026-12-03
+
+### Fixed
+
+- The desktop session gate waits until the seeded window is viewable on screen, not only created, with a 60 s deadline.
+  A trial whose seeded window is missing right before the first turn is a boot error, so it is retried and never graded.
+- `desktop.log` records app start, window-on-screen and process-exit events.
+
 ## [2.0.0.dev65] - 2026-12-02
 
 ### Added

@@ -198,8 +198,8 @@ transport and verdict propagation only. See [judging](judging.md) and
 
 ## Contamination
 
-- **Canary.** Every task carries a uuid4 canary, placed in a comment in its
-  first instruction and stripped before the agent sees the text. If a model can
+- **Canary.** Every task carries a uuid4 canary, placed in a comment in every
+  instruction and stripped before the agent sees the text. If a model can
   reproduce a canary, it has trained on the corpus.
 - **HOLDOUT.** A private repository holds about 30 tasks that mirror the Core
   area mix (`split = "holdout"`). The loader rejects that split inside the
