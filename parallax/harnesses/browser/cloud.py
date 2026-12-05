@@ -71,6 +71,11 @@ def cost_lines(view: object | None, *, settled: bool = True) -> tuple[dict[str, 
     )
 
 
+def discovery_failure_cost(error: BaseException) -> tuple[dict[str, Any], ...]:
+    """The cost of a browser that was created but never handed out, carried on the error `cloud_browser` raised."""
+    return getattr(error, "browser_cost", ())
+
+
 def with_stopped_browser_cost(
     lines: list[Mapping[str, Any]], stopped: tuple[dict[str, Any], ...]
 ) -> list[Mapping[str, Any]]:
@@ -211,12 +216,16 @@ async def cloud_browser(
         browser_id = str(created.id)
         opened(browser_id, client)
         cdp = getattr(created, "cdp_url", None)
-        if not isinstance(cdp, str) or not cdp:
-            raise RuntimeError("cloud browser started without a CDP URL")
         try:
+            if not isinstance(cdp, str) or not cdp:
+                raise RuntimeError("cloud browser started without a CDP URL")
             websocket = await devtools_websocket(http, cdp)
-        except Exception:
-            await asyncio.shield(_stop(client, browser_id))
+        except BaseException as error:  # a cancelled turn leaves a billed browser all the same
+            # Browser Use bills a browser whose discovery failed all the same: settle it as the exit below does, and
+            # carry it on the error for the harness to record with the failed attempt.
+            stopped = await asyncio.shield(_stop(client, browser_id))
+            settled = await asyncio.shield(_settled(client, browser_id))
+            setattr(error, "browser_cost", cost_lines(settled or stopped, settled=settled is not None))  # noqa: B010 - the error type is the caller's
             raise
         browser = Browser(
             cdp_url=websocket,

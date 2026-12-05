@@ -547,7 +547,7 @@ async def test_tb2_fixture_manifest_agent_solves_tiny_task_through_docker_exec(t
     )
     try:
         trial = Trial(
-            trial_id="t", task_id=request.task.id, model=None, mcp=None,
+            trial_id="t", task_id=request.task.id, trace_id="0" * 32, session_id="s", model=None, mcp=None,
             workspace=tmp_path, home=tmp_path, llm=None, env={}, user=None,
             now=datetime.now(UTC), requires=frozenset({Capability.LIVE_CONTAINER}),
             task_container=container,

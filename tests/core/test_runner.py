@@ -190,7 +190,9 @@ async def test_budget_admission_refuses_unpriced_model_before_reserve(
             "model_price_known",
             lambda requested, url, seen=seen: seen.append((requested, url)) or False,
         )
-        session = runner.Session(SimpleNamespace(isolation=Isolation.HOST), tmp_path, None, None, budget=Budget())
+        session = runner.Session(
+            SimpleNamespace(isolation=Isolation.HOST), tmp_path, None, None, budget=Budget(), trace_session="s"
+        )
         result = await session.trial(plan)
         assert seen == [(wire_model, "https://actual-upstream.test/v1")]
         assert "no known price" in (result.result.invalid_reason or "")
@@ -227,7 +229,7 @@ async def test_trial_registration_uses_manifest_wire_model_name(tmp_path: Path, 
         egress_env=lambda _task, _isolation: {},
     )
     execution = object.__new__(runner.TrialExecution)
-    execution.s = SimpleNamespace(svc=svc, budget=SimpleNamespace(reservation=0.1))
+    execution.s = SimpleNamespace(svc=svc, budget=SimpleNamespace(reservation=0.1), trace_session="s")
     execution.plan = plan
     execution.task = task
     execution.task_container = None
@@ -640,6 +642,25 @@ async def test_a_job_step_reaches_the_harness_and_its_cards_become_evidence(
     from parallax.semantic import evidence_state
 
     assert evidence_state(task, ev.model_copy(update={"approvals": ()}))["evidence"]["approvals"] == []
+
+
+async def test_a_trial_that_stops_early_sends_only_the_turns_it_delivered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A two-turn task whose first turn fails: the trace's final response is that turn's, not the unplanned second."""
+    from tests.core.test_live import PROJECT, FakeClient
+
+    client = FakeClient()
+    monkeypatch.setattr(
+        runner.LiveFeed, "open", classmethod(lambda cls, run_id, tracked_id: cls(client, PROJECT, run_id, tracked_id))
+    )
+    harness = Crashing("Drafted half the reply.")
+    monkeypatch.setattr(runner, "load_harness", lambda name: harness)
+    tasks = [t for t in discover([TASKS]) if t.id == "mini-steps"]
+    await run_async(tasks, ["crashing"], ["m/x"], opts(tmp_path / "r"))
+    [root] = client.roots
+    assert root.updates["output"]["answers"] == ["Drafted half the reply."]
+    assert root.updates["output"]["final_response"] == "Drafted half the reply."
 
 
 async def test_runner_preserves_each_model_reported_by_a_multi_model_turn(

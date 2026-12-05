@@ -63,6 +63,7 @@ from parallax.harnesses.base import (
 from parallax.harnesses.manifest import wire_model_name
 from parallax.harnesses.parsers import turn_answer
 from parallax.judge import JudgeConfig, JudgePanel, config_from_env, panel_from_env
+from parallax.judging import FallbackCall
 from parallax.meter import (
     DEFAULT_UPSTREAM,
     BudgetRefused,
@@ -96,6 +97,7 @@ from parallax.models import (
     LatencySplit,
     McpEndpoint,
     Model,
+    ParserId,
     RunManifest,
     RunOrigin,
     Step,
@@ -118,7 +120,7 @@ from parallax.models import (
     WorldPatch,
     fingerprint,
 )
-from parallax.protocols import Harness, TrialCosts, TrialDetails, TrialTiming
+from parallax.protocols import Harness, TrialCosts, TrialDetails, TrialTiming, TrialTraceLinks
 from parallax.semantic import grade_checks, policy_identity, record_grade
 from parallax.task import (
     DATE_PLACEHOLDER,
@@ -134,7 +136,7 @@ from parallax.task import (
 if TYPE_CHECKING:
     from parallax.tau2_runtime import Tau2BridgeRuntime, Tau2ToolLog
 
-from parallax.track.live import LiveFeed
+from parallax.track.live import LiveFeed, trial_ids
 from parallax.track.live import label as live_label
 from parallax.track.rows import is_validity_control
 from parallax.world.client import ControlClient, ControlError, admin_register
@@ -408,6 +410,15 @@ def model_flags(model: str | None, actual: Sequence[str], unobserved: bool) -> f
 def tool_diagnostics(steps: Sequence[Step]) -> list[JsonValue]:
     """The harness tool steps every judge reads, from a live run or a saved trajectory alike."""
     return [s.model_dump(mode="json") for s in steps if s.kind is StepKind.TOOL_CALL]
+
+
+NO_TOOL_TRACE = "no_tool_trace"  # trajectory.extra marker: the harness's parser cannot report tool calls
+
+
+def trace_evidence(steps: Sequence[Step], extra: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    """The execution entry holding the tool trace; absent when the harness exposes none, so an empty trace is never
+    mistaken for a complete one."""
+    return {} if extra.get(NO_TOOL_TRACE) else {"tool_diagnostics": tool_diagnostics(steps)}
 
 
 def decide(
@@ -759,6 +770,8 @@ class TrialRun:
     evidence: Evidence | None
     # What grading the trial cost in USD; None when a judge call had no price.
     judge_cost_usd: float | None = 0.0
+    # The agent's reply to each turn, scrubbed of the trial's and the run's secrets, for the live feed.
+    answers: tuple[str, ...] = ()
 
     def spent(self) -> float | None:
         """The trial's whole spend, the harness's and its judges'; None when either is unknown. A validity control
@@ -791,6 +804,7 @@ class Transcript:
     timing: Timing | None = None  # reported by the harness (`protocols.TrialTiming`)
     costs: dict[str, float | None] = field(default_factory=dict)  # reported by the harness (`protocols.TrialCosts`)
     details: JsonObject = field(default_factory=dict)  # reported by the harness (`protocols.TrialDetails`)
+    trace_links: list[str] = field(default_factory=list)  # reported by the harness (`protocols.TrialTraceLinks`)
 
     @property
     def interrupted(self) -> bool:
@@ -936,9 +950,13 @@ class Session:
         budget: CampaignBudget | None = None,
         videos: Path | None = None,
         run_id: str | None = None,
+        *,
+        trace_session: str,
     ) -> None:
+        """`trace_session`: the run's Langfuse session (`live_session`), from which each trial's trace id derives."""
         self.svc = svc
         self.run_dir = run_dir
+        self.trace_session = trace_session
         self.run_id = run_id or uuid.uuid4().hex  # labels every task container this run starts
         self.videos = videos
         self.panel = panel
@@ -1064,6 +1082,7 @@ def result_row(
             "timing_basis": timing.basis if timing is not None else None,
             "timing_breakdown": timing.breakdown if timing is not None else {},
             "cost_by_component": {k: v for k, v in components.items() if v is not None}, "details": reported.details if reported is not None else {},
+            "trace_links": reported.trace_links if reported is not None else (),
             "judge_identity": judge_identity,
         }
     )  # fmt: skip
@@ -1371,6 +1390,8 @@ class TrialExecution:
                     self.t.notes += harness.trial_notes
                 if isinstance(harness, StderrTailed) and harness.stderr_tail:
                     self.t.notes.append(f"stderr tail:\n{harness.stderr_tail}")
+                if getattr(harness, "parser_id", None) is ParserId.PLAIN_TEXT:
+                    self.t.extra[NO_TOOL_TRACE] = True
                 if isinstance(harness, TrialMetadata):
                     self.t.extra["harness_metadata"] = self.product = harness.trial_metadata
                 if self.assets.validate():
@@ -1381,6 +1402,8 @@ class TrialExecution:
                     self.t.timing = harness.trial_timing()
                 if isinstance(harness, TrialCosts):
                     self.t.costs = dict(harness.trial_costs())
+                if isinstance(harness, TrialTraceLinks):
+                    self.t.trace_links = list(harness.trial_trace_links())
                 if isinstance(harness, TrialDetails):
                     self.t.details = {
                         **harness.trial_details(),
@@ -1428,8 +1451,10 @@ class TrialExecution:
                 services=tuple(sorted(mounted_services(self.task))),
             )  # fmt: skip
         seed = self.task.seed
+        trace_id, _root = trial_ids(self.s.trace_session, self.plan.key, self.plan.attempt)
         return Trial(
-            trial_id=self.trial_id(), task_id=self.task.id, model=self.plan.model, mcp=mcp,
+            trial_id=self.trial_id(), task_id=self.task.id, trace_id=trace_id, session_id=self.s.trace_session,
+            model=self.plan.model, mcp=mcp,
             workspace=box.workspace, home=box.home, llm=llm, env=env,
             user=seed.user if seed is not None else None, now=seed.now if seed is not None else datetime.now(UTC),
             requires=self.task.meta.requires, assets=self.assets, desktop_commands=desktop_commands(self.task),
@@ -1845,7 +1870,7 @@ class TrialExecution:
                     "status": self.t.status.value,
                     "error": self.t.error,
                     "notes": list(self.t.notes),
-                    "tool_diagnostics": tool_diagnostics(self.t.steps),
+                    **trace_evidence(self.t.steps, self.t.extra),
                     **({"today": self.today} if self.today is not None else {}),
                 },
                 product=self.product,
@@ -1854,6 +1879,14 @@ class TrialExecution:
                 runner_recorded=self.tau2_recorded,
             )
             record_grade(self.dir / "judgments.jsonl", self.task, g)
+            if self.s.live is not None:
+                # Through the same secret scrubbing as the trial's own files: a gateway error can echo a request.
+                calls = [
+                    FallbackCall.model_validate_json(redact(c.model_dump_json(), secret_values(self.secrets)))
+                    for j in g.judgments
+                    for c in j.fallback_calls
+                ]
+                self.s.live.judge_calls(key=self.plan.key, attempt=self.plan.attempt, calls=calls)
             execution_valid = g.execution_valid
             if (
                 execution_valid is None
@@ -1871,7 +1904,12 @@ class TrialExecution:
             judge_cost = None if unpriced else sum(known for known, _ in costs)
         self.write_evidence(ev)
         finished = self.finish(started, meter, checks, same_family, execution_valid, judged_under, judged_score)
-        return TrialRun(finished, ev, judge_cost)
+        # From the transcript, not the evidence: a world-less trial has no evidence but did answer. Only the turns
+        # delivered, in order: the transcript holds a slot for every planned turn, and a trial can stop early.
+        answers = tuple(
+            redact(self.t.answers[t.index - 1], secret_values(self.secrets)) for t in self.t.delivered_turns
+        )
+        return TrialRun(finished, ev, judge_cost, answers)
 
     def finish(
         self,
@@ -1907,6 +1945,9 @@ class TrialExecution:
             reported=self.t, judge_identity=judge_identity, judged_score=judged_score,
         )  # fmt: skip
         self.write_trajectory(row, usage, actual)
+        # The row leaves the trial scrubbed of its own secrets too (a world token, a browser password), not only the
+        # run's: results.jsonl and the live feed carry it on.
+        row = TrialResult.model_validate_json(redact(row.model_dump_json(), secret_values(self.secrets)))
         self.write(self.dir / "result.json", row.model_dump_json(indent=2))
         return row
 
@@ -2213,9 +2254,13 @@ async def run_async(
             budget = CampaignBudget(opts.budget_usd, opts.reserve_usd, journal)
         elif journal.is_file():
             budget = CampaignBudget.from_journal(journal)
-        session = Session(svc, opts.out, panel, judge_config, opts.turn_timeout_s, budget, opts.videos, run_id=run_uuid)
-        session.live = LiveFeed.open(feed_session)
+        session = Session(
+            svc, opts.out, panel, judge_config, opts.turn_timeout_s, budget, opts.videos, run_id=run_uuid,
+            trace_session=feed_session,
+        )  # fmt: skip
+        session.live = LiveFeed.open(feed_session, tracked)
         if session.live is not None:
+            print(f"langfuse session: {session.live.session_url}", file=sys.stderr)
             session.live.run_started(
                 total=len(plans), already_done=len(plans) - len(todo), concurrency=max(1, opts.concurrency),
                 labels=sorted({live_label(p.harness.name, p.model) for p in plans}), kept=sorted({p.key for p in plans} - {p.key for p in todo}),
@@ -2293,19 +2338,22 @@ async def execute_all(
         async with gate:
             if session.live is not None:
                 session.live.trial_started(
-                    key=plan.key, task_id=plan.task.id, label=live_label(plan.harness.name, plan.model),
+                    key=plan.key, task=plan.task, label=live_label(plan.harness.name, plan.model),
                     repeat=plan.repeat, attempt=plan.attempt,
                 )  # fmt: skip
             run = await session.trial(plan)
+        if session.live is not None and (url := session.live.trace_url(plan.key, plan.attempt)) is not None:
+            run = replace(run, result=run.result.model_copy(update={"trace_url": url}))
         row = redact(run.result.model_dump_json(), secret_values())
-        with results_path.open("a", encoding="utf-8") as fh:
-            fh.write(row + "\n")
         if session.live is not None:
-            # The row as written, so the feed crosses the same secret-scrubbing boundary as results.jsonl.
+            # The row as written, so the feed crosses the same secret-scrubbing boundary as results.jsonl. The trace
+            # is finished before the row is durable: a resume skips a written row, so it never finishes its trace.
             sent = TrialResult.model_validate_json(row)
             # A transient INVALID with attempts left is run again after the retry wait, so it is not done yet.
             pending = transient_invalid(sent) and retries_left > 0
-            session.live.trial_finished(sent, live_label(sent.harness, sent.model), retry_pending=pending)
+            session.live.trial_finished(sent, live_label(sent.harness, sent.model), run.answers, retry_pending=pending)
+        with results_path.open("a", encoding="utf-8") as fh:
+            fh.write(row + "\n")
         finished.append(run)
         if not opts.quiet:
             r = run.result

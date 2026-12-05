@@ -5,12 +5,18 @@ events under the run's session in their own environment, so they are never exper
 verification never sees them, and it writes nothing into the run directory, whose files the seal hashes. A feed
 that cannot reach Langfuse logs and goes quiet: watching a run must never fail it.
 
+Each trial attempt is a trace of its own in the run's session, on ids `trial_ids` derives before the harness starts
+(`Trial.trace_id`): its root observation holds the task's prompt as input and the agent's answers as output, the
+verdict and every check go on it as scores with their reasons, and the trial's events, its judge calls and any span
+the harness sends with the trace id nest beneath it.
+
 `progress` turns the events back into what a person watching wants: how far along, how it is going, and when it
 should finish. `parallax watch` serves it as a page.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -18,12 +24,19 @@ import statistics
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
-from langfuse import Langfuse, propagate_attributes
+from langfuse import Langfuse, LangfuseSpan, propagate_attributes
+from langfuse.types import TraceContext
 
-from parallax.models import TrialResult, Verdict
+from parallax.models import Task, TrialResult, Verdict
+from parallax.stats import is_valid
+from parallax.track.projection import RUN_TAG
+
+if TYPE_CHECKING:
+    from parallax.judging import FallbackCall
+    from parallax.track.sink import Project
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +45,26 @@ OFF_ENV = "PARALLAX_LIVE"  # "0" turns the feed off
 RUN_EVENT = "parallax.run"
 STARTED_EVENT = "parallax.trial.started"
 FINISHED_EVENT = "parallax.trial"
+JUDGE_TRACE = "parallax.judge"  # a span in each judged trial's trace, with a generation for each judge call
 PAYLOAD = "payload"  # every event's fields travel as one JSON metadata value, read back untruncated
 EVENTS = (RUN_EVENT, STARTED_EVENT, FINISHED_EVENT)
+
+
+def trial_ids(session: str, key: str, attempt: int) -> tuple[str, str]:
+    """The trace and root observation id of one trial attempt: the feed writes them and the harness is handed them."""
+    digest = hashlib.sha256(f"parallax-trial|{session}|{key}|{attempt}".encode()).hexdigest()
+    return digest[:32], digest[32:48]
+
+
+def trial_name(task_id: str, repeat: int, attempt: int) -> str:
+    return f"{task_id} r{repeat}" + (f" a{attempt}" if attempt else "")
+
+
+def task_prompt(task: Task) -> str:
+    """The task's turns as the agent is given them, in order; a one-turn task is just its text."""
+    if len(task.turns) == 1:
+        return task.turns[0].text
+    return "\n\n".join(f"Turn {t.index} ({t.name}):\n{t.text}" for t in task.turns)
 
 
 def _now() -> str:
@@ -44,31 +75,63 @@ def _now() -> str:
 class LiveFeed:
     """Sends one run's events. Every method swallows its own failure after logging it once."""
 
-    def __init__(self, client: Langfuse, run_id: str) -> None:
+    def __init__(self, client: Langfuse, project: Project, run_id: str, tracked_id: str) -> None:
+        """`run_id`: the run's session; `tracked_id`: the run id `--run-id` names, which tags every trace it writes."""
         self.client = client
+        self.project = project
         self.run_id = run_id
+        self.run_tag = RUN_TAG + tracked_id
         self._failed = False
+        self._roots: dict[tuple[str, int], LangfuseSpan] = {}  # each running trial's root observation
 
     @classmethod
-    def open(cls, run_id: str) -> LiveFeed | None:
+    def open(cls, run_id: str, tracked_id: str) -> LiveFeed | None:
         """A feed for the project the run uploads to, or None when the feed is off or Langfuse is not set up."""
         if os.environ.get(OFF_ENV) == "0":
             return None
         from parallax.track.sink import connect
 
         try:
-            client, _project = connect(write=True)
+            client, project = connect(write=True)
         except Exception as error:  # noqa: BLE001 - the feed is optional
             logger.warning("live feed off: %s", error)
             return None
-        return cls(client, run_id)
+        return cls(client, project, run_id, tracked_id)
 
-    def _send(self, name: str, payload: Mapping[str, Any]) -> None:
+    @property
+    def session_url(self) -> str:
+        """The run's session page: every trial's trace, in the order they ran."""
+        return self.project.url(f"sessions/{self.run_id}")
+
+    def trace_url(self, key: str, attempt: int) -> str | None:
+        """The trial's trace page, or None when the feed never opened its root, so the link would lead nowhere."""
+        if (key, attempt) not in self._roots:
+            return None
+        return self.project.url(f"traces/{self._trial(key, attempt)['trace_id']}")
+
+    def _send(
+        self,
+        name: str,
+        payload: Mapping[str, Any],
+        *,
+        trial: TraceContext | None = None,
+        trace_name: str | None = None,
+        tags: Sequence[str] = (),
+    ) -> None:
+        """`trial`: the trial trace the event belongs in, named `trace_name` and tagged `tags`; without it the event is
+        a trace of its own."""
         if self._failed:
             return
         try:
-            with propagate_attributes(session_id=self.run_id, environment=LIVE_ENVIRONMENT, trace_name=name):
-                self.client.create_event(name=name, metadata={PAYLOAD: json.dumps(payload, default=str)})
+            with propagate_attributes(
+                session_id=self.run_id,
+                environment=LIVE_ENVIRONMENT,
+                trace_name=trace_name or name,
+                tags=[self.run_tag, *tags],
+            ):
+                self.client.create_event(
+                    trace_context=trial, name=name, metadata={PAYLOAD: json.dumps(payload, default=str)}
+                )
         except Exception as error:  # noqa: BLE001 - the feed is optional
             self._failed = True
             logger.warning("live feed stopped: %s", error)
@@ -102,14 +165,53 @@ class LiveFeed:
         self._send(RUN_EVENT, {"state": "finished", "at": _now()})
         self.flush()
 
-    def trial_started(self, *, key: str, task_id: str, label: str, repeat: int, attempt: int) -> None:
+    def _trial(self, key: str, attempt: int) -> TraceContext:
+        trace_id, span_id = trial_ids(self.run_id, key, attempt)
+        return {"trace_id": trace_id, "parent_span_id": span_id}
+
+    def trial_started(self, *, key: str, task: Task, label: str, repeat: int, attempt: int) -> None:
+        """Opens the trial's trace: its root observation, holding the task's prompt, stays open until it finishes."""
+        trial = self._trial(key, attempt)
+        name = trial_name(task.id, repeat, attempt)
+        if not self._failed:
+            from parallax.track.sink import IDS
+
+            try:
+                with (
+                    IDS.fixed(trial["trace_id"], trial["parent_span_id"]),
+                    propagate_attributes(
+                        session_id=self.run_id,
+                        environment=LIVE_ENVIRONMENT,
+                        trace_name=name,
+                        tags=[self.run_tag, f"area:{task.meta.area.value}", f"task:{task.id}"],
+                    ),
+                ):
+                    self._roots[key, attempt] = self.client.start_observation(
+                        name=name,
+                        as_type="span",
+                        input=task_prompt(task),
+                        metadata={"key": key, "label": label, "repeat": repeat, "attempt": attempt},
+                    )
+            except Exception as error:  # noqa: BLE001 - the feed is optional
+                self._failed = True
+                logger.warning("live feed stopped: %s", error)
         self._send(
             STARTED_EVENT,
-            {"at": _now(), "key": key, "task": task_id, "label": label, "repeat": repeat, "attempt": attempt},
-        )
+            {
+                "at": _now(), "key": key, "task": task.id, "label": label, "repeat": repeat, "attempt": attempt,
+                "trace_id": trial["trace_id"],
+            },
+            trial=trial,
+            trace_name=name,
+        )  # fmt: skip
 
-    def trial_finished(self, result: TrialResult, label: str, *, retry_pending: bool = False) -> None:
-        """`retry_pending`: the runner will run this trial again, so it is not done yet."""
+    def trial_finished(
+        self, result: TrialResult, label: str, answers: Sequence[str], *, retry_pending: bool = False
+    ) -> None:
+        """`answers`: the agent's reply to each turn, through the same secret scrubbing as `result`; `retry_pending`:
+        the runner will run this trial again, so it is not done yet."""
+        trial = self._trial(result.key, result.attempt)
+        reason = result.invalid_reason or result.na_reason
         self._send(
             FINISHED_EVENT,
             {
@@ -120,18 +222,137 @@ class LiveFeed:
                 "repeat": result.repeat,
                 "attempt": result.attempt,
                 "verdict": result.verdict.value,
-                "reason": result.invalid_reason or result.na_reason,
+                "reason": reason,
                 "wall_s": result.wall_ms / 1000 if result.wall_ms is not None else None,
                 "cost_usd": result.cost_usd,
                 "retry_pending": retry_pending,
+                "trace_id": trial["trace_id"],
             },
+            trial=trial,
+            trace_name=trial_name(result.task_id, result.repeat, result.attempt),
+            # The verdict joins the tags the root gave the trace, so the session and trace lists filter on it.
+            tags=[f"verdict:{result.verdict.value}"],
         )
+        root = self._roots.pop((result.key, result.attempt), None)
+        try:
+            # Ended even once the feed has stopped, so no trial's root is left open; the export may still fail.
+            if root is not None:
+                root.update(
+                    output={
+                        "final_response": answers[-1] if answers else None,
+                        "answers": list(answers),
+                        "related_traces": list(result.trace_links),
+                    },
+                    metadata=_trial_metadata(result, label),
+                    level="ERROR" if result.verdict is Verdict.INVALID else None,
+                    status_message=reason,
+                ).end()
+            if self._failed:
+                return
+            trace_id, root_id = trial["trace_id"], trial["parent_span_id"]
+            for score in _trial_scores(result):
+                score_id = hashlib.sha256(f"{trace_id}|{score.name}".encode()).hexdigest()[:32]
+                # A text value is a category (the verdict, a check's finding); a number is numeric.
+                match score.value:
+                    case str() as category:
+                        self.client.create_score(
+                            score_id=score_id, trace_id=trace_id, observation_id=root_id, environment=LIVE_ENVIRONMENT, name=score.name, value=category,
+                            data_type="CATEGORICAL", comment=score.comment,
+                        )  # fmt: skip
+                    case float() | int() as number:
+                        self.client.create_score(
+                            score_id=score_id, trace_id=trace_id, observation_id=root_id, environment=LIVE_ENVIRONMENT, name=score.name, value=float(number),
+                            data_type="NUMERIC", comment=score.comment,
+                        )  # fmt: skip
+        except Exception as error:  # noqa: BLE001 - the feed is optional
+            self._failed = True
+            logger.warning("live feed stopped: %s", error)
+
+    def judge_calls(self, *, key: str, attempt: int, calls: Sequence[FallbackCall]) -> None:
+        """A span in the trial's trace for its judging, holding one generation per judge call: the model, the host that
+        served it, its tokens (reasoning included), why it stopped and its error, so a length stop names its host."""
+        if self._failed or not calls:
+            return
+        trial = {"key": key, "attempt": attempt}
+        try:
+            with (
+                propagate_attributes(session_id=self.run_id, environment=LIVE_ENVIRONMENT, tags=[self.run_tag]),
+                self.client.start_as_current_observation(
+                    trace_context=self._trial(key, attempt), name=JUDGE_TRACE, as_type="span", metadata=trial
+                ) as trace,
+            ):
+                for call in calls:
+                    # Langfuse sums usage buckets into the total, so they must not overlap: the output count already
+                    # holds the reasoning tokens, which stay in the metadata.
+                    usage = {"input": call.input_tokens, "output": call.output_tokens}
+                    trace.start_observation(
+                        name=f"{JUDGE_TRACE} {call.model} #{call.attempt}",
+                        as_type="generation",
+                        model=call.model,
+                        metadata={
+                            **trial,
+                            "judge_attempt": call.attempt,
+                            "provider": call.provider,
+                            "finish_reason": call.finish_reason,
+                            "reasoning_tokens": call.reasoning_tokens,
+                            "generation_id": call.generation_id,
+                            "latency_ms": call.latency_ms,
+                            "error": call.error,
+                        },
+                        usage_details={k: v for k, v in usage.items() if v is not None},
+                        cost_details={"total": call.cost_usd} if call.cost_usd is not None else None,
+                        level="ERROR" if call.error is not None else None,
+                        status_message=call.error,
+                    ).end()
+        except Exception as error:  # noqa: BLE001 - the feed is optional
+            self._failed = True
+            logger.warning("live feed stopped: %s", error)
 
     def flush(self) -> None:
         try:
             self.client.flush()
         except Exception as error:  # noqa: BLE001 - the feed is optional
             logger.warning("live feed flush failed: %s", error)
+
+
+@dataclass(frozen=True)
+class _Score:
+    name: str
+    value: float | str
+    comment: str | None = None
+
+
+def _trial_scores(result: TrialResult) -> list[_Score]:
+    """The verdict with its full reason, partial credit, cost, and one score per check with what it found."""
+    scores = [_Score("verdict", result.verdict.value, result.invalid_reason or result.na_reason)]
+    if is_valid(result):
+        scores.append(_Score("partial_credit", result.score))
+    if result.cost_usd is not None:
+        scores.append(_Score("cost_usd", result.cost_usd, result.cost_source.value))
+    for check in result.checks:
+        found = "no evidence" if check.passed is None else "passed" if check.passed else "failed"
+        scores.append(_Score(f"check:{check.id}", found, check.detail))
+    return scores
+
+
+def _trial_metadata(result: TrialResult, label: str) -> dict[str, Any]:
+    return {
+        "verdict": result.verdict.value,
+        "reason": result.invalid_reason or result.na_reason,
+        "label": label,
+        "key": result.key,
+        "repeat": result.repeat,
+        "attempt": result.attempt,
+        "status": result.status.value if result.status is not None else None,
+        "score": result.score,
+        "cost_usd": result.cost_usd,
+        "wall_s": result.wall_ms / 1000 if result.wall_ms is not None else None,
+        "flags": sorted(f.value for f in result.flags),
+        "checks": [c.model_dump(mode="json") for c in result.checks],
+        # What the harness reported of the trial (`protocols.TrialDetails`), such as the user the agent ran as.
+        "details": result.details,
+        "dir": result.dir,
+    }
 
 
 def label(harness: str, model: str | None) -> str:

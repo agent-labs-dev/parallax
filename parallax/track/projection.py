@@ -37,6 +37,10 @@ from parallax.models import (
 from parallax.stats import is_valid, judge_identity
 from parallax.track.rows import LoadedRun, group_rows, is_validity_control, row_scores
 
+# + the run id (`--run-id`): every trace of a run carries it, and a harness tags the agent's own traces the same, so
+# one Langfuse filter shows the whole run.
+RUN_TAG = "parallax-run:"
+
 DEFAULT_DATASET = "parallax"
 # Run metadata Parallax writes itself, which compare and the baseline search read; `--meta` naming
 # one is refused up front rather than silently losing to it.
@@ -266,7 +270,12 @@ def project_trace(dataset: str, run_id: str, trials: Sequence[TrialResult]) -> T
         name=first.task_id,
         task_id=first.task_id,
         # Tags filter the trace and score views (and dashboards) to a run, harness, model or area.
-        tags=(f"run:{run_id}", f"harness:{first.harness}", f"model:{first.model or '-'}", f"area:{first.area.value}"),
+        tags=(
+            f"{RUN_TAG}{run_id}",
+            f"harness:{first.harness}",
+            f"model:{first.model or '-'}",
+            f"area:{first.area.value}",
+        ),
         version=first.harness if first.model is None else f"{first.harness}/{first.model}",
         input=ItemInput(task_id=first.task_id, task_version=first.task_version),
         output=ItemOutput(

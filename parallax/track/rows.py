@@ -31,14 +31,12 @@ class LoadedRun:
     path: Path
     manifest: RunManifest
     results: tuple[TrialResult, ...]  # the selected attempt of each trial: its key's last row
-    attempts: tuple[TrialResult, ...] = ()  # every physical attempt, in the order they were written
 
 
 def load_run(path: Path | str) -> LoadedRun:
     """Read manifest.json and results.jsonl. Every line is an attempt; the last for a key is the trial's selected one."""
     run = Path(path)
     manifest = RunManifest.model_validate_json((run / "manifest.json").read_text())
-    attempts: list[TrialResult] = []
     by_key: dict[str, TrialResult] = {}
     for n, line in enumerate((run / "results.jsonl").read_text().splitlines(), start=1):
         if not line.strip():
@@ -47,9 +45,8 @@ def load_run(path: Path | str) -> LoadedRun:
             r = TrialResult.model_validate_json(line)
         except ValueError as exc:
             raise ValueError(f"{run / 'results.jsonl'}:{n}: {exc}") from exc
-        attempts.append(r)
         by_key[r.key] = r
-    return LoadedRun(path=run, manifest=manifest, results=tuple(by_key.values()), attempts=tuple(attempts))
+    return LoadedRun(path=run, manifest=manifest, results=tuple(by_key.values()))
 
 
 def is_validity_control(kind: HarnessKind, model: str | None) -> bool:

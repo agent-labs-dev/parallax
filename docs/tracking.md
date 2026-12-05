@@ -14,14 +14,38 @@ describes what is recorded and how runs are compared.
 | one harness/model row of a run | an experiment named `<start> <harness>/<model> <run id>` |
 | one task in that row (all repeats) | an experiment item, whose trace is named after the task and versioned by the row |
 | per-task results | scores: `outcome` (pass, fail, flaky, invalid), `pass_rate`, `partial_credit`, `cost_usd`, `agent_seconds` |
+| one trial (task, repeat, attempt) | a trace of its own named `<task> r<repeat>` (` a<attempt>` for a retry) in the run's session, written live |
+| per-trial results | trial trace scores: `verdict` (its reason as the comment), `partial_credit`, `cost_usd`, and `check:<id>` (passed, failed or no evidence, with what the check found) |
 | per-row results | experiment scores: `pass_at_1`, `pass_all_repeats` (pass^k), `partial_credit`, `cost_per_task_usd`, `agent_p50_seconds`, `valid_trials`, `invalid_trials` |
 
 Each experiment item's output holds the task's verdicts, the checks that
 failed, cost, timing, harness version and config hash, the models that served
 the trials, and a record of every repeat. It also carries an **evidence zip**:
 the task's trial directories, every result row including retried attempts, and
-the run's own files. Trace tags (`run:`, `harness:`, `model:`, `area:`) filter
+the run's own files. Trace tags (`parallax-run:`, `harness:`, `model:`, `area:`) filter
 Langfuse's trace and score views to one run, harness, model or area.
+
+## Trial traces
+
+While a run goes, each trial attempt writes a trace of its own into the run's
+session in the `parallax-live` environment. `parallax run` prints the session's
+page when it starts, and each result row's `trace_url` links its trial's trace.
+The trace's input is the task's prompt and its output the agent's final
+response, every turn's answer and the traces of the agent's own turns the
+harness reported. The verdict, its reason and every check go on it as scores
+and metadata, and its tags (`area:`, `task:`, `verdict:`) filter the session.
+The trial's start and finish events and its judge calls nest beneath it.
+
+The trace id is fixed before the harness starts and handed to it as
+`Trial.trace_id` with `Trial.session_id`: a harness that traces the agent's
+turns writes them into that trace, or reports them through the
+`TrialTraceLinks` hook (`trial_trace_links()`, URLs or trace ids), which the
+row keeps as `trace_links`. What it reports through `trial_details()`, such as
+the user the agent signed in as, lands in the trace's metadata.
+
+Every trace a run writes, live or uploaded, carries the tag
+`parallax-run:<run id>`, the id `--run-id` names. A harness that tags the
+agent's own traces the same makes one Langfuse filter show the whole run.
 
 Experiment metadata records what the run measured: the run id, harness
 versions and config hashes, judge models and a judge policy hash, the Parallax

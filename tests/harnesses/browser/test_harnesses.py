@@ -1135,6 +1135,31 @@ async def test_a_worker_that_fails_after_its_browser_opened_keeps_the_browser_co
     await harness.stop()
 
 
+async def test_a_browser_that_failed_discovery_keeps_its_cost_on_the_attempt(monkeypatch) -> None:
+    import contextlib
+    from pathlib import Path
+
+    from parallax.harnesses.browser import harnesses
+    from parallax.harnesses.browser.clock import AttemptClock
+    from parallax.harnesses.browser.site import Unavailable
+    from parallax.models import Trial
+
+    @contextlib.asynccontextmanager
+    async def failed_discovery(http: object, *, screen: object, minutes: int, proxy_country: str | None = "us"):  # noqa: ANN202
+        error = Unavailable("cloud browser discovery returned HTTP 503")
+        setattr(error, "browser_cost", ({"component": "browser", "dollars": 0.03},))  # noqa: B010
+        raise error
+        yield
+
+    monkeypatch.setattr(harnesses, "cloud_browser", failed_discovery)
+    harness = BrowserHarnessRunner()
+    harness._trial = Trial.model_construct(model="m", home=Path("/home/agent"), env={})
+    harness._clock = AttemptClock(bounded=False)
+    await harness.turn(TurnInput(index=1, text="find it", new_session=True))
+    assert harness.trial_costs() == {"browser": 0.03}
+    await harness.stop()
+
+
 async def test_a_site_down_in_the_runners_own_browser_is_an_interruption_before_the_agent(monkeypatch) -> None:
     import contextlib
     from pathlib import Path

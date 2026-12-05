@@ -852,7 +852,9 @@ def _lint_matchers(task: Task) -> Iterator[str]:
 
 
 def _lint_mutations(task: Task) -> Iterator[str]:
-    gradable = {c.id for c in task.checks.checks}
+    gradable = {c.id for c in task.checks.checks if c.kind != "steps"}
+    if not any(c.gate for c in task.checks.checks if c.kind != "steps"):
+        yield "checks: needs a semantic gate other than `steps`, which the controls cannot grade"
     seen: set[str] = set()
     for mut in task.mutations.mutations:
         if mut.id in seen:
@@ -861,12 +863,12 @@ def _lint_mutations(task: Task) -> Iterator[str]:
         if mut.expect is MutationExpect.FAIL and not mut.must_fail:
             yield f"mutation {mut.id}: must_fail is empty"
         if mut.expect is MutationExpect.PASS and mut.must_fail:
-            yield f"mutation {mut.id}: expect=pass is graded by every gate, so must_fail must be empty"
+            yield f"mutation {mut.id}: expect=pass is graded by every gate the controls can grade, so must_fail must be empty"
         if mut.expect is MutationExpect.PASS and mut.collateral:
             yield f"mutation {mut.id}: expect=pass cannot be the collateral mutant, which must be killed"
         for check_id in mut.must_fail:
             if check_id not in gradable:
-                yield f"mutation {mut.id}: must_fail names {check_id!r}, not a check"
+                yield f"mutation {mut.id}: must_fail names {check_id!r}, not a check a control can grade"
         for rel in (*mut.files, *mut.files_from):
             if Path(rel).is_absolute() or ".." in Path(rel).parts:
                 yield f"mutation {mut.id}: workspace path must stay in the workspace: {rel}"
