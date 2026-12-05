@@ -234,9 +234,8 @@ class LiveFeed:
             tags=[f"verdict:{result.verdict.value}"],
         )
         root = self._roots.pop((result.key, result.attempt), None)
-        if self._failed:
-            return
         try:
+            # Ended even once the feed has stopped, so no trial's root is left open; the export may still fail.
             if root is not None:
                 root.update(
                     output={
@@ -248,6 +247,8 @@ class LiveFeed:
                     level="ERROR" if result.verdict is Verdict.INVALID else None,
                     status_message=reason,
                 ).end()
+            if self._failed:
+                return
             trace_id, root_id = trial["trace_id"], trial["parent_span_id"]
             for score in _trial_scores(result):
                 score_id = hashlib.sha256(f"{trace_id}|{score.name}".encode()).hexdigest()[:32]

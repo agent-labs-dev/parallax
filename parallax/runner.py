@@ -760,6 +760,8 @@ class TrialRun:
     evidence: Evidence | None
     # What grading the trial cost in USD; None when a judge call had no price.
     judge_cost_usd: float | None = 0.0
+    # The agent's reply to each turn, scrubbed of the trial's and the run's secrets, for the live feed.
+    answers: tuple[str, ...] = ()
 
     def spent(self) -> float | None:
         """The trial's whole spend, the harness's and its judges'; None when either is unknown. A validity control
@@ -1890,7 +1892,9 @@ class TrialExecution:
             judge_cost = None if unpriced else sum(known for known, _ in costs)
         self.write_evidence(ev)
         finished = self.finish(started, meter, checks, same_family, execution_valid, judged_under, judged_score)
-        return TrialRun(finished, ev, judge_cost)
+        # From the transcript, not the evidence: a world-less trial has no evidence but did answer.
+        answers = tuple(redact(a, secret_values(self.secrets)) for a in self.t.answers)
+        return TrialRun(finished, ev, judge_cost, answers)
 
     def finish(
         self,
@@ -1926,6 +1930,9 @@ class TrialExecution:
             reported=self.t, judge_identity=judge_identity, judged_score=judged_score,
         )  # fmt: skip
         self.write_trajectory(row, usage, actual)
+        # The row leaves the trial scrubbed of its own secrets too (a world token, a browser password), not only the
+        # run's: results.jsonl and the live feed carry it on.
+        row = TrialResult.model_validate_json(redact(row.model_dump_json(), secret_values(self.secrets)))
         self.write(self.dir / "result.json", row.model_dump_json(indent=2))
         return row
 
@@ -2323,16 +2330,15 @@ async def execute_all(
         if session.live is not None and (url := session.live.trace_url(plan.key, plan.attempt)) is not None:
             run = replace(run, result=run.result.model_copy(update={"trace_url": url}))
         row = redact(run.result.model_dump_json(), secret_values())
-        with results_path.open("a", encoding="utf-8") as fh:
-            fh.write(row + "\n")
         if session.live is not None:
-            # The row as written, so the feed crosses the same secret-scrubbing boundary as results.jsonl.
+            # The row as written, so the feed crosses the same secret-scrubbing boundary as results.jsonl. The trace
+            # is finished before the row is durable: a resume skips a written row, so it never finishes its trace.
             sent = TrialResult.model_validate_json(row)
             # A transient INVALID with attempts left is run again after the retry wait, so it is not done yet.
             pending = transient_invalid(sent) and retries_left > 0
-            answers = run.evidence.answers if run.evidence is not None else ()
-            scrubbed = [redact(a, secret_values()) for a in answers]
-            session.live.trial_finished(sent, live_label(sent.harness, sent.model), scrubbed, retry_pending=pending)
+            session.live.trial_finished(sent, live_label(sent.harness, sent.model), run.answers, retry_pending=pending)
+        with results_path.open("a", encoding="utf-8") as fh:
+            fh.write(row + "\n")
         finished.append(run)
         if not opts.quiet:
             r = run.result

@@ -158,6 +158,29 @@ def test_a_feed_that_cannot_send_goes_quiet_after_one_warning(caplog: pytest.Log
     assert sum("live feed stopped" in r.message for r in caplog.records) == 1
 
 
+class StartlessClient(FakeClient):
+    """Opens a trial's trace, then cannot send its started event: the feed stops with that root open."""
+
+    def create_event(self, *, trace_context: dict[str, str] | None, name: str, metadata: dict[str, str]) -> None:
+        if name == STARTED_EVENT:
+            raise RuntimeError("langfuse down")
+        super().create_event(trace_context=trace_context, name=name, metadata=metadata)
+
+
+async def test_a_feed_that_stops_mid_trial_still_ends_the_open_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = StartlessClient()
+    monkeypatch.setattr(
+        runner.LiveFeed, "open", classmethod(lambda cls, run_id, tracked_id: cls(client, PROJECT, run_id, tracked_id))
+    )
+    await run_async(
+        discover([TASKS]), ["null-claim"], [None], RunOptions(out=tmp_path / "r", isolation=Isolation.HOST, quiet=True)
+    )
+    assert client.roots and all(root.ended == 1 for root in client.roots)
+    assert client.scores == []
+
+
 def test_the_feed_is_off_without_langfuse_or_when_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "LANGFUSE_PUBLIC_KEY" not in os.environ
     assert LiveFeed.open("run-1", "run-1") is None

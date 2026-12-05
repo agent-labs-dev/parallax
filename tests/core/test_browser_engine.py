@@ -303,6 +303,32 @@ async def test_missing_task_secret_is_invalid_before_the_harness_starts(
     )
 
 
+async def test_a_trials_own_secret_never_reaches_its_row_or_the_live_feed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A task's secret is the trial's, not the run's: an agent that repeats it must not carry it out of the trial."""
+    from tests.core.test_live import PROJECT, FakeClient
+
+    client = FakeClient()
+    monkeypatch.setattr(
+        runner.LiveFeed, "open", classmethod(lambda cls, run_id, tracked_id: cls(client, PROJECT, run_id, tracked_id))
+    )
+    monkeypatch.setenv("PARALLAX_TEST_SHOP_PASSWORD", "kettle-pw-5521")
+    task = task_from_record(
+        "shop", RECORD.model_copy(update={"secrets": {"shop_password": "PARALLAX_TEST_SHOP_PASSWORD"}})
+    )
+    harness = Browsing(
+        [TurnOutput(status=TurnStatus.COMPLETED, answer="logged in with kettle-pw-5521", session_id=None)]
+    )
+    harness.trial_details = lambda: {"login": "kettle-pw-5521"}  # type: ignore[method-assign]
+    run_dir = await run_browsing(tmp_path, monkeypatch, harness, task=task)
+    [row] = read_results(run_dir / "results.jsonl")
+    assert row.details["login"] == "[REDACTED]"
+    [root] = client.roots
+    assert root.updates["output"]["answers"] == ["logged in with [REDACTED]"]
+    assert "kettle-pw-5521" not in json.dumps([root.updates, [p for _, p in client.sent]], default=str)
+
+
 @pytest.mark.parametrize(
     ("costs", "total", "kept"),
     [
