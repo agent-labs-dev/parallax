@@ -21,7 +21,7 @@ from pydantic import JsonValue
 from parallax import provenance
 from parallax.judge import JudgeConfig, JudgePanel
 from parallax.models import RunManifest, Task, Trajectory, TrialResult
-from parallax.runner import RESULTS, decide, judge_setup, read_results, score, tool_diagnostics
+from parallax.runner import RESULTS, decide, judge_setup, read_results, score, trace_evidence
 from parallax.semantic import grade_checks, policy_identity, record_grade
 from parallax.track.projection import DEFAULT_DATASET
 from parallax.track.upload import SEAL, Seal, seal
@@ -51,7 +51,7 @@ async def regrade_trial(
         "status": traj.status.value,
         "error": traj.error,
         "notes": list(notes) if isinstance(notes, list) else [],
-        "tool_diagnostics": tool_diagnostics(traj.steps),
+        **trace_evidence(traj.steps, traj.extra),
     }
     if (today := row.details.get("today")) is not None:
         execution["today"] = today

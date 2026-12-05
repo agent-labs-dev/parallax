@@ -63,6 +63,7 @@ from parallax.harnesses.base import (
 from parallax.harnesses.manifest import wire_model_name
 from parallax.harnesses.parsers import turn_answer
 from parallax.judge import JudgeConfig, JudgePanel, config_from_env, panel_from_env
+from parallax.judging import FallbackCall
 from parallax.meter import (
     DEFAULT_UPSTREAM,
     BudgetRefused,
@@ -96,6 +97,7 @@ from parallax.models import (
     LatencySplit,
     McpEndpoint,
     Model,
+    ParserId,
     RunManifest,
     RunOrigin,
     Step,
@@ -408,6 +410,15 @@ def model_flags(model: str | None, actual: Sequence[str], unobserved: bool) -> f
 def tool_diagnostics(steps: Sequence[Step]) -> list[JsonValue]:
     """The harness tool steps every judge reads, from a live run or a saved trajectory alike."""
     return [s.model_dump(mode="json") for s in steps if s.kind is StepKind.TOOL_CALL]
+
+
+NO_TOOL_TRACE = "no_tool_trace"  # trajectory.extra marker: the harness's parser cannot report tool calls
+
+
+def trace_evidence(steps: Sequence[Step], extra: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    """The execution entry holding the tool trace; absent when the harness exposes none, so an empty trace is never
+    mistaken for a complete one."""
+    return {} if extra.get(NO_TOOL_TRACE) else {"tool_diagnostics": tool_diagnostics(steps)}
 
 
 def decide(
@@ -1371,6 +1382,8 @@ class TrialExecution:
                     self.t.notes += harness.trial_notes
                 if isinstance(harness, StderrTailed) and harness.stderr_tail:
                     self.t.notes.append(f"stderr tail:\n{harness.stderr_tail}")
+                if getattr(harness, "parser_id", None) is ParserId.PLAIN_TEXT:
+                    self.t.extra[NO_TOOL_TRACE] = True
                 if isinstance(harness, TrialMetadata):
                     self.t.extra["harness_metadata"] = self.product = harness.trial_metadata
                 if self.assets.validate():
@@ -1845,7 +1858,7 @@ class TrialExecution:
                     "status": self.t.status.value,
                     "error": self.t.error,
                     "notes": list(self.t.notes),
-                    "tool_diagnostics": tool_diagnostics(self.t.steps),
+                    **trace_evidence(self.t.steps, self.t.extra),
                     **({"today": self.today} if self.today is not None else {}),
                 },
                 product=self.product,
@@ -1854,6 +1867,14 @@ class TrialExecution:
                 runner_recorded=self.tau2_recorded,
             )
             record_grade(self.dir / "judgments.jsonl", self.task, g)
+            if self.s.live is not None:
+                # Through the same secret scrubbing as the trial's own files: a gateway error can echo a request.
+                calls = [
+                    FallbackCall.model_validate_json(redact(c.model_dump_json(), secret_values(self.secrets)))
+                    for j in g.judgments
+                    for c in j.fallback_calls
+                ]
+                self.s.live.judge_calls(key=self.plan.key, attempt=self.plan.attempt, calls=calls)
             execution_valid = g.execution_valid
             if (
                 execution_valid is None
