@@ -536,6 +536,38 @@ async def test_a_desktop_box_keeps_its_display_recording_and_a_lost_one_never_fa
     assert calls == (["exec"] if fails else ["exec", "cp"] if desktop else [])
 
 
+@pytest.mark.parametrize(
+    ("desktop", "state", "failure"),
+    [
+        (True, "ready", None),
+        (False, "", None),
+        (True, "desktop session gate: session exited", "desktop session gate: session exited"),
+    ],
+)
+async def test_a_desktop_box_reports_a_session_that_is_no_longer_up(
+    monkeypatch: pytest.MonkeyPatch, desktop: bool, state: str, failure: str | None
+) -> None:
+    async def fake_docker(*args: str, timeout_s: float = 600.0) -> str:
+        return state
+
+    monkeypatch.setattr(boxes, "docker", fake_docker)
+    assert await DockerBox("box", desktop=desktop).desktop_failure() == failure
+
+
+async def test_a_desktop_box_reports_seeded_windows_that_are_not_on_the_display(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_docker(*args: str, timeout_s: float = 600.0) -> str:
+        if args[-1] == "windows":
+            raise BoxError("docker exec failed (1): desktop app gate: ['Account Sign-in'] not on screen")
+        return "ready"
+
+    monkeypatch.setattr(boxes, "docker", fake_docker)
+    failure = await DockerBox("box", desktop=True).desktop_failure()
+    assert failure is not None
+    assert "Account Sign-in" in failure
+
+
 def stop_recording(tmp_path: Path, *, pid: int | None, written: bool) -> subprocess.CompletedProcess[str]:
     video = tmp_path / "recording.mp4"
     if pid is not None:

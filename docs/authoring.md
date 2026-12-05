@@ -59,7 +59,7 @@ services = ["drive"]                  # mounted on top of the defaults: mail cha
 maturity = "candidate"                # draft | candidate | regression | aspirational | retired
 provenance = "hand_authored"          # hand_authored | converted | derived_from_failure_class
 legacy_ids = []
-canary = "<uuid4>"                    # also in the first instruction's trailing HTML comment
+canary = "<uuid4>"                    # also in every instruction's trailing HTML comment
 # xfail = {reason = "...", issue = "https://..."}
 
 [[metadata.parallax.faults]]          # optional, injected by the world
@@ -191,8 +191,7 @@ saves (`files_from`) built by `solution/build_scenes.py`.
 `session = "hyprland"` runs the task in deskpilot's standalone headless session instead of Xvfb: a Wayland
 desktop (Hyprland on the kernel's virtual display, vkms, rendered in software), for a harness that drives apps
 through deskpilot. It needs a host that can `sudo modprobe vkms`; the box is given that one display node and its
-group, nothing else. GitHub's `ubuntu-24.04` runners can; a Firecracker runner (Blacksmith) cannot, so such a task
-runs only there. The image is its own Arch Linux recipe (`parallax/desktop-hyprland.Dockerfile`), so `packages` are
+group, nothing else. GitHub's `ubuntu-24.04` runners can; a microVM runner that cannot load kernel modules cannot run such a task. The image is its own Arch Linux recipe (`parallax/desktop-hyprland.Dockerfile`), so `packages` are
 Arch Linux package names, and it carries the harness install, px-clock and the parallax wheel like any box image.
 
 ```toml
@@ -533,8 +532,9 @@ its twin in the pull request.
 - No secret-shaped strings (`sk-…`, `ghp_…`, `Bearer …`, `AKIA…`, `xox?-…`).
 
 **Canary**
-- `canary` must be a uuid4, and the first instruction must end with it inside an
-  HTML comment, for example `<!-- parallax canary 3f2b… -->`.
+- `canary` must be a uuid4, and every instruction (each step's, in a
+  multi-step task) must end with it inside an HTML comment, for example
+  `<!-- parallax canary 3f2b… -->`.
 - The loader strips that comment before the agent sees the text.
 
 **`requires`**

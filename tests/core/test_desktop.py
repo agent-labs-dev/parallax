@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,43 @@ def test_session_env_never_uses_the_hosts_display(monkeypatch: pytest.MonkeyPatc
     assert env["DISPLAY"] == ":99"
     assert env["SHELL"] == "/bin/sh"
     assert env["GTK_MODULES"] == "gail:atk-bridge"
+
+
+def test_a_window_the_toolkit_named_but_not_mapped_is_not_on_screen(monkeypatch: pytest.MonkeyPatch) -> None:
+    tree = (
+        b'     0x400001 "Account Sign-in": ("app.py" "App.py")  420x200+0+0\n'
+        b'     0x400002 "Say "hi"": ("x" "X")  1x1+0+0\n'
+        b"     0x400003 (has no name): ()  1x1+0+0\n"
+    )
+
+    def fake_check_output(argv: list[str], **_: object) -> bytes:
+        return tree
+
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        state = "IsViewable" if argv[-1] == "0x400002" else "IsUnMapped"
+        return subprocess.CompletedProcess(argv, 0, f"  Map State: {state}\n", "")
+
+    monkeypatch.setattr(desktop.subprocess, "check_output", fake_check_output)
+    monkeypatch.setattr(desktop.subprocess, "run", fake_run)
+    assert desktop.on_screen({}) == {'Say "hi"': "0x400002"}
+
+
+def test_a_service_that_exits_before_it_is_ready_fails_its_gate() -> None:
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    with pytest.raises(RuntimeError, match="accessibility bus gate"):
+        desktop.wait_until(lambda: False, gone, "accessibility bus", 30)
+
+
+def test_a_name_is_owned_only_when_the_bus_says_true(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            argv, 0, "   boolean true\n" if argv[-1] == "string:a.b" else "   boolean false\n", ""
+        )
+
+    monkeypatch.setattr(desktop.subprocess, "run", fake_run)
+    assert desktop.name_owned("--session", "a.b", {})
+    assert not desktop.name_owned("--session", "c.d", {})
 
 
 def test_a_hyprland_session_has_no_x11_display_and_keeps_its_own_wayland_one(monkeypatch: pytest.MonkeyPatch) -> None:

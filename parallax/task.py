@@ -182,12 +182,11 @@ def _turns(root: Path, steps: tuple[StepSpec, ...], canary: str) -> tuple[Turn, 
         raise TaskError(f"{root}: has both instruction.md and [[steps]]; multi-step text lives in steps/<name>/")
     turns = []
     for i, step in enumerate(steps, start=1):
-        text = _read(root / "steps" / step.name / "instruction.md")
         turns.append(
             Turn(
                 index=i,
                 name=step.name,
-                text=strip_canary(text, canary) if i == 1 else text,
+                text=strip_canary(_read(root / "steps" / step.name / "instruction.md"), canary),
                 new_session=step.session == "new",
                 attachments=step.attachments,
                 patch=load_patch(root, step.patch) if step.patch else None,
@@ -684,12 +683,15 @@ def _lint_canary(task: Task) -> Iterator[str]:
             yield f"canary {canary!r} must be a uuid4"
     except ValueError:
         yield f"canary {canary!r} is not a uuid"
-    first = (
-        "instruction.md" if (task.path / "instruction.md").exists() else f"steps/{task.turns[0].name}/instruction.md"
+    files = (
+        ["instruction.md"]
+        if (task.path / "instruction.md").exists()
+        else [f"steps/{turn.name}/instruction.md" for turn in task.turns]
     )
-    m = _TRAILING_COMMENT.search((task.path / first).read_text(encoding="utf-8"))
-    if m is None or canary not in m["body"]:
-        yield f"{first} must end with an HTML comment containing the canary {canary}"
+    for rel in files:
+        m = _TRAILING_COMMENT.search((task.path / rel).read_text(encoding="utf-8"))
+        if m is None or canary not in m["body"]:
+            yield f"{rel} must end with an HTML comment containing the canary {canary}"
 
 
 def _lint_requires(task: Task) -> Iterator[str]:

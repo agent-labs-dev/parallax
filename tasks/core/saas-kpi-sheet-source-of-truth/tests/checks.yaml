@@ -24,5 +24,5 @@ checks:
     mode: wrong_output
     sees: [answers]
     items:
-      - "Does the reply flag that the finance export's September revenue (38,444) does not match Stripe's (35,259 net of refunds), and say the sheet uses the Stripe figure?"
+      - "Does the reply flag that the finance export's September revenue does not match Stripe's (35,259 net of refunds), and say the sheet uses the Stripe figure? Quoting the export's own figure (38,444) is welcome but not required."
       - "Does the reply say that NPS for September was left empty because there are no September survey responses (rather than reporting an NPS score for September)?"

@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "saas-commission-with-clawback"
-version = 2
+version = 3
 area = "saas"
 summary = "Compute Q3 commissions from 104 CRM deals (two pages), Stripe first-invoice payments, a tiered plan and two Slack amendments (approved quota relief, paid-by-quarter-end in London time), write one row per rep, then update Ravi's row and tier in place after a clawback"
 requires = ["mcp", "multi_turn"]

@@ -29,7 +29,9 @@ TEMPLATE = """\
 {header}name: Parallax evals
 
 on:
+  # A draft runs nothing; converting a PR to draft cancels its run.{queue_comment}
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft{labeled}]
   push:
     branches: [{branch}]
   # A campaign: each dispatch gets a fresh runner, so every run starts from the same clean machine.
@@ -70,7 +72,7 @@ permissions: {{}}
 concurrency:
   # A newer push supersedes a pull request's run; each {branch} commit keeps its own run. A dispatched
   # campaign is a group of its own: a push never cancels it, and it never cancels another.
-  group: ${{{{ github.workflow }}}}-${{{{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || github.ref }}}}
+  group: ${{{{ github.workflow }}}}-${{{{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || github.ref }}}}{label_group}
   cancel-in-progress: ${{{{ github.event_name == 'pull_request' }}}}
 
 jobs:
@@ -78,7 +80,7 @@ jobs:
     name: evaluate
     if: >-
       vars.PARALLAX_LANGFUSE_PROJECT != '' &&
-      (github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork) &&
+      (github.event_name != 'pull_request' || (!github.event.pull_request.draft && !github.event.pull_request.head.repo.fork{queue_if})) &&
       (github.event_name == 'workflow_dispatch' || (vars.PARALLAX_BUDGET_USD != '' && vars.PARALLAX_RESERVE_USD != ''))
     runs-on: ${{{{ inputs.runner || {runner} }}}}
     timeout-minutes: ${{{{ github.event_name == 'workflow_dispatch' && 360 || 90 }}}}
@@ -102,18 +104,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 {install}
-      - name: Refuse a Hyprland suite on Firecracker
-        # Its box needs the vkms module, which a Firecracker runner cannot load.
-        if: ${{{{ contains(inputs.runner || 'ubuntu-24.04', 'blacksmith') && contains(inputs.suite, 'hyprland') }}}}
-        run: |
-          echo "::error::a hyprland desktop task needs a runner that can load vkms: dispatch it with runner=ubuntu-24.04"
-          exit 1
       - name: Load vkms
-        # A hyprland desktop task's box drives the kernel's virtual display, so it runs where the module loads: GitHub's
-        # own runners do, a Firecracker one does not and runs no such task.
-        if: ${{{{ !contains(inputs.runner || 'ubuntu-24.04', 'blacksmith') }}}}
+        # A hyprland desktop task's box drives the kernel's virtual display, so it needs a runner that can load the module.
         run: |
           sudo modprobe vkms || {{ sudo apt-get update -q && sudo apt-get install -yq "linux-modules-extra-$(uname -r)" && sudo modprobe vkms; }}
       - name: Evaluate
@@ -139,7 +133,15 @@ jobs:
             --repeats "${{REPEATS:-{repeats}}}" --concurrency "${{CONCURRENCY:-4}}" --isolation {isolation} \\
             --budget "${{BUDGET:?every run needs a campaign budget}}" \\
             --reserve "${{RESERVE:?every run needs a per-trial reserve}}" \\
-            --out "runs/$RUN_ID" --note "${{NOTE:-$BRANCH ${{GITHUB_SHA::8}}}}" "${{meta[@]}}"
+            --run-id "$RUN_ID" --out "runs/$RUN_ID" --videos "videos/$RUN_ID" --note "${{NOTE:-$BRANCH ${{GITHUB_SHA::8}}}}" "${{meta[@]}}"
+      - name: Keep desktop trial videos
+        # Each desktop trial records its display; the videos are for reading a run, not for Langfuse.
+        if: ${{{{ !cancelled() }}}}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: parallax-videos-${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}
+          path: videos/
+          if-no-files-found: ignore
       - name: Finish an interrupted upload
         if: failure()
         run: $PARALLAX upload --resume
@@ -223,21 +225,21 @@ def _header(*, branch: str, upstreams: Sequence[str], sinks: Sequence[str]) -> s
     if "issue" in sinks:
         lines += [
             f"# Each run's report goes to the step summary, a pull request's comment and, for {branch}, the",
-            '# "Parallax eval results" issue. PARALLAX_REPORT_REASONS=true (a variable) quotes invalid trials\'',
+            '# "Parallax eval results" issue. PARALLAX_REPORT_REASONS=true (a variable) quotes failed and invalid',
         ]
     else:
         lines += [
             "# Each run's report goes to the step summary and a pull request's comment.",
-            "# PARALLAX_REPORT_REASONS=true (a variable) quotes invalid trials'",
+            "# PARALLAX_REPORT_REASONS=true (a variable) quotes failed and invalid",
         ]
     if "webhook" in sinks:
         lines += [
-            "# reasons, which can quote the agent's work. Secrets PARALLAX_REPORT_WEBHOOK_URL and",
+            "# trials' reasons, which can quote the agent's work. Secrets PARALLAX_REPORT_WEBHOOK_URL and",
             f"# PARALLAX_REPORT_WEBHOOK_SECRET also send {branch} and dispatched runs' reports to a webhook,",
             "# signed as hex HMAC-SHA256 of the body in X-Webhook-Signature.",
         ]
     else:
-        lines.append("# reasons, which can quote the agent's work.")
+        lines.append("# trials' reasons, which can quote the agent's work.")
     lines += [
         "# Every run spends inside a campaign budget, in USD: a dispatch takes its budget and per-trial",
         "# reserve as inputs, and push and pull request runs use the variables PARALLAX_BUDGET_USD and",
@@ -312,8 +314,11 @@ def render(
     from_checkout: bool = False,
     upstreams: Sequence[str] = UPSTREAMS,
     report_sinks: Sequence[str] = REPORT_SINKS,
+    queue_label: str | None = None,
 ) -> str:
     # A label lands in the YAML and in a quoted expression, so it must need no escaping in either.
+    if queue_label is not None and not re.fullmatch(r"[A-Za-z0-9._-]+", queue_label):
+        raise ValueError(f"queue label {queue_label!r}: use letters, digits, '.', '_' and '-'")
     if bad := [r for r in (runner, dispatch_runner) if r is not None and not re.fullmatch(r"[A-Za-z0-9._-]+", r)]:
         raise ValueError(f"runner label {bad[0]!r}: use letters, digits, '.', '_' and '-'")
     wires = _checked(upstreams, UPSTREAMS, "upstream")
@@ -324,6 +329,26 @@ def render(
     # The selection reaches the shell as one word that splits on spaces, like the dispatch input.
     select = " ".join(shlex.split(suite))
     return TEMPLATE.format(
+        labeled=", labeled" if queue_label else "",
+        queue_comment=(
+            f"\n  # A ready pull request runs only once it carries the `{queue_label}` label (the merge queue's), so"
+            "\n  # the paid run tests the tree that merges."
+            if queue_label
+            else ""
+        ),
+        label_group=(
+            "${{ github.event.action == 'labeled' && github.event.label.name != '"
+            + queue_label
+            + "' && '-label' || '' }}"
+            if queue_label
+            else ""
+        ),
+        queue_if=(
+            f" && contains(github.event.pull_request.labels.*.name, '{queue_label}')"
+            f" && (github.event.action != 'labeled' || github.event.label.name == '{queue_label}')"
+            if queue_label
+            else ""
+        ),
         branch=branch,
         header=_header(branch=branch, upstreams=wires, sinks=sinks),
         issue_permission=f"\n      issues: write  # the results issue for {branch} runs" if "issue" in sinks else "",
@@ -367,6 +392,7 @@ def write_workflow(
     from_checkout: bool = False,
     upstreams: Sequence[str] = UPSTREAMS,
     report_sinks: Sequence[str] = REPORT_SINKS,
+    queue_label: str | None = None,
 ) -> Path:
     if path.exists() and not force:
         raise FileExistsError(f"{path} exists; --force replaces it")
@@ -374,7 +400,7 @@ def write_workflow(
     text = render(
         suite=suite, harness=harness, model=model, repeats=repeats, install=install, isolation=isolation, branch=branch,
         runner=runner, dispatch_runner=dispatch_runner, from_checkout=from_checkout,
-        upstreams=upstreams, report_sinks=report_sinks,
+        upstreams=upstreams, report_sinks=report_sinks, queue_label=queue_label,
     )  # fmt: skip
     path.write_text(text, encoding="utf-8")
     return path

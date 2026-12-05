@@ -4,8 +4,8 @@
 # LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and OPENROUTER_API_KEY (the judge panel), and
 # PARALLAX_UPSTREAM_OPENAI_KEY or PARALLAX_UPSTREAM_ANTHROPIC_KEY for the wire the models use.
 # Each run's report goes to the step summary, a pull request's comment and, for main, the
-# "Parallax eval results" issue. PARALLAX_REPORT_REASONS=true (a variable) quotes invalid trials'
-# reasons, which can quote the agent's work. Secrets PARALLAX_REPORT_WEBHOOK_URL and
+# "Parallax eval results" issue. PARALLAX_REPORT_REASONS=true (a variable) quotes failed and invalid
+# trials' reasons, which can quote the agent's work. Secrets PARALLAX_REPORT_WEBHOOK_URL and
 # PARALLAX_REPORT_WEBHOOK_SECRET also send main and dispatched runs' reports to a webhook,
 # signed as hex HMAC-SHA256 of the body in X-Webhook-Signature.
 # Every run spends inside a campaign budget, in USD: a dispatch takes its budget and per-trial
@@ -16,7 +16,11 @@
 name: Parallax evals
 
 on:
+  # A draft runs nothing; converting a PR to draft cancels its run.
+  # A ready pull request runs only once it carries the `mergepatrol` label (the merge queue's), so
+  # the paid run tests the tree that merges.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled]
   push:
     branches: [main]
   # A campaign: each dispatch gets a fresh runner, so every run starts from the same clean machine.
@@ -49,7 +53,7 @@ on:
         required: true
       runner:
         description: Runner label
-        default: "blacksmith-16vcpu-ubuntu-2404"
+        default: "ubuntu-24.04"
 
 # Each job widens these for itself.
 permissions: {}
@@ -57,7 +61,7 @@ permissions: {}
 concurrency:
   # A newer push supersedes a pull request's run; each main commit keeps its own run. A dispatched
   # campaign is a group of its own: a push never cancels it, and it never cancels another.
-  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'mergepatrol' && '-label' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -65,7 +69,7 @@ jobs:
     name: evaluate
     if: >-
       vars.PARALLAX_LANGFUSE_PROJECT != '' &&
-      (github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork) &&
+      (github.event_name != 'pull_request' || (!github.event.pull_request.draft && !github.event.pull_request.head.repo.fork && contains(github.event.pull_request.labels.*.name, 'mergepatrol') && (github.event.action != 'labeled' || github.event.label.name == 'mergepatrol'))) &&
       (github.event_name == 'workflow_dispatch' || (vars.PARALLAX_BUDGET_USD != '' && vars.PARALLAX_RESERVE_USD != ''))
     runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 360 || 90 }}
@@ -98,16 +102,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
-      - name: Refuse a Hyprland suite on Firecracker
-        # Its box needs the vkms module, which a Firecracker runner cannot load.
-        if: ${{ contains(inputs.runner || 'ubuntu-24.04', 'blacksmith') && contains(inputs.suite, 'hyprland') }}
-        run: |
-          echo "::error::a hyprland desktop task needs a runner that can load vkms: dispatch it with runner=ubuntu-24.04"
-          exit 1
       - name: Load vkms
-        # A hyprland desktop task's box drives the kernel's virtual display, so it runs where the module loads: GitHub's
-        # own runners do, a Firecracker one does not and runs no such task.
-        if: ${{ !contains(inputs.runner || 'ubuntu-24.04', 'blacksmith') }}
+        # A hyprland desktop task's box drives the kernel's virtual display, so it needs a runner that can load the module.
         run: |
           sudo modprobe vkms || { sudo apt-get update -q && sudo apt-get install -yq "linux-modules-extra-$(uname -r)" && sudo modprobe vkms; }
       - name: Evaluate
@@ -133,7 +129,7 @@ jobs:
             --repeats "${REPEATS:-1}" --concurrency "${CONCURRENCY:-4}" --isolation docker \
             --budget "${BUDGET:?every run needs a campaign budget}" \
             --reserve "${RESERVE:?every run needs a per-trial reserve}" \
-            --out "runs/$RUN_ID" --videos "videos/$RUN_ID" --note "${NOTE:-$BRANCH ${GITHUB_SHA::8}}" "${meta[@]}"
+            --run-id "$RUN_ID" --out "runs/$RUN_ID" --videos "videos/$RUN_ID" --note "${NOTE:-$BRANCH ${GITHUB_SHA::8}}" "${meta[@]}"
       - name: Keep desktop trial videos
         # Each desktop trial records its display; the videos are for reading a run, not for Langfuse.
         if: ${{ !cancelled() }}

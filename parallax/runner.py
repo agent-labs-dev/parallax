@@ -226,6 +226,9 @@ class RunOptions(Model):
     # Where desktop trials' videos are kept, one per trial directory name; None keeps each in its trial directory,
     # which an upload deletes. A separate directory outlives the upload, for a workflow artifact.
     videos: Path | None = None
+    # The id `compare`, `show` and `report` select the tracked run by (its `run_id` metadata), chosen by whoever
+    # submits the run; None keeps a resumed run's id, else records the run's container label uuid.
+    run_id: str | None = None
 
 
 @runtime_checkable
@@ -1279,6 +1282,7 @@ class TrialExecution:
             return
         folder = self.dir if self.s.videos is None else self.s.videos / self.plan.rel_dir
         folder.mkdir(parents=True, exist_ok=True)
+        await box.keep_desktop_log(folder / "desktop.log")
         await box.keep_recording(folder / "desktop.mp4")
 
     async def unregister(self, control: ControlClient) -> None:
@@ -1340,6 +1344,14 @@ class TrialExecution:
                 self.t.status, self.t.error = TrialExecution.boot_failed(exc)
                 return
             self.t.boot_ms = int((time.monotonic() - boot_start) * 1000)
+            if isinstance(box, DockerBox) and (failure := await box.desktop_failure()) is not None:
+                # The session tears its apps down when a process of it exits: the agent would face a blank screen.
+                # A box that did not come up whole is a boot error: nothing is graded and the "box: " prefix retries it.
+                self.t.status, self.t.error = (
+                    TrajectoryStatus.BOOT_ERROR,
+                    f"box: desktop session gone before the first turn: {failure}",
+                )
+                return
             try:
                 if self.tau2_mcp is not None:
                     await self.tau2_loop(harness)
@@ -2132,6 +2144,17 @@ def live_session(out: Path) -> str:
     return f"{out.name}-{secrets.token_hex(4)}"
 
 
+def tracked_run_id(out: Path, chosen: str | None, fresh: str) -> str:
+    """The id `show`, `compare` and `report` select the run by: the caller's choice, else the one its manifest already
+    holds on a resume (so the resumed trials join the same run), else the run's fresh container uuid."""
+    if chosen:
+        return chosen
+    manifest = out / "manifest.json"
+    if manifest.is_file():
+        return RunManifest.model_validate_json(manifest.read_text()).run_id
+    return fresh
+
+
 def manifest_for(
     opts: RunOptions, plans: Sequence[TrialPlan], harnesses: Sequence[HarnessPlan], session: str, run_id: str
 ) -> RunManifest:
@@ -2170,13 +2193,14 @@ async def run_async(
         plans_h = [await plan_harness(h, chosen, opts.isolation, svc.network) for h in harnesses]
         plans = only_pairs(plan_trials(chosen, plans_h, models, opts), opts.pairs)
         opts.out.mkdir(parents=True, exist_ok=True)  # only now: a run interrupted in setup leaves no husk
-        # A fresh uuid per run (never the output basename, which two runs can share): it labels
-        # every task container this run starts, is recorded in manifest.json, and cleanup sweeps
-        # only containers carrying this uuid, so a same-named run's containers are untouched.
+        # A fresh uuid per run (never the output basename, which two runs can share): it labels every task container
+        # this run starts, is manifest.json's run_id unless the caller chose one or a resume keeps its own, and cleanup
+        # sweeps only containers carrying this uuid, so a same-named run's containers are untouched.
         run_uuid = uuid.uuid4().hex
         feed_session = live_session(opts.out)
+        tracked = tracked_run_id(opts.out, opts.run_id, run_uuid)
         (opts.out / "manifest.json").write_text(
-            manifest_for(opts, plans, plans_h, feed_session, run_uuid).model_dump_json(indent=2)
+            manifest_for(opts, plans, plans_h, feed_session, tracked).model_dump_json(indent=2)
         )
         prov = provenance.collect(opts.out, opts.provenance_extra)
         provenance.write(opts.out, prov)

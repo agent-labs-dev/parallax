@@ -143,7 +143,7 @@
       "score": 1.0,
       "split": "tune",
       "status": "completed",
-      "task_hash": "8f6763f457ffcde8b191b70843138906a5509a95fc0b9d270656442990eda8c0",
+      "task_hash": "c785a98f795742e4b395aaef734ad02d2b05d383235ee201c4e24ae052191f35",
       "task_id": "mini-steps",
       "task_version": 1,
       "usage": [],
@@ -152,7 +152,7 @@
       "xfail": false
     }
   ],
-  "policy_identity": "semantic-v8::",
+  "policy_identity": "semantic-v9::",
   "r1": {
     "manifest_sha256": "9d14178ccb53aa91dcff4add58ab4b3af5a57a4c76878477409b2852249c2de5",
     "projection_sha256": "b1411e538d74e752e7e56e5fac4f79daa658ed03fd5b68814189cf453d7a1ec0",

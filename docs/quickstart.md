@@ -90,6 +90,10 @@ Record context with `--note` (the experiment description) and `--meta KEY=VALUE`
 parallax run lite --harness hermes --model openai/gpt-6-sol --meta branch=main --note "new system prompt"
 ```
 
+`--run-id ID` names the run for `show`, `compare` and `report`, so a script that submits a run can
+select it by the id it chose; without it a run gets a fresh uuid, and a resume keeps the id of the
+run it continues. Choose a unique id: runs that share one are read as one run.
+
 **Interrupted runs.** `parallax run ... --resume runs/<dir>` finishes the
 trials of a run that stopped part way. If the run finished but the upload
 failed, the run stays under `runs/` and `parallax upload --resume` completes
@@ -193,6 +197,9 @@ carries the webhook step unless `--report-sink` left it out.
 `--runner` picks the runner label for push and pull request runs, and
 `--dispatch-runner` the default for a dispatch, such as a larger runner for a
 high-concurrency campaign.
+
+`--queue-label` runs a ready pull request only once it carries that label, such as a merge queue's, so the
+paid run tests the tree that merges. A draft never runs.
 
 The workflow pins the Parallax version that wrote it; `--from-checkout` runs the
 checked-out commit's Parallax instead, for Parallax's own repository; its pull
