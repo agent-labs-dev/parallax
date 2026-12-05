@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from pydantic import Field
 
-from parallax.models import JsonObject, Model
+from parallax.models import JsonObject, JsonValue, Model
 
 
 class MissingEvidence(Exception):
@@ -73,7 +73,8 @@ class JudgeConfig(Model):
         also skips `IGNORED_OPENROUTER_HOSTS`. `avoid` names the hosts whose reply of this request was cut off
         by the token limit: they are dropped from the pinned hosts while another remains, and ignored when unpinned."""
         host = urlsplit(self.base_url).hostname
-        hosts = [p for p in self.providers if p not in avoid] or list(self.providers)
+        avoided = {name.casefold() for name in avoid}  # a reply names its host for display: "DeepInfra" for `deepinfra`
+        hosts: list[JsonValue] = [p for p in self.providers if p.casefold() not in avoided] or [*self.providers]
         pinned: JsonObject = {"only": hosts, "order": hosts} if self.providers else {}
         if host == OPENROUTER_HOST:
             provider: JsonObject = {"require_parameters": True, **pinned}

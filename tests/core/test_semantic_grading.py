@@ -332,6 +332,8 @@ def test_a_stalled_host_leaves_the_pinned_hosts_while_another_remains() -> None:
     config = JudgeConfig(base_url="https://openrouter.ai/api/v1", api_key="test", providers=("A", "B"))
     assert config.routing(["A"])["provider"]["only"] == ["B"]
     assert config.routing(["A", "B"])["provider"]["only"] == ["A", "B"]
+    pinned = JudgeConfig(base_url="https://openrouter.ai/api/v1", api_key="test", providers=("deepinfra", "fireworks"))
+    assert pinned.routing(["DeepInfra"])["provider"]["only"] == ["fireworks"]  # a reply names the host for display
 
 
 async def test_a_malformed_fallback_reply_is_sent_back_with_why() -> None:
