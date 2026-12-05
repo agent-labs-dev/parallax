@@ -19,7 +19,7 @@ import statistics
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from langfuse import Langfuse, propagate_attributes
@@ -28,6 +28,9 @@ from langfuse.types import TraceContext
 from parallax.models import TrialResult, Verdict
 from parallax.track.projection import trial_ids, trial_name
 
+if TYPE_CHECKING:
+    from parallax.judging import FallbackCall
+
 logger = logging.getLogger(__name__)
 
 LIVE_ENVIRONMENT = "parallax-live"
@@ -35,6 +38,7 @@ OFF_ENV = "PARALLAX_LIVE"  # "0" turns the feed off
 RUN_EVENT = "parallax.run"
 STARTED_EVENT = "parallax.trial.started"
 FINISHED_EVENT = "parallax.trial"
+JUDGE_TRACE = "parallax.judge"  # one per judged trial, with a generation for each judge call under it
 PAYLOAD = "payload"  # every event's fields travel as one JSON metadata value, read back untruncated
 EVENTS = (RUN_EVENT, STARTED_EVENT, FINISHED_EVENT)
 
@@ -150,6 +154,46 @@ class LiveFeed:
             trial=trial,
             trace_name=trial_name(result.task_id, result.repeat, result.attempt),
         )
+
+    def judge_calls(self, *, key: str, attempt: int, calls: Sequence[FallbackCall]) -> None:
+        """One trace for a trial's judging, holding one generation per judge call: the model, the host that served
+        it, its tokens (reasoning included), why it stopped and its error, so a length stop names its host."""
+        if self._failed or not calls:
+            return
+        trial = {"key": key, "attempt": attempt}
+        try:
+            with (
+                propagate_attributes(session_id=self.run_id, environment=LIVE_ENVIRONMENT, trace_name=JUDGE_TRACE),
+                self.client.start_as_current_observation(name=JUDGE_TRACE, as_type="span", metadata=trial) as trace,
+            ):
+                for call in calls:
+                    usage = {
+                        "input": call.input_tokens,
+                        "output": call.output_tokens,
+                        "reasoning": call.reasoning_tokens,
+                    }
+                    trace.start_observation(
+                        name=f"{JUDGE_TRACE} {call.model} #{call.attempt}",
+                        as_type="generation",
+                        model=call.model,
+                        metadata={
+                            **trial,
+                            "judge_attempt": call.attempt,
+                            "provider": call.provider,
+                            "finish_reason": call.finish_reason,
+                            "reasoning_tokens": call.reasoning_tokens,
+                            "generation_id": call.generation_id,
+                            "latency_ms": call.latency_ms,
+                            "error": call.error,
+                        },
+                        usage_details={k: v for k, v in usage.items() if v is not None},
+                        cost_details={"total": call.cost_usd} if call.cost_usd is not None else None,
+                        level="ERROR" if call.error is not None else None,
+                        status_message=call.error,
+                    ).end()
+        except Exception as error:  # noqa: BLE001 - the feed is optional
+            self._failed = True
+            logger.warning("live feed stopped: %s", error)
 
     def flush(self) -> None:
         try:
