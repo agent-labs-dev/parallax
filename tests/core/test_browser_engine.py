@@ -27,6 +27,7 @@ from parallax.models import (
     HarnessKind,
     Isolation,
     JsonObject,
+    RunManifest,
     TaskRecord,
     Timing,
     Trial,
@@ -40,6 +41,7 @@ from parallax.protocols import BoxHandle
 from parallax.runner import RunOptions, decide, read_results, run_async
 from parallax.stats import MixedJudgeIdentities, judge_identity
 from parallax.task import TaskError, discover, fill_dates, record_hash, select, task_from_record
+from parallax.track.live import trial_ids
 from parallax.track.rows import load_run, row_scores
 
 TASKS = Path(__file__).parent / "fixtures" / "tasks"
@@ -108,6 +110,9 @@ class Browsing:
 
     def trial_details(self) -> JsonObject:
         return {"lease_wait_ms": 120}
+
+    def trial_trace_links(self) -> list[str]:
+        return ["https://langfuse.test/project/p/traces/agent-turn-1"]
 
 
 def source_task():
@@ -212,6 +217,10 @@ async def test_a_world_less_trial_mounts_no_world_and_its_hooks_reach_the_row(
     (trial,) = harness.trials
     assert trial.mcp is None and trial.user is None
     (row,) = read_results(run_dir / "results.jsonl")
+    # The harness is handed the trial's trace before it runs, and the traces it reports back reach the row.
+    manifest = RunManifest.model_validate_json((run_dir / "manifest.json").read_text())
+    assert (trial.trace_id, trial.session_id) == (trial_ids(trial.session_id, row.key, 0)[0], manifest.live_session)
+    assert row.trace_links == ("https://langfuse.test/project/p/traces/agent-turn-1",)
     assert (row.timing_basis, row.timing_breakdown) == ("agent-run", {"browser_start": 800.0, "agent": 4000.0})
     assert row.cost_by_component == {"agent": 0.25, "browser": 0.05}
     assert row.cost_usd == pytest.approx(0.30)
@@ -284,7 +293,7 @@ async def test_missing_task_secret_is_invalid_before_the_harness_starts(
         name="browser-use-cloud", info=BrowserHarnessCloud.info, version="1", config_hash="c"
     )
     (plan,) = runner.plan_trials([task], [harness_plan], ["bu-4.0"], RunOptions(out=tmp_path, isolation=Isolation.HOST))
-    session = runner.Session(SimpleNamespace(isolation=Isolation.HOST), tmp_path, None, None)
+    session = runner.Session(SimpleNamespace(isolation=Isolation.HOST), tmp_path, None, None, trace_session="s")
     result = await session.trial(plan)
     assert result.result.verdict is Verdict.INVALID
     assert result.result.invalid_reason is not None
@@ -292,6 +301,32 @@ async def test_missing_task_secret_is_invalid_before_the_harness_starts(
         "missing secret environment variable PARALLAX_TEST_SHOP_PASSWORD for shop_password"
         in result.result.invalid_reason
     )
+
+
+async def test_a_trials_own_secret_never_reaches_its_row_or_the_live_feed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A task's secret is the trial's, not the run's: an agent that repeats it must not carry it out of the trial."""
+    from tests.core.test_live import PROJECT, FakeClient
+
+    client = FakeClient()
+    monkeypatch.setattr(
+        runner.LiveFeed, "open", classmethod(lambda cls, run_id, tracked_id: cls(client, PROJECT, run_id, tracked_id))
+    )
+    monkeypatch.setenv("PARALLAX_TEST_SHOP_PASSWORD", "kettle-pw-5521")
+    task = task_from_record(
+        "shop", RECORD.model_copy(update={"secrets": {"shop_password": "PARALLAX_TEST_SHOP_PASSWORD"}})
+    )
+    harness = Browsing(
+        [TurnOutput(status=TurnStatus.COMPLETED, answer="logged in with kettle-pw-5521", session_id=None)]
+    )
+    harness.trial_details = lambda: {"login": "kettle-pw-5521"}  # type: ignore[method-assign]
+    run_dir = await run_browsing(tmp_path, monkeypatch, harness, task=task)
+    [row] = read_results(run_dir / "results.jsonl")
+    assert row.details["login"] == "[REDACTED]"
+    [root] = client.roots
+    assert root.updates["output"]["answers"] == ["logged in with [REDACTED]"]
+    assert "kettle-pw-5521" not in json.dumps([root.updates, [p for _, p in client.sent]], default=str)
 
 
 @pytest.mark.parametrize(
@@ -351,9 +386,7 @@ async def test_every_attempt_keeps_its_row_and_directory_and_an_interruption_wai
     assert len(set(dirs)) == 3 and all(d is not None and (run_dir / d / "result.json").is_file() for d in dirs)
     assert not (run_dir / str(dirs[0]) / "judgments.jsonl").exists()  # an interrupted attempt is never judged
     loaded = load_run(run_dir)
-    assert (len(loaded.attempts), len(loaded.results)) == (3, 1)
-    assert [r.attempt for r in loaded.attempts] == [0, 1, 2]
-    assert loaded.results[0].attempt == 2
+    assert [r.attempt for r in loaded.results] == [2]
 
 
 async def test_a_resumed_invalid_trial_takes_the_next_attempt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

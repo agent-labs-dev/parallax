@@ -26,8 +26,7 @@ def _tracked(*, head: str | None = "px1", policy: str = "p1", judge: tuple[str, 
     loaded = LoadedRun(
         path=loaded.path,
         manifest=loaded.manifest.model_copy(update={"grading_policy": policy, "judge": judge}),
-        results=(results := tuple(trial(r) if trial else r for r in loaded.results)),
-        attempts=results,
+        results=tuple(trial(r) if trial else r for r in loaded.results),
     )
     spec = next(run for run in project(loaded, parallax_head=head).runs if run.row == ROW)
     metadata = {k: v if isinstance(v, str) else json.dumps(v) for k, v in spec.metadata.items()}

@@ -12,16 +12,7 @@ from pathlib import Path
 import pytest
 from parallax.models import Verdict
 from parallax.track.compare import VERIFIED, Direction, RunRecord, TaskRecord, baseline_for, compare_rows
-from parallax.track.projection import (
-    Outcome,
-    item_id,
-    judge_policy,
-    outcome_of,
-    project,
-    project_trace,
-    trial_ids,
-    trial_name,
-)
+from parallax.track.projection import Outcome, item_id, judge_policy, outcome_of, project, project_trace
 from parallax.track.rows import load_run
 
 R1 = Path(__file__).parent / "fixtures" / "runs" / "r1"
@@ -36,39 +27,6 @@ def test_a_run_becomes_one_experiment_per_row_over_one_item_per_task_version() -
     assert {item.id for item in tracked.items} == {item_id("ds", t, v) for t, v in versions}
     for run in tracked.runs:
         assert {trace.item_id for trace in run.traces} <= {item.id for item in tracked.items}
-
-
-def test_every_attempt_gets_its_own_trial_trace_in_the_run_session() -> None:
-    from dataclasses import replace
-
-    loaded = load_run(R1)
-    retried = loaded.attempts[0].model_copy(update={"attempt": 1, "verdict": Verdict.PASS, "score": 1.0})
-    loaded = replace(loaded, results=(retried, *loaded.results[1:]), attempts=(*loaded.attempts, retried))
-    tracked = project(loaded, dataset="ds")
-    assert tracked.session == loaded.manifest.run_id  # the fixture predates live sessions
-    trials = [t for run in tracked.runs for t in run.trials]
-    assert len(trials) == len(loaded.attempts)
-    assert len({t.trace_id for t in trials}) == len(trials)
-    for trial, attempt in zip(
-        sorted(trials, key=lambda t: t.trace_id),
-        sorted(loaded.attempts, key=lambda a: trial_ids(tracked.session, a.key, a.attempt)[0]),
-        strict=True,
-    ):
-        assert (trial.trace_id, trial.span_id) == trial_ids(tracked.session, attempt.key, attempt.attempt)
-        assert trial.name == trial_name(attempt.task_id, attempt.repeat, attempt.attempt)
-        assert {s.name: s.value for s in trial.scores}["verdict"] == attempt.verdict.value
-        assert trial.output.verdict is attempt.verdict
-
-
-def test_trial_traces_follow_the_live_session_a_resume_keeps() -> None:
-    from dataclasses import replace
-
-    loaded = load_run(R1)
-    loaded = replace(loaded, manifest=loaded.manifest.model_copy(update={"live_session": "r1-abcd"}))
-    tracked = project(loaded, dataset="ds")
-    assert tracked.session == "r1-abcd"
-    trial = tracked.runs[0].trials[0]
-    assert trial.trace_id == trial_ids("r1-abcd", trial.metadata["key"], int(trial.metadata["attempt"]))[0]
 
 
 def test_a_new_task_version_is_a_new_item_so_old_runs_never_pair_with_it() -> None:
@@ -323,22 +281,6 @@ def test_a_push_records_the_experiment_on_fixed_ids_without_dataset_run_items() 
     run_scores = [c.kwargs for c in client.create_score.call_args_list if c.kwargs.get("dataset_run_id")]
     assert {s["dataset_run_id"] for s in run_scores} == {experiment_id}
     assert len(run_scores) == len(run.scores)
-
-    trial_roots = {
-        format(s.context.trace_id, "032x"): s
-        for s in exporter.get_finished_spans()
-        if s.attributes and Attr.EXPERIMENT_ID not in s.attributes
-    }
-    assert set(trial_roots) == {t.trace_id for t in run.trials}
-    for trial in run.trials:
-        span = trial_roots[trial.trace_id]
-        attributes = span.attributes or {}
-        assert format(span.context.span_id, "016x") == trial.span_id
-        assert attributes[Attr.TRACE_SESSION_ID] == tracked.session
-        assert attributes[Attr.TRACE_NAME] == trial.name
-        scored = {c.kwargs["name"] for c in client.create_score.call_args_list
-                  if c.kwargs.get("observation_id") == trial.span_id}  # fmt: skip
-        assert scored == {s.name for s in trial.scores}
 
 
 def test_experiment_metadata_reads_the_same_from_per_key_and_json_attributes() -> None:
