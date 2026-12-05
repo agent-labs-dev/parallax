@@ -6,6 +6,10 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The semantic judge no longer refuses evidence over 256 KiB. The only size limit is the pinned model's documented window, which a request over it is never sent past.
+
 ## [2.0.0.dev69] - 2026-12-05
 
 ### Added
@@ -24,7 +28,6 @@ All notable changes to Parallax are recorded here. The format follows
 
 ### Fixed
 
-- The semantic judge no longer refuses evidence over 256 KiB. The only size limit is the pinned model's documented window, which a request over it is never sent past.
 - A cloud browser created without a CDP URL is stopped, and one whose DevTools discovery fails has its cost settled and recorded with the failed attempt. It was stopped and its charge dropped, so an arm that failed discovery more often showed less cost than it spent.
 
 ## [2.0.0.dev68] - 2026-12-04
