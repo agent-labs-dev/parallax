@@ -328,6 +328,12 @@ async def test_a_host_that_ran_out_of_tokens_is_avoided_and_named() -> None:
     assert stopped.error is not None and "host LoopHost, reasoning tokens 32768" in stopped.error
 
 
+def test_a_stalled_host_leaves_the_pinned_hosts_while_another_remains() -> None:
+    config = JudgeConfig(base_url="https://openrouter.ai/api/v1", api_key="test", providers=("A", "B"))
+    assert config.routing(["A"])["provider"]["only"] == ["B"]
+    assert config.routing(["A", "B"])["provider"]["only"] == ["A", "B"]
+
+
 async def test_a_malformed_fallback_reply_is_sent_back_with_why() -> None:
     """2026-11-16: hosts that ignore `response_format` answered `{"answers": [...]}` and `items[].answer`; the retry
     shows the model its reply and the validation error instead of asking the same question blind."""

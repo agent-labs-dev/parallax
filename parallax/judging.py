@@ -304,9 +304,9 @@ async def fallback(
             response.raise_for_status()
             payload = _Completion.model_validate_json(response.content)
             choice = payload.choices[0]
+            if choice.finish_reason == "length" and host is not None:
+                stalled.append(host)
             if choice.message.content is None:
-                if choice.finish_reason == "length" and host is not None:
-                    stalled.append(host)
                 raise ValueError(
                     f"no reply: finish_reason {choice.finish_reason}, refusal {choice.message.refusal}, "
                     f"host {host}, reasoning tokens {_reasoning(usage)}"

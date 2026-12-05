@@ -70,10 +70,11 @@ class JudgeConfig(Model):
         hosts that support every parameter sent, the strict `response_format` among them: by default a host that
         ignores it can still serve the request (openrouter.ai/docs/guides/routing/provider-selection). The AI Gateway
         has no such filter, so there only `providers` holds the judge to hosts that enforce the schema. Unpinned, OpenRouter
-        also skips `IGNORED_OPENROUTER_HOSTS` and the `avoid` hosts, the ones that already ended a reply of this request
-        without an answer."""
+        also skips `IGNORED_OPENROUTER_HOSTS`. `avoid` names the hosts whose reply of this request was cut off
+        by the token limit: they are dropped from the pinned hosts while another remains, and ignored when unpinned."""
         host = urlsplit(self.base_url).hostname
-        pinned: JsonObject = {"only": list(self.providers), "order": list(self.providers)} if self.providers else {}
+        hosts = [p for p in self.providers if p not in avoid] or list(self.providers)
+        pinned: JsonObject = {"only": hosts, "order": hosts} if self.providers else {}
         if host == OPENROUTER_HOST:
             provider: JsonObject = {"require_parameters": True, **pinned}
             if pinned:
