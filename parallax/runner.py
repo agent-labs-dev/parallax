@@ -1904,8 +1904,11 @@ class TrialExecution:
             judge_cost = None if unpriced else sum(known for known, _ in costs)
         self.write_evidence(ev)
         finished = self.finish(started, meter, checks, same_family, execution_valid, judged_under, judged_score)
-        # From the transcript, not the evidence: a world-less trial has no evidence but did answer.
-        answers = tuple(redact(a, secret_values(self.secrets)) for a in self.t.answers)
+        # From the transcript, not the evidence: a world-less trial has no evidence but did answer. Only the turns
+        # delivered, in order: the transcript holds a slot for every planned turn, and a trial can stop early.
+        answers = tuple(
+            redact(self.t.answers[t.index - 1], secret_values(self.secrets)) for t in self.t.delivered_turns
+        )
         return TrialRun(finished, ev, judge_cost, answers)
 
     def finish(

@@ -644,6 +644,25 @@ async def test_a_job_step_reaches_the_harness_and_its_cards_become_evidence(
     assert evidence_state(task, ev.model_copy(update={"approvals": ()}))["evidence"]["approvals"] == []
 
 
+async def test_a_trial_that_stops_early_sends_only_the_turns_it_delivered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A two-turn task whose first turn fails: the trace's final response is that turn's, not the unplanned second."""
+    from tests.core.test_live import PROJECT, FakeClient
+
+    client = FakeClient()
+    monkeypatch.setattr(
+        runner.LiveFeed, "open", classmethod(lambda cls, run_id, tracked_id: cls(client, PROJECT, run_id, tracked_id))
+    )
+    harness = Crashing("Drafted half the reply.")
+    monkeypatch.setattr(runner, "load_harness", lambda name: harness)
+    tasks = [t for t in discover([TASKS]) if t.id == "mini-steps"]
+    await run_async(tasks, ["crashing"], ["m/x"], opts(tmp_path / "r"))
+    [root] = client.roots
+    assert root.updates["output"]["answers"] == ["Drafted half the reply."]
+    assert root.updates["output"]["final_response"] == "Drafted half the reply."
+
+
 async def test_runner_preserves_each_model_reported_by_a_multi_model_turn(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
