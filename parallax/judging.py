@@ -180,6 +180,8 @@ class FallbackCall(Model):
 
     model: str
     generation_id: str | None = None
+    provider: str | None = None  # the upstream host that served the call, as the gateway reports it
+    reasoning_tokens: int | None = None
     attempt: int
     input_tokens: int | None = None
     output_tokens: int | None = None
@@ -206,21 +208,32 @@ class _Choice(BaseModel):
     finish_reason: str | None = None
 
 
+class _CompletionDetails(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    reasoning_tokens: int | None = None
+
+
 class _Usage(BaseModel):
     model_config = ConfigDict(extra="ignore")
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    completion_tokens_details: _CompletionDetails | None = None
     cost: float | None = None
 
 
 class _UsageEnvelope(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str | None = None
+    provider: str | None = None
     usage: _Usage | None = None
 
 
 class _Completion(_UsageEnvelope):
     choices: list[_Choice] = Field(min_length=1)
+
+
+def _reasoning(usage: _Usage | None) -> int | None:
+    return usage.completion_tokens_details.reasoning_tokens if usage and usage.completion_tokens_details else None
 
 
 async def fallback(
@@ -232,6 +245,7 @@ async def fallback(
 ) -> tuple[dict[str, Decision], tuple[FallbackCall, ...]]:
     errors = []
     calls: list[FallbackCall] = []
+    stalled: list[str] = []  # hosts whose reply ran out of tokens; the next attempt is routed elsewhere
     vision = images.VISION.get(model)
     evidence, attached = images.split(state) if vision is not None else (state, {})
     if vision is not None and (limit := images.over_limits(attached, vision)) is not None:
@@ -263,6 +277,7 @@ async def fallback(
         started = time.monotonic()
         usage: _Usage | None = None
         generation_id: str | None = None
+        host: str | None = None
         response: httpx.Response | None = None
         try:
             response = await client.post(
@@ -277,20 +292,25 @@ async def fallback(
                         "json_schema": {"name": "judgment", "strict": True, "schema": JudgeReply.model_json_schema()},
                     },
                     "messages": messages,
-                    **config.routing(),
+                    **config.routing(stalled),
                 },
                 timeout=FALLBACK_TIMEOUT_S,
             )
             try:
                 envelope = _UsageEnvelope.model_validate_json(response.content)
-                generation_id, usage = envelope.id, envelope.usage
+                generation_id, host, usage = envelope.id, envelope.provider, envelope.usage
             except ValueError:
                 pass
             response.raise_for_status()
             payload = _Completion.model_validate_json(response.content)
             choice = payload.choices[0]
             if choice.message.content is None:
-                raise ValueError(f"no reply: finish_reason {choice.finish_reason}, refusal {choice.message.refusal}")
+                if choice.finish_reason == "length" and host is not None:
+                    stalled.append(host)
+                raise ValueError(
+                    f"no reply: finish_reason {choice.finish_reason}, refusal {choice.message.refusal}, "
+                    f"host {host}, reasoning tokens {_reasoning(usage)}"
+                )
             try:
                 reply = JudgeReply.model_validate_json(choice.message.content)
                 if len(reply.items) != len(questions) or {i.q for i in reply.items} != set(questions):
@@ -309,6 +329,8 @@ async def fallback(
                 FallbackCall(
                     model=model,
                     generation_id=payload.id,
+                    provider=host,
+                    reasoning_tokens=_reasoning(usage),
                     attempt=attempt,
                     input_tokens=usage.prompt_tokens if usage else None,
                     output_tokens=usage.completion_tokens if usage else None,
@@ -337,6 +359,8 @@ async def fallback(
                 FallbackCall(
                     model=model,
                     generation_id=generation_id or (response.headers.get("x-generation-id") if response else None),
+                    provider=host,
+                    reasoning_tokens=_reasoning(usage),
                     attempt=attempt,
                     input_tokens=0 if unbilled else usage.prompt_tokens if usage else None,
                     output_tokens=0 if unbilled else usage.completion_tokens if usage else None,

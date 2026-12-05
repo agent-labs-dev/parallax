@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from urllib.parse import urlsplit
 
 from pydantic import Field
@@ -64,12 +65,13 @@ class JudgeConfig(Model):
     api_key: str
     providers: tuple[str, ...] = ()  # `PROVIDERS_ENV`; empty lets the gateway route
 
-    def routing(self) -> JsonObject:
+    def routing(self, avoid: Sequence[str] = ()) -> JsonObject:
         """The request fields that route the judge, in the gateway's own shape. OpenRouter is always told to use only
         hosts that support every parameter sent, the strict `response_format` among them: by default a host that
         ignores it can still serve the request (openrouter.ai/docs/guides/routing/provider-selection). The AI Gateway
         has no such filter, so there only `providers` holds the judge to hosts that enforce the schema. Unpinned, OpenRouter
-        also skips `IGNORED_OPENROUTER_HOSTS`."""
+        also skips `IGNORED_OPENROUTER_HOSTS` and the `avoid` hosts, the ones that already ended a reply of this request
+        without an answer."""
         host = urlsplit(self.base_url).hostname
         pinned: JsonObject = {"only": list(self.providers), "order": list(self.providers)} if self.providers else {}
         if host == OPENROUTER_HOST:
@@ -77,7 +79,7 @@ class JudgeConfig(Model):
             if pinned:
                 provider["allow_fallbacks"] = False
             else:
-                provider["ignore"] = list(IGNORED_OPENROUTER_HOSTS)
+                provider["ignore"] = [*IGNORED_OPENROUTER_HOSTS, *avoid]
             return {"provider": provider}
         if not self.providers:
             return {}
