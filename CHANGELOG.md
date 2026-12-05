@@ -6,6 +6,8 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev69] - 2026-12-05
+
 ### Added
 
 - `parallax show RUN --evidence DIR` unpacks each task's uploaded evidence (trajectory, harness log, ledger) from Langfuse, `--task ID` for one task. `parallax run` deletes its local run folder once the upload is verified, so a trial that passes but costs far more than its baseline can now be inspected.
