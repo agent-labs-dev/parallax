@@ -18,11 +18,12 @@ from parallax.models import Isolation, RunManifest, Verdict
 from parallax.runner import RunOptions, read_results, run_async
 from parallax.task import discover
 from parallax.track import live
-from parallax.track.live import FINISHED_EVENT, RUN_EVENT, STARTED_EVENT, Event, LiveFeed, progress, runs
-from parallax.track.projection import trial_ids
+from parallax.track.live import FINISHED_EVENT, RUN_EVENT, STARTED_EVENT, Event, LiveFeed, progress, runs, trial_ids
+from parallax.track.sink import Project
 
 TASKS = Path(__file__).parent / "fixtures" / "tasks"
 T0 = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
+PROJECT = Project(id="p1", name="evals", base_url="https://langfuse.test")
 
 
 class FakeClient:
@@ -32,6 +33,18 @@ class FakeClient:
         self.fail = fail
         self.flushed = 0
         self.traces: list[FakeTrace] = []
+        self.roots: list[FakeTrace] = []
+        self.scores: list[dict[str, Any]] = []
+
+    def start_observation(self, **root: Any) -> FakeTrace:
+        if self.fail:
+            raise RuntimeError("langfuse down")
+        self.roots.append(fake := FakeTrace(root))
+        fake.tags = _propagated_tags()
+        return fake
+
+    def create_score(self, **score: Any) -> None:
+        self.scores.append(score)
 
     def create_event(self, *, trace_context: dict[str, str] | None, name: str, metadata: dict[str, str]) -> None:
         if self.fail:
@@ -50,11 +63,26 @@ class FakeClient:
         yield fake
 
 
+def _propagated_tags() -> list[str]:
+    """The trace tags `propagate_attributes` holds in the current context, as the SDK stores them."""
+    from langfuse._client.propagation import _get_propagated_attributes_from_context
+    from opentelemetry import context
+
+    tags = _get_propagated_attributes_from_context(context.get_current()).get("langfuse.trace.tags")
+    return list(tags or [])
+
+
 class FakeTrace:
     def __init__(self, fields: dict[str, Any]) -> None:
         self.fields = fields
+        self.tags: list[str] = []
         self.generations: list[dict[str, Any]] = []
+        self.updates: dict[str, Any] = {}
         self.ended = 0
+
+    def update(self, **fields: Any) -> FakeTrace:
+        self.updates |= fields
+        return self
 
     def start_observation(self, **generation: Any) -> FakeTrace:
         self.generations.append(generation)
@@ -124,7 +152,7 @@ def test_runs_lists_each_run_once_newest_first() -> None:
 
 def test_a_feed_that_cannot_send_goes_quiet_after_one_warning(caplog: pytest.LogCaptureFixture) -> None:
     client = FakeClient(fail=True)
-    feed = LiveFeed(client, "run-1")  # ty: ignore[invalid-argument-type]
+    feed = LiveFeed(client, PROJECT, "run-1", "run-1")  # ty: ignore[invalid-argument-type]
     feed.run_started(total=1, already_done=0, concurrency=1, labels=["a"], kept=[], planned=["k"])
     feed.run_finished()
     assert sum("live feed stopped" in r.message for r in caplog.records) == 1
@@ -132,16 +160,18 @@ def test_a_feed_that_cannot_send_goes_quiet_after_one_warning(caplog: pytest.Log
 
 def test_the_feed_is_off_without_langfuse_or_when_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "LANGFUSE_PUBLIC_KEY" not in os.environ
-    assert LiveFeed.open("run-1") is None
+    assert LiveFeed.open("run-1", "run-1") is None
     monkeypatch.setenv(live.OFF_ENV, "0")
-    assert LiveFeed.open("run-1") is None
+    assert LiveFeed.open("run-1", "run-1") is None
 
 
 async def test_the_runner_sends_each_trial_and_writes_nothing_into_the_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client = FakeClient()
-    monkeypatch.setattr(runner.LiveFeed, "open", classmethod(lambda cls, run_id: cls(client, run_id)))
+    monkeypatch.setattr(
+        runner.LiveFeed, "open", classmethod(lambda cls, run_id, tracked_id: cls(client, PROJECT, run_id, tracked_id))
+    )
     out = tmp_path / "r"
 
     await run_async(
@@ -168,6 +198,21 @@ async def test_the_runner_sends_each_trial_and_writes_nothing_into_the_run(
         trace_id, span_id = trial_ids(session, payload["key"], payload["attempt"])
         assert trace == {"trace_id": trace_id, "parent_span_id": span_id}
         assert payload["trace_id"] == trace_id
+    tracked = RunManifest.model_validate_json((out / "manifest.json").read_text()).run_id
+    # Each trial's root holds the task's prompt and the agent's answers, ends once, and the row links to its trace.
+    assert len(client.roots) == len(results) and all(r.ended == 1 for r in client.roots)
+    by_name = {r.fields["name"]: r for r in client.roots}
+    for row in results:
+        trace_id, _root = trial_ids(session, row.key, row.attempt)
+        assert row.trace_url == f"https://langfuse.test/project/p1/traces/{trace_id}"
+        root = by_name[live.trial_name(row.task_id, row.repeat, row.attempt)]
+        assert root.fields["input"] and root.updates["output"]["answers"]
+        assert root.updates["metadata"]["verdict"] == row.verdict.value
+        # The run's tag, the one a harness puts on the agent's traces, names the run by its tracked id.
+        assert root.tags[0] == f"parallax-run:{tracked}"
+        scores = {s["name"]: s for s in client.scores if s["trace_id"] == trace_id}
+        assert scores["verdict"]["value"] == row.verdict.value
+        assert {n.removeprefix("check:") for n in scores if n.startswith("check:")} == {c.id for c in row.checks}
 
 
 def test_a_v2_row_reads_back_with_its_payload_parsed_or_as_a_string() -> None:
@@ -206,7 +251,9 @@ async def test_a_failure_reason_reaches_the_feed_redacted(tmp_path: Path, monkey
     secret = "sk-live-" + "x" * 32
     monkeypatch.setenv("PROVIDER_API_KEY", secret)
     client = FakeClient()
-    monkeypatch.setattr(runner.LiveFeed, "open", classmethod(lambda cls, run_id: cls(client, run_id)))
+    monkeypatch.setattr(
+        runner.LiveFeed, "open", classmethod(lambda cls, run_id, tracked_id: cls(client, PROJECT, run_id, tracked_id))
+    )
     real_trial = runner.Session.trial
 
     async def leaking(self: runner.Session, plan: runner.TrialPlan) -> runner.TrialRun:
@@ -341,7 +388,9 @@ async def test_a_resumed_retry_is_pending_while_this_run_has_retries_left(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client = FakeClient()
-    monkeypatch.setattr(runner.LiveFeed, "open", classmethod(lambda cls, run_id: cls(client, run_id)))
+    monkeypatch.setattr(
+        runner.LiveFeed, "open", classmethod(lambda cls, run_id, tracked_id: cls(client, PROJECT, run_id, tracked_id))
+    )
     real_trial = runner.Session.trial
 
     async def flaky(self: runner.Session, plan: runner.TrialPlan) -> runner.TrialRun:
@@ -439,9 +488,9 @@ async def test_runs_sharing_a_directory_name_get_their_own_live_session(
 ) -> None:
     sessions: list[str] = []
 
-    def opened(cls: type[LiveFeed], session: str) -> LiveFeed:
+    def opened(cls: type[LiveFeed], session: str, tracked_id: str) -> LiveFeed:
         sessions.append(session)
-        return cls(FakeClient(), session)
+        return cls(FakeClient(), PROJECT, session, tracked_id)
 
     monkeypatch.setattr(runner.LiveFeed, "open", classmethod(opened))
     for parent in ("a", "b"):
@@ -462,9 +511,9 @@ async def test_runs_sharing_a_directory_name_get_their_own_live_session(
 async def test_a_resumed_run_keeps_its_live_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     sessions: list[str] = []
 
-    def opened(cls: type[LiveFeed], session: str) -> LiveFeed:
+    def opened(cls: type[LiveFeed], session: str, tracked_id: str) -> LiveFeed:
         sessions.append(session)
-        return cls(FakeClient(), session)
+        return cls(FakeClient(), PROJECT, session, tracked_id)
 
     monkeypatch.setattr(runner.LiveFeed, "open", classmethod(opened))
     opts = RunOptions(out=tmp_path / "r", isolation=Isolation.HOST, quiet=True)
@@ -483,7 +532,7 @@ def test_a_manifest_written_before_live_sessions_still_loads(tmp_path: Path) -> 
 
 def test_each_judge_call_is_a_generation_naming_its_host_and_why_it_stopped() -> None:
     client = FakeClient()
-    feed = LiveFeed(client, "run-1")  # ty: ignore[invalid-argument-type]
+    feed = LiveFeed(client, PROJECT, "run-1", "run-1")  # ty: ignore[invalid-argument-type]
     stopped = FallbackCall(
         model="judge-a", generation_id="gen-1", provider="LoopHost", reasoning_tokens=32768, finish_reason="length",
         attempt=1, input_tokens=1000, output_tokens=32768, cost_usd=0.01, latency_ms=90_000,
@@ -496,6 +545,9 @@ def test_each_judge_call_is_a_generation_naming_its_host_and_why_it_stopped() ->
 
     [trace] = client.traces
     assert trace.fields["name"] == live.JUDGE_TRACE and trace.fields["metadata"] == {"key": "t1", "attempt": 0}
+    # The judging nests in the trial's own trace, beneath its root.
+    trace_id, root_id = trial_ids("run-1", "t1", 0)
+    assert trace.fields["trace_context"] == {"trace_id": trace_id, "parent_span_id": root_id}
     first, second = trace.generations
     assert (first["as_type"], first["model"], first["level"], first["status_message"]) == (
         "generation", "judge-a", "ERROR", "no reply: finish_reason length"
@@ -513,7 +565,7 @@ def test_each_judge_call_is_a_generation_naming_its_host_and_why_it_stopped() ->
 
 def test_a_judge_trace_that_cannot_reach_langfuse_stops_the_feed(caplog: pytest.LogCaptureFixture) -> None:
     client = FakeClient(fail=True)
-    feed = LiveFeed(client, "run-1")  # ty: ignore[invalid-argument-type]
+    feed = LiveFeed(client, PROJECT, "run-1", "run-1")  # ty: ignore[invalid-argument-type]
     feed.judge_calls(key="t1", attempt=0, calls=[FallbackCall(model="judge-a", attempt=1, latency_ms=1)])
     feed.run_finished()
     assert sum("live feed stopped" in r.message for r in caplog.records) == 1

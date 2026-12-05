@@ -6,6 +6,15 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Each trial attempt is a readable Langfuse trace of its own in the run's session: the task's prompt in, the agent's
+  answers out, the verdict, reason and every check as scores, and `area:`, `task:` and `verdict:` tags. Each result
+  row's `trace_url` links it, and `parallax run` prints the session's page when it starts.
+- Every trace a run writes is tagged `parallax-run:<run id>`.
+- `Trial` carries the trial's `trace_id` and `session_id` before the harness starts, and a harness can report the
+  agent's own traces through the `TrialTraceLinks` hook (`trace_links` on the row).
+
 ## [2.0.0.dev68] - 2026-12-04
 
 ### Fixed

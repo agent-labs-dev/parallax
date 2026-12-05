@@ -362,7 +362,9 @@ async def check_async(tasks: Sequence[Task], isolation: Isolation) -> ControlsRe
         async with services(isolation, None, False, f"check-{out.name[-8:].lower()}") as svc:
             plans = {name: control_plan(name) for name in CONTROL_HARNESSES}
             panel, config = judge_setup(())
-            session = Session(svc, out, panel, config)
+            session = Session(
+                svc, out, panel, config, trace_session=out.name
+            )  # never traced: controls are not uploaded
             gate = asyncio.Semaphore(CHECK_CONCURRENCY)
 
             async def one(task: Task) -> TaskControls:

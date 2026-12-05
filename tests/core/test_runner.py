@@ -190,7 +190,9 @@ async def test_budget_admission_refuses_unpriced_model_before_reserve(
             "model_price_known",
             lambda requested, url, seen=seen: seen.append((requested, url)) or False,
         )
-        session = runner.Session(SimpleNamespace(isolation=Isolation.HOST), tmp_path, None, None, budget=Budget())
+        session = runner.Session(
+            SimpleNamespace(isolation=Isolation.HOST), tmp_path, None, None, budget=Budget(), trace_session="s"
+        )
         result = await session.trial(plan)
         assert seen == [(wire_model, "https://actual-upstream.test/v1")]
         assert "no known price" in (result.result.invalid_reason or "")
@@ -227,7 +229,7 @@ async def test_trial_registration_uses_manifest_wire_model_name(tmp_path: Path, 
         egress_env=lambda _task, _isolation: {},
     )
     execution = object.__new__(runner.TrialExecution)
-    execution.s = SimpleNamespace(svc=svc, budget=SimpleNamespace(reservation=0.1))
+    execution.s = SimpleNamespace(svc=svc, budget=SimpleNamespace(reservation=0.1), trace_session="s")
     execution.plan = plan
     execution.task = task
     execution.task_container = None

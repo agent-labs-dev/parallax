@@ -119,7 +119,7 @@ from parallax.models import (
     WorldPatch,
     fingerprint,
 )
-from parallax.protocols import Harness, TrialCosts, TrialDetails, TrialTiming
+from parallax.protocols import Harness, TrialCosts, TrialDetails, TrialTiming, TrialTraceLinks
 from parallax.semantic import grade_checks, policy_identity, record_grade
 from parallax.task import (
     DATE_PLACEHOLDER,
@@ -135,7 +135,7 @@ from parallax.task import (
 if TYPE_CHECKING:
     from parallax.tau2_runtime import Tau2BridgeRuntime, Tau2ToolLog
 
-from parallax.track.live import LiveFeed
+from parallax.track.live import LiveFeed, trial_ids
 from parallax.track.live import label as live_label
 from parallax.track.rows import is_validity_control
 from parallax.world.client import ControlClient, ControlError, admin_register
@@ -792,6 +792,7 @@ class Transcript:
     timing: Timing | None = None  # reported by the harness (`protocols.TrialTiming`)
     costs: dict[str, float | None] = field(default_factory=dict)  # reported by the harness (`protocols.TrialCosts`)
     details: JsonObject = field(default_factory=dict)  # reported by the harness (`protocols.TrialDetails`)
+    trace_links: list[str] = field(default_factory=list)  # reported by the harness (`protocols.TrialTraceLinks`)
 
     @property
     def interrupted(self) -> bool:
@@ -937,9 +938,13 @@ class Session:
         budget: CampaignBudget | None = None,
         videos: Path | None = None,
         run_id: str | None = None,
+        *,
+        trace_session: str,
     ) -> None:
+        """`trace_session`: the run's Langfuse session (`live_session`), from which each trial's trace id derives."""
         self.svc = svc
         self.run_dir = run_dir
+        self.trace_session = trace_session
         self.run_id = run_id or uuid.uuid4().hex  # labels every task container this run starts
         self.videos = videos
         self.panel = panel
@@ -1065,6 +1070,7 @@ def result_row(
             "timing_basis": timing.basis if timing is not None else None,
             "timing_breakdown": timing.breakdown if timing is not None else {},
             "cost_by_component": {k: v for k, v in components.items() if v is not None}, "details": reported.details if reported is not None else {},
+            "trace_links": reported.trace_links if reported is not None else (),
             "judge_identity": judge_identity,
         }
     )  # fmt: skip
@@ -1382,6 +1388,8 @@ class TrialExecution:
                     self.t.timing = harness.trial_timing()
                 if isinstance(harness, TrialCosts):
                     self.t.costs = dict(harness.trial_costs())
+                if isinstance(harness, TrialTraceLinks):
+                    self.t.trace_links = list(harness.trial_trace_links())
                 if isinstance(harness, TrialDetails):
                     self.t.details = {
                         **harness.trial_details(),
@@ -1429,8 +1437,10 @@ class TrialExecution:
                 services=tuple(sorted(mounted_services(self.task))),
             )  # fmt: skip
         seed = self.task.seed
+        trace_id, _root = trial_ids(self.s.trace_session, self.plan.key, self.plan.attempt)
         return Trial(
-            trial_id=self.trial_id(), task_id=self.task.id, model=self.plan.model, mcp=mcp,
+            trial_id=self.trial_id(), task_id=self.task.id, trace_id=trace_id, session_id=self.s.trace_session,
+            model=self.plan.model, mcp=mcp,
             workspace=box.workspace, home=box.home, llm=llm, env=env,
             user=seed.user if seed is not None else None, now=seed.now if seed is not None else datetime.now(UTC),
             requires=self.task.meta.requires, assets=self.assets, desktop_commands=desktop_commands(self.task),
@@ -2222,9 +2232,13 @@ async def run_async(
             budget = CampaignBudget(opts.budget_usd, opts.reserve_usd, journal)
         elif journal.is_file():
             budget = CampaignBudget.from_journal(journal)
-        session = Session(svc, opts.out, panel, judge_config, opts.turn_timeout_s, budget, opts.videos, run_id=run_uuid)
-        session.live = LiveFeed.open(feed_session)
+        session = Session(
+            svc, opts.out, panel, judge_config, opts.turn_timeout_s, budget, opts.videos, run_id=run_uuid,
+            trace_session=feed_session,
+        )  # fmt: skip
+        session.live = LiveFeed.open(feed_session, tracked)
         if session.live is not None:
+            print(f"langfuse session: {session.live.session_url}", file=sys.stderr)
             session.live.run_started(
                 total=len(plans), already_done=len(plans) - len(todo), concurrency=max(1, opts.concurrency),
                 labels=sorted({live_label(p.harness.name, p.model) for p in plans}), kept=sorted({p.key for p in plans} - {p.key for p in todo}),
@@ -2302,10 +2316,13 @@ async def execute_all(
         async with gate:
             if session.live is not None:
                 session.live.trial_started(
-                    key=plan.key, task_id=plan.task.id, label=live_label(plan.harness.name, plan.model),
+                    key=plan.key, task=plan.task, label=live_label(plan.harness.name, plan.model),
                     repeat=plan.repeat, attempt=plan.attempt,
                 )  # fmt: skip
             run = await session.trial(plan)
+        if session.live is not None:
+            trace_id, _root = trial_ids(session.trace_session, plan.key, plan.attempt)
+            run = replace(run, result=run.result.model_copy(update={"trace_url": session.live.trace_url(trace_id)}))
         row = redact(run.result.model_dump_json(), secret_values())
         with results_path.open("a", encoding="utf-8") as fh:
             fh.write(row + "\n")
@@ -2314,7 +2331,9 @@ async def execute_all(
             sent = TrialResult.model_validate_json(row)
             # A transient INVALID with attempts left is run again after the retry wait, so it is not done yet.
             pending = transient_invalid(sent) and retries_left > 0
-            session.live.trial_finished(sent, live_label(sent.harness, sent.model), retry_pending=pending)
+            answers = run.evidence.answers if run.evidence is not None else ()
+            scrubbed = json.loads(redact(json.dumps(answers), secret_values()))
+            session.live.trial_finished(sent, live_label(sent.harness, sent.model), scrubbed, retry_pending=pending)
         finished.append(run)
         if not opts.quiet:
             r = run.result

@@ -4,7 +4,7 @@ The golden file was written by this module against the code before the browser s
 (`PARALLAX_REGEN_GOLDEN=1 uv run pytest tests/core/test_golden_rows.py`). Regenerate it only for a change that
 is meant to alter stored rows, and say so in the pull request. It was regenerated once since, for `Capability.BROWSER`:
 a null control declares every capability, so its `config_hash` (and with it each control row's resume key) moved.
-The projection hash moved again when a tracked run gained its session and a trace per trial; the rows did not.
+The projection hash moved again when every trace gained the `parallax-run:` tag; the rows did not.
 """
 
 from __future__ import annotations
