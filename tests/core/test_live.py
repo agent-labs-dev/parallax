@@ -28,7 +28,7 @@ T0 = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
 class FakeClient:
     def __init__(self, *, fail: bool = False) -> None:
         self.sent: list[tuple[str, dict[str, Any]]] = []
-        self.traces: list[dict[str, str] | None] = []
+        self.contexts: list[dict[str, str] | None] = []
         self.fail = fail
         self.flushed = 0
         self.traces: list[FakeTrace] = []
@@ -37,7 +37,7 @@ class FakeClient:
         if self.fail:
             raise RuntimeError("langfuse down")
         self.sent.append((name, json.loads(metadata[live.PAYLOAD])))
-        self.traces.append(trace_context)
+        self.contexts.append(trace_context)
 
     def flush(self) -> None:
         self.flushed += 1
@@ -161,7 +161,7 @@ async def test_the_runner_sends_each_trial_and_writes_nothing_into_the_run(
     # Each trial's events land in the trial's own trace, the one the upload completes.
     session = RunManifest.model_validate_json((out / "manifest.json").read_text()).live_session
     assert session is not None
-    for (name, payload), trace in zip(client.sent, client.traces, strict=True):
+    for (name, payload), trace in zip(client.sent, client.contexts, strict=True):
         if name == RUN_EVENT:
             assert trace is None
             continue
