@@ -120,11 +120,15 @@ def panel_from_env() -> JudgePanel | None:
     return JudgePanel(models=(DEFAULT_MODEL,)) if judge_key() is not None else None
 
 
+def providers_from_env() -> tuple[str, ...]:
+    return tuple(p.strip() for p in os.environ.get(PROVIDERS_ENV, "").split(",") if p.strip())
+
+
 def config_from_env() -> JudgeConfig:
     api_key = judge_key()
     if api_key is None:
         raise JudgeConfigError(f"a judge panel needs PARALLAX_JUDGE_API_KEY or ${OPENROUTER_KEY_ENV}")
-    providers = tuple(p.strip() for p in os.environ.get(PROVIDERS_ENV, "").split(",") if p.strip())
+    providers = providers_from_env()
     config = JudgeConfig(
         base_url=os.environ.get("PARALLAX_JUDGE_BASE_URL") or OPENROUTER_BASE_URL, api_key=api_key, providers=providers
     )
