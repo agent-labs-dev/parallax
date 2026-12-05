@@ -408,6 +408,18 @@ async def test_a_prompt_too_long_refusal_is_a_known_zero_and_not_retried() -> No
     assert result.cost() == (0.0, 2)
 
 
+async def test_a_retry_that_outgrows_the_fallback_window_is_never_sent() -> None:
+    sent: list[int] = []
+
+    def malformed(request: httpx.Request) -> httpx.Response:
+        sent.append(1)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "x" * 10_000}}]})
+
+    result = await _fallback(malformed, {"text": "x" * 2_498_000})  # fits once; its refused reply tips the retry over
+    assert sent == [1] and len(result.fallback_calls) == 1
+    assert result.decisions["q"].reason.startswith("over the fallback's input budget")
+
+
 def _png(width: int, height: int, salt: bytes = b"") -> str:
     """A data URL whose PNG header declares `width` x `height`; the judge's sizing reads only the header."""
     import base64
