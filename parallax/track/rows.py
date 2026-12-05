@@ -31,7 +31,7 @@ class LoadedRun:
     path: Path
     manifest: RunManifest
     results: tuple[TrialResult, ...]  # the selected attempt of each trial: its key's last row
-    attempts: tuple[TrialResult, ...] = ()  # every physical attempt, in the order they were written
+    attempts: tuple[TrialResult, ...]  # every physical attempt, in the order they were written
 
 
 def load_run(path: Path | str) -> LoadedRun:

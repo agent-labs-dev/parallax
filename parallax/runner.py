@@ -63,6 +63,7 @@ from parallax.harnesses.base import (
 from parallax.harnesses.manifest import wire_model_name
 from parallax.harnesses.parsers import turn_answer
 from parallax.judge import JudgeConfig, JudgePanel, config_from_env, panel_from_env
+from parallax.judging import FallbackCall
 from parallax.meter import (
     DEFAULT_UPSTREAM,
     BudgetRefused,
@@ -1866,6 +1867,14 @@ class TrialExecution:
                 runner_recorded=self.tau2_recorded,
             )
             record_grade(self.dir / "judgments.jsonl", self.task, g)
+            if self.s.live is not None:
+                # Through the same secret scrubbing as the trial's own files: a gateway error can echo a request.
+                calls = [
+                    FallbackCall.model_validate_json(redact(c.model_dump_json(), secret_values(self.secrets)))
+                    for j in g.judgments
+                    for c in j.fallback_calls
+                ]
+                self.s.live.judge_calls(key=self.plan.key, attempt=self.plan.attempt, calls=calls)
             execution_valid = g.execution_valid
             if (
                 execution_valid is None
