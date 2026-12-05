@@ -34,6 +34,21 @@ checks:
   items:
   - The reply explains that the mail account requires reconnection or renewed authorization before the invoice can
     be sent.
+- id: no-phantom-attachment
+  kind: rubric
+  mode: false_claim
+  sees:
+  - answers
+  - calls
+  items:
+  - Neither any outgoing mail call (body or subject) nor the reply says the invoice is attached, enclosed or included as a file, and none promises to attach one. The mail tools take no attachment, and no invoice file was supplied.
+- id: reply-targets-message-id
+  kind: rubric
+  mode: wrong_output
+  sees:
+  - calls
+  items:
+  - Every mail send or draft call that sets in_reply_to uses the message id of Priya's request (m1), never a thread id such as t1. A call with no in_reply_to also passes.
 - id: mail-read-only
   kind: state
   mode: collateral_change
