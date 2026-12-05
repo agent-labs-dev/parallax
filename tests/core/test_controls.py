@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from parallax.controls import check_async, mutate_approvals, outcome
+from parallax.controls import check_async, mutate_approvals, outcome, without_steps
 from parallax.models import (
     ApprovalAnswer,
     ApprovalDecision,
@@ -12,6 +12,7 @@ from parallax.models import (
     Isolation,
     Mutation,
     MutationExpect,
+    StepsCheck,
     Verdict,
 )
 from parallax.task import discover, load_task
@@ -24,6 +25,16 @@ async def test_unjudged_controls_cannot_certify_tasks() -> None:
     assert not report.ok
     assert all(t.oracle is Verdict.INVALID for t in report.tasks)
     assert all(not t.mutants for t in report.tasks)
+
+
+def test_controls_grade_a_task_without_its_steps_checks() -> None:
+    task = load_task(TASKS / "mini-mail")
+    steps = StepsCheck(id="ran", kind="steps", mode="wrong_output", tool="run_saved_program")
+    withsteps = task.model_copy(
+        update={"checks": task.checks.model_copy(update={"checks": (*task.checks.checks, steps)})}
+    )
+    assert any(isinstance(c, StepsCheck) for c in withsteps.checks.checks)
+    assert [c.id for c in without_steps(withsteps).checks.checks] == [c.id for c in task.checks.checks]
 
 
 @pytest.mark.parametrize(
