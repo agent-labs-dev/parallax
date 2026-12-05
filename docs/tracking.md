@@ -13,7 +13,9 @@ describes what is recorded and how runs are compared.
 | a task at a version | a dataset item `<dataset>:<task>@v<version>` in the dataset named by `--dataset` (default `parallax`) |
 | one harness/model row of a run | an experiment named `<start> <harness>/<model> <run id>` |
 | one task in that row (all repeats) | an experiment item, whose trace is named after the task and versioned by the row |
+| one trial (task, repeat, attempt) | a trace of its own named `<task> r<repeat>` in the run's session, carrying the trial's record of the repeat |
 | per-task results | scores: `outcome` (pass, fail, flaky, invalid), `pass_rate`, `partial_credit`, `cost_usd`, `agent_seconds` |
+| per-trial results | trial trace scores: `verdict` (pass, fail, invalid and the other verdicts), `partial_credit`, `cost_usd` |
 | per-row results | experiment scores: `pass_at_1`, `pass_all_repeats` (pass^k), `partial_credit`, `cost_per_task_usd`, `agent_p50_seconds`, `valid_trials`, `invalid_trials` |
 
 Each experiment item's output holds the task's verdicts, the checks that
@@ -22,6 +24,12 @@ the trials, and a record of every repeat. It also carries an **evidence zip**:
 the task's trial directories, every result row including retried attempts, and
 the run's own files. Trace tags (`run:`, `harness:`, `model:`, `area:`) filter
 Langfuse's trace and score views to one run, harness, model or area.
+
+A trial's trace id derives from the run's live session, the trial's key and its
+attempt. The live feed writes each trial's start and finish events into that
+trace while the run is going, and the upload writes the trace's root
+observation and scores, so the session view lists every trial with its verdict
+and the events beneath it.
 
 Experiment metadata records what the run measured: the run id, harness
 versions and config hashes, judge models and a judge policy hash, the Parallax

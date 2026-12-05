@@ -300,6 +300,44 @@ async def test_a_fallback_refusal_says_why_it_failed() -> None:
             await fallback(client, CONFIG, "fallback", {}, {"q": "Q"})
 
 
+async def test_a_host_that_ran_out_of_tokens_is_avoided_and_named() -> None:
+    """A length stop is attributed to its host and reasoning tokens, and the retry is routed off that host."""
+    bodies: list[dict[str, object]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        if len(bodies) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "provider": "LoopHost",
+                    "usage": {"completion_tokens": 32768, "completion_tokens_details": {"reasoning_tokens": 32768}},
+                    "choices": [{"message": {"content": None}, "finish_reason": "length"}],
+                },
+            )
+        return httpx.Response(200, json=_fallback_reply(True))
+
+    openrouter = JudgeConfig(base_url="https://openrouter.ai/api/v1", api_key="test")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        result = await judge_questions(
+            {"text": "x"}, client, openrouter, JudgePanel(models=("fallback",)), {"q": "Requirement"}, policy="test"
+        )
+    assert result.decisions["q"].passed is True
+    assert "LoopHost" not in bodies[0]["provider"]["ignore"]
+    assert "LoopHost" in bodies[1]["provider"]["ignore"]
+    stopped = result.fallback_calls[0]
+    assert (stopped.provider, stopped.reasoning_tokens, stopped.finish_reason) == ("LoopHost", 32768, "length")
+    assert stopped.error is not None and "host LoopHost, reasoning tokens 32768" in stopped.error
+
+
+def test_a_stalled_host_leaves_the_pinned_hosts_while_another_remains() -> None:
+    config = JudgeConfig(base_url="https://openrouter.ai/api/v1", api_key="test", providers=("A", "B"))
+    assert config.routing(["A"])["provider"]["only"] == ["B"]
+    assert config.routing(["A", "B"])["provider"]["only"] == ["A", "B"]
+    pinned = JudgeConfig(base_url="https://openrouter.ai/api/v1", api_key="test", providers=("deepinfra", "fireworks"))
+    assert pinned.routing(["DeepInfra"])["provider"]["only"] == ["fireworks"]  # a reply names the host for display
+
+
 async def test_a_malformed_fallback_reply_is_sent_back_with_why() -> None:
     """2026-11-16: hosts that ignore `response_format` answered `{"answers": [...]}` and `items[].answer`; the retry
     shows the model its reply and the validation error instead of asking the same question blind."""

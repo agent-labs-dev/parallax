@@ -36,6 +36,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.id_generator import IdGenerator, RandomIdGenerator
 from pydantic import ValidationError
 
+from parallax.models import Verdict
 from parallax.track.compare import VERIFIED, RunRecord, TaskRecord
 from parallax.track.projection import (
     ItemInput,
@@ -46,6 +47,7 @@ from parallax.track.projection import (
     Score,
     TraceSpec,
     TrackedRun,
+    TrialSpec,
 )
 
 logger = logging.getLogger(__name__)
@@ -173,7 +175,7 @@ def connect(*, write: bool) -> tuple[Langfuse, Project]:
 # push
 # ---------------------------------------------------------------------------
 
-_CATEGORICAL = {"outcome": [o.value for o in Outcome]}
+_CATEGORICAL = {"outcome": [o.value for o in Outcome], "verdict": [v.value for v in Verdict]}
 _BOUNDED = {"pass_rate", "partial_credit", "pass_at_1", "pass_all_repeats"}
 
 
@@ -336,8 +338,37 @@ def _push_run(
             )
             for score in trace.scores:
                 _score(client, score, configs, tracked.created_at, trace_id=span.trace_id, observation_id=span.id)
+    for trial in run.trials:
+        _push_trial(client, tracked, trial, configs)
     for score in run.scores:
         _score(client, score, configs, tracked.created_at, dataset_run_id=experiment_id)
+
+
+def _push_trial(client: Langfuse, tracked: TrackedRun, trial: TrialSpec, configs: dict[str, str]) -> None:
+    """One trial's own trace in the run's session: a root observation on the ids the live feed already wrote under.
+
+    Not an experiment item and not verified: the item's evidence zip is the record, and this trace is its view per
+    trial, where the live feed's events (and a harness's own spans) nest beneath the root.
+    """
+    with (
+        IDS.fixed(trial.trace_id, trial.span_id),
+        propagate_attributes(
+            session_id=tracked.session,
+            trace_name=trial.name,
+            version=trial.version,
+            tags=list(trial.tags),
+            environment=EXPERIMENT_ENVIRONMENT,
+            metadata=trial.metadata,
+        ),
+        client.start_as_current_observation(
+            name=trial.name,
+            as_type="evaluator",
+            input=trial.input.model_dump(mode="json"),
+            output=trial.output.model_dump(mode="json"),
+        ) as span,
+    ):
+        for score in trial.scores:
+            _score(client, score, configs, tracked.created_at, trace_id=span.trace_id, observation_id=span.id)
 
 
 def push(
@@ -345,7 +376,11 @@ def push(
 ) -> tuple[tuple[str, str, str], ...]:
     """Write every row of the run and return each experiment's (name, id, page); safe to repeat, since each write
     lands on the same ids."""
-    all_scores = [s for run in tracked.runs for s in (*run.scores, *(s for t in run.traces for s in t.scores))]
+    all_scores = [
+        s
+        for run in tracked.runs
+        for s in (*run.scores, *(s for t in run.traces for s in t.scores), *(s for t in run.trials for s in t.scores))
+    ]
     configs = _score_configs(client, all_scores)
     _write_items(client, tracked.dataset, tracked.items)
     dataset = client.get_dataset(tracked.dataset)
