@@ -6,6 +6,10 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The semantic judge no longer refuses evidence over 256 KiB. The only size limit is the pinned model's documented window, which a request over it is never sent past.
+
 ## [2.0.0.dev69] - 2026-12-05
 
 ### Added

@@ -275,6 +275,10 @@ async def fallback(
         {"role": "user", "content": user},
     ]
     for attempt in range(1, FALLBACK_ATTEMPTS + 1):
+        if attempt > 1:  # a retry carries its refused reply and the correction, which can tip the request over
+            retry = FALLBACK_INSTRUCTIONS + content + "".join(str(m["content"]) for m in messages[2:])
+            if (over := fallback_over_budget(model, retry, image_tokens)) is not None:
+                raise FallbackError(over, tuple(calls))
         started = time.monotonic()
         usage: _Usage | None = None
         generation_id: str | None = None

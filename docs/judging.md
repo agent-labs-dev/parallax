@@ -28,8 +28,8 @@ limit is not sent, never downscaled or dropped, and the reason is recorded.
 Missing configuration, disagreement or unavailable evidence leaves the check
 ungraded and the trial INVALID. No skipped judge can create a pass.
 
-Evidence is never silently truncated to obtain a score. The current grading
-budget is 256 KiB; oversized evidence, binary files and symlink snapshots need
+Evidence is never silently truncated to obtain a score. The only size limit is
+the pinned model's documented window; binary files and symlink snapshots need
 a supported evidence representation before grading. This is an execution limit,
 not a judgement about the agent. Same-family judge use remains visible.
 
