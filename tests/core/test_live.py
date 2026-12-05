@@ -503,7 +503,7 @@ def test_each_judge_call_is_a_generation_naming_its_host_and_why_it_stopped() ->
     assert {k: first["metadata"][k] for k in ("judge_attempt", "provider", "finish_reason", "reasoning_tokens")} == {
         "judge_attempt": 1, "provider": "LoopHost", "finish_reason": "length", "reasoning_tokens": 32768
     }  # fmt: skip
-    assert first["usage_details"] == {"input": 1000, "output": 32768, "reasoning": 32768}
+    assert first["usage_details"] == {"input": 1000, "output": 32768}
     assert first["cost_details"] == {"total": 0.01}
     # An answered call carries no error level, and unknown usage is left out rather than sent as zero.
     assert (second["level"], second["usage_details"], second["cost_details"]) == (None, {}, None)

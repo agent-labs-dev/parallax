@@ -167,11 +167,9 @@ class LiveFeed:
                 self.client.start_as_current_observation(name=JUDGE_TRACE, as_type="span", metadata=trial) as trace,
             ):
                 for call in calls:
-                    usage = {
-                        "input": call.input_tokens,
-                        "output": call.output_tokens,
-                        "reasoning": call.reasoning_tokens,
-                    }
+                    # Langfuse sums usage buckets into the total, so they must not overlap: the output count already
+                    # holds the reasoning tokens, which stay in the metadata.
+                    usage = {"input": call.input_tokens, "output": call.output_tokens}
                     trace.start_observation(
                         name=f"{JUDGE_TRACE} {call.model} #{call.attempt}",
                         as_type="generation",
