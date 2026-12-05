@@ -141,8 +141,7 @@ def evidence_state(task: Task, ev: Evidence, product: JsonObject | None = None) 
     if ev.world.internal_error or any(c.error is CallError.INTERNAL for c in ev.world.calls):
         raise MissingEvidence("world execution failed internally")
     policy = extensions.grading_policy(task)
-    state = world_state(task, ev) if policy is None else policy.evidence(task, ev, product)
-    return state
+    return world_state(task, ev) if policy is None else policy.evidence(task, ev, product)
 
 
 def world_state(task: Task, ev: Evidence) -> dict[str, JsonValue]:
