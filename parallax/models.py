@@ -842,6 +842,10 @@ class Trial(Model):
 
     trial_id: str
     task_id: str
+    # The trial's Langfuse trace id (32 hex) and the run's session id, fixed before the harness starts: a harness that
+    # traces the agent's own turns writes them into this trace, or reports their links (`protocols.TrialTraceLinks`).
+    trace_id: str
+    session_id: str
     model: str | None  # "provider/model"; None only for controls and products
     mcp: McpEndpoint | None  # None for a world-less task: no world is registered and nothing is mounted
     workspace: Path  # /workspace in docker
@@ -1154,6 +1158,10 @@ class TrialResult(Model):
     # The identity of the judging policy that graded the row (`judging.JudgePolicy.identity`); rows graded under
     # different identities never pool (`stats.judge_identity`). None for a policy that declares none.
     judge_identity: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # The trial's own Langfuse trace (`Trial.trace_id`); None when the live feed was off.
+    trace_url: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Traces of the agent's own turns the harness reported (`protocols.TrialTraceLinks`), by URL or trace id.
+    trace_links: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
 
 
 class RunManifest(Model):

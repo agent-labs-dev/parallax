@@ -84,6 +84,8 @@ def make_trial(box: HostBox) -> Trial:
     return Trial(
         trial_id="t1",
         task_id="saas-demo",
+        trace_id="0" * 32,
+        session_id="s",
         model="openai/gpt-5.1",
         mcp=McpEndpoint(url="http://world.test/mcp", stdio=("parallax", "world", "bridge")),
         workspace=box.workspace,

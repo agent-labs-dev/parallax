@@ -94,6 +94,13 @@ class TrialDetails(Protocol):
     def trial_details(self) -> JsonObject: ...
 
 
+@runtime_checkable
+class TrialTraceLinks(Protocol):
+    """Traces of the agent's own turns (URLs or trace ids), linked from the trial's trace (`TrialResult.trace_links`)."""
+
+    def trial_trace_links(self) -> Sequence[str]: ...
+
+
 class WorldState(Protocol):
     """What a Service sees of the world; implemented by world.core.World."""
 

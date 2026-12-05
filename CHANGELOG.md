@@ -6,10 +6,21 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev69] - 2026-12-05
+
 ### Added
 
 - `parallax show RUN --evidence DIR` unpacks each task's uploaded evidence (trajectory, harness log, ledger) from Langfuse, `--task ID` for one task. `parallax run` deletes its local run folder once the upload is verified, so a trial that passes but costs far more than its baseline can now be inspected.
 - A `steps` check grades the tools the agent runs itself (a product's own builtins that never reach the world call log) from the harness's reported steps, with the same `tool`, `count`, `before_turn` and `after_turn` fields as `calls`.
+
+### Changed
+
+- Each trial attempt is a readable Langfuse trace of its own in the run's session: the task's prompt in, the agent's
+  answers out, the verdict, reason and every check as scores, and `area:` and `task:` tags. Each result
+  row's `trace_url` links it, and `parallax run` prints the session's page when it starts.
+- Every trace a run writes is tagged `parallax-run:<run id>`.
+- `Trial` carries the trial's `trace_id` and `session_id` before the harness starts, and a harness can report the
+  agent's own traces through the `TrialTraceLinks` hook (`trace_links` on the row).
 
 ### Fixed
 

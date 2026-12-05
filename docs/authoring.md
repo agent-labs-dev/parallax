@@ -685,7 +685,7 @@ compare rows judged under different identities. A run of world tasks keeps the p
 
 ### Trial hooks
 
-A harness may implement any of three optional protocols in `parallax.protocols`. Each is read once after the trial
+A harness may implement any of four optional protocols in `parallax.protocols`. Each is read once after the trial
 stops, and each fills a row field that is omitted when the harness does not provide it.
 
 | Hook | Row fields |
@@ -693,6 +693,10 @@ stops, and each fills a row field that is omitted when the harness does not prov
 | `trial_timing() -> Timing \| None` | `timing_basis`, `timing_breakdown` |
 | `trial_costs() -> Mapping[str, float \| None]` | `cost_by_component`; `cost_usd` is their sum, unknown if any is None |
 | `trial_details() -> JsonObject` | `details` (secret-free facts, such as a lease's wait) |
+| `trial_trace_links() -> Sequence[str]` | `trace_links`: traces of the agent's own turns (URLs or trace ids), listed in the trial's Langfuse trace |
+
+`Harness.start` receives the trial's Langfuse `trace_id` and `session_id` on `Trial` before the agent runs, so a
+harness that traces the agent can write its turns into the trial's own trace ([tracking](tracking.md#trial-traces)).
 
 ### Attempts, interruptions and budget
 
