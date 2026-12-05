@@ -14,14 +14,16 @@ from parallax.models import (
     AnswerCheck,
     CheckSet,
     Evidence,
+    FailureMode,
     RubricCheck,
     StateDiff,
+    StepsCheck,
     TrajectoryStatus,
     Verdict,
     WorldEvidence,
 )
 from parallax.runner import decide
-from parallax.semantic import grade_checks
+from parallax.semantic import STEPS_SCOPE, grade_checks
 from parallax.task import discover
 
 TASK = discover([Path(__file__).parent / "fixtures" / "tasks"])[0]
@@ -575,3 +577,39 @@ async def test_a_judge_model_is_sent_only_the_sampling_fields_its_hosts_accept()
     result = await _fallback(handle, {"text": "x"}, model="deepseek/deepseek-v4.1-flash-1017")
     assert bodies[0]["temperature"] == 0 and result.fallback_calls[0].error is not None
     assert result.fallback_calls[0].error.startswith("HTTP 404: No endpoints found that can handle")
+
+
+STEPS_CHECK = StepsCheck(id="saved", kind="steps", mode=FailureMode.WRONG_OUTPUT, tool="run_saved_program", count=1)
+
+
+async def test_a_steps_check_is_judged_from_the_harness_steps() -> None:
+    steps = [{"kind": "tool_call", "name": "run_saved_program", "turn": 2, "ok": True}]
+    seen = {}
+
+    def handle(request):
+        body = _sent(request)
+        seen["state"] = body["evidence"]
+        return httpx.Response(200, json=_votes(dict.fromkeys(body["questions"], True), {"prompt_tokens": 10}))
+
+    task = TASK.model_copy(update={"checks": CheckSet(checks=(STEPS_CHECK,))})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        graded = await grade_checks(
+            task, EV, PANEL, CONFIG, None, client=client, execution={"status": "completed", "tool_diagnostics": steps}
+        )
+    assert graded.checks[0].passed is True
+    assert seen["state"]["tool_diagnostics"] == steps
+    assert STEPS_SCOPE in seen["state"]["diagnostic_scope"]
+
+
+def test_a_harness_without_a_tool_trace_supplies_no_tool_diagnostics() -> None:
+    from parallax.runner import NO_TOOL_TRACE, trace_evidence
+
+    assert trace_evidence([], {NO_TOOL_TRACE: True}) == {}
+    assert trace_evidence([], {}) == {"tool_diagnostics": []}
+
+
+async def test_a_steps_check_without_harness_steps_is_missing_evidence() -> None:
+    task = TASK.model_copy(update={"checks": CheckSet(checks=(STEPS_CHECK,))})
+    graded = await grade_checks(task, EV, None, None, None)
+    assert graded.checks[0].passed is None
+    assert graded.checks[0].detail == "harness steps missing"

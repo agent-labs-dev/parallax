@@ -104,6 +104,7 @@ it. Every write uses a fixed id, so retrying never duplicates anything.
 ```sh
 parallax show              # recorded runs, newest first, with pass@1 and pass^k
 parallax show <run-id>     # one run, task by task
+parallax show <run-id> --evidence DIR [--task ID]   # unpack each task's trajectory, logs and ledger
 ```
 
 In Langfuse, each task version is a dataset item and each harness/model row of
