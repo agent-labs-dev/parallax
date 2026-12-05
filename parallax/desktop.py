@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from parallax.models import Desktop
@@ -36,6 +37,7 @@ SPEC = STATE / "spec.json"  # the seeded apps `serve` started, read by `windows`
 WINDOWS = STATE / "windows.json"  # title to id of each seeded window when it first showed
 SESSION_START_TIMEOUT = 120
 WINDOW_TIMEOUT = 60
+SERVICE_TIMEOUT = 30
 
 
 def session_env(kind: str = "x11") -> dict[str, str]:
@@ -67,6 +69,53 @@ def on_screen(env: dict[str, str]) -> dict[str, str]:
     # xwininfo prints a title between quotes without escaping any inside it, so the title runs to the last `": (`.
     named = re.findall(r'^\s*(0x[0-9a-f]+) "(.*)": \(', tree, re.MULTILINE)
     return {title: window for window, title in named if viewable(window, env)}
+
+
+def window_manager_ready(env: dict[str, str]) -> bool:
+    """A window manager that has taken over the screen has published `_NET_SUPPORTING_WM_CHECK` on the root window;
+    an app mapped before that is placed by no one, or by a manager still starting."""
+    done = subprocess.run(
+        ["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"], env=env, capture_output=True, text=True, timeout=5
+    )
+    return done.returncode == 0 and "window id" in done.stdout
+
+
+def name_owned(bus: str, name: str, env: dict[str, str]) -> bool:
+    """Whether `name` has an owner on `bus` (`--session` or an address). Asking never starts the service."""
+    argv = ["dbus-send", bus, "--print-reply=literal", "--dest=org.freedesktop.DBus", "/org/freedesktop/DBus"]
+    done = subprocess.run(
+        [*argv, "org.freedesktop.DBus.NameHasOwner", f"string:{name}"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    return done.returncode == 0 and done.stdout.split() == ["boolean", "true"]
+
+
+def accessibility_bus_ready(env: dict[str, str]) -> bool:
+    """The accessibility bus is up and its registry owns its name: what a GTK app's AT-SPI bridge connects to when it
+    starts. Waiting on the launcher's name first keeps the probe from starting a second launcher by bus activation."""
+    if not name_owned("--session", "org.a11y.Bus", env):
+        return False
+    address = subprocess.run(
+        ["dbus-send", "--session", "--print-reply=literal", "--dest=org.a11y.Bus"]
+        + ["/org/a11y/bus", "org.a11y.Bus.GetAddress"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    return address.returncode == 0 and name_owned(f"--bus={address.stdout.strip()}", "org.a11y.atspi.Registry", env)
+
+
+def wait_until(ready: Callable[[], bool], proc: subprocess.Popen[bytes], gate: str, timeout: float) -> None:
+    """Block until `ready` holds. A process that exited or a deadline that passed names the gate that never opened."""
+    deadline = time.monotonic() + timeout
+    while not ready():
+        if proc.poll() is not None or time.monotonic() >= deadline:
+            raise RuntimeError(f"desktop {gate} gate: not ready")
+        time.sleep(0.1)
 
 
 def missing_windows(spec: Desktop) -> list[str]:
@@ -142,12 +191,15 @@ def serve(spec: Desktop) -> None:
             if children[0].poll() is not None or time.monotonic() >= deadline:
                 raise RuntimeError("desktop display gate: Xvfb did not become ready")
             time.sleep(0.1)
-        for argv in (
-            ["openbox", "--sm-disable"],
-            ["/usr/libexec/at-spi-bus-launcher", "--launch-immediately"],
-            ["/usr/libexec/at-spi2-registryd", "--use-gnome-session=false"],
-        ):
-            children.append(subprocess.Popen(argv, env=env))
+        # Each service starts only once the one it needs answers: an app that maps its window before the window
+        # manager owns the screen, or starts its AT-SPI bridge before the accessibility bus is up, can wait forever.
+        openbox = subprocess.Popen(["openbox", "--sm-disable"], env=env)
+        children.append(openbox)
+        wait_until(lambda: window_manager_ready(env), openbox, "window manager", SERVICE_TIMEOUT)
+        launcher = subprocess.Popen(["/usr/libexec/at-spi-bus-launcher", "--launch-immediately"], env=env)
+        registry = subprocess.Popen(["/usr/libexec/at-spi2-registryd", "--use-gnome-session=false"], env=env)
+        children.extend([launcher, registry])
+        wait_until(lambda: accessibility_bus_ready(env), launcher, "accessibility bus", SERVICE_TIMEOUT)
         apps = [subprocess.Popen(["/usr/bin/python3", app.path], cwd="/workspace", env=env) for app in spec.apps]
         children.extend(apps)
         log(f"started {', '.join(app.path for app in spec.apps)}")

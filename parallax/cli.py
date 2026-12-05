@@ -24,6 +24,8 @@ from parallax.track.projection import DEFAULT_DATASET
 from parallax.track.sink import LANGFUSE_ERRORS, TrackError
 
 if TYPE_CHECKING:
+    from langfuse import Langfuse
+
     from parallax.track.compare import RunRecord
 
 OK, FAILED, USAGE, ENVIRONMENT = 0, 1, 2, 3
@@ -92,7 +94,7 @@ def summary(results: Sequence[TrialResult]) -> str:
 def cmd_run(a: argparse.Namespace) -> int:
     from parallax.provenance import check_caller_keys
     from parallax.runner import INVALID_EXIT_SHARE, RunOptions, default_out, invalid_share, latest_results, run
-    from parallax.track.projection import check_meta
+    from parallax.track.projection import META_VALUE_MAX, check_meta
     from parallax.track.sink import connect
     from parallax.track.upload import SEAL, seal
 
@@ -104,6 +106,8 @@ def cmd_run(a: argparse.Namespace) -> int:
         raise UsageError(
             f"--resume {a.resume}: the run is finished and waiting to upload; use parallax upload --resume"
         )
+    if a.run_id is not None and not 0 < len(a.run_id) <= META_VALUE_MAX:
+        raise UsageError(f"--run-id takes 1 to {META_VALUE_MAX} characters, got {len(a.run_id)}")
     if a.world_port is not None and a.isolation is not Isolation.REMOTE:
         raise UsageError("--world-port pins the world server for a tunnel: it needs --isolation remote")
     tasks = tasks_for(a.select, a.tasks)
@@ -129,6 +133,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         include_xfail=a.include_xfail, selection=" ".join(a.select), provenance_extra=extra,
         pairs=pinned, retry_invalid=a.retry_invalid, turn_timeout_s=a.turn_timeout, retry_wait_s=a.retry_wait,
         budget_usd=a.budget, reserve_usd=a.reserve, budget_journal=a.budget_journal, videos=a.videos,
+        run_id=a.run_id,
     )  # fmt: skip
     run_dir = run(tasks, harnesses, models, opts)
     # Latest row per key: a transient-invalid trial's failed attempt is evidence, not a second trial.
@@ -177,6 +182,10 @@ def cmd_upload(a: argparse.Namespace) -> int:
 def cmd_show(a: argparse.Namespace) -> int:
     from parallax.track.sink import connect, find_runs, list_runs, load_tasks
 
+    if a.evidence is not None and a.run is None:
+        raise UsageError("--evidence needs a RUN: `parallax show RUN --evidence DIR`")
+    if a.task is not None and a.evidence is None:
+        raise UsageError("--task selects what --evidence unpacks: `parallax show RUN --evidence DIR --task ID`")
     client, _ = connect(write=False)
     listing = list_runs(client, a.dataset)
     if a.run is None:
@@ -186,33 +195,71 @@ def cmd_show(a: argparse.Namespace) -> int:
         if note := listing.skipped_note():
             print(note)
         return OK
+    unpacked = 0
     for run in find_runs(listing.runs, a.run):
+        if a.evidence is not None:
+            unpacked += download_evidence(client, run, a.evidence, a.task)
+            continue
         loaded = load_tasks(client, run)
         print(f"{run.name}  ({run.id})")
         for key, task in sorted(loaded.tasks.items()):
             cost = "unknown" if task.cost_usd is None else f"{task.cost_usd:.4f} USD"
             print(f"  {key:40} {' '.join(f'{v:.0f}' for v in task.verdicts) or 'no valid repeat':12} {cost}")
+    if a.evidence is not None and not unpacked:
+        raise TrackError(f"no task {a.task!r} in {a.run}; `parallax show {a.run}` lists them")
     return OK
+
+
+def download_evidence(client: Langfuse, run: RunRecord, out: Path, only: str | None) -> int:
+    """Unpack each task's uploaded evidence zip into `out/<row>/<task>@v<N>/`; `parallax run` deletes its local run
+    folder once Langfuse holds it, so this is the only way back to a trial's trajectory, logs and ledger."""
+    from parallax.track.projection import ItemInput
+    from parallax.track.report import extract_evidence
+    from parallax.track.sink import EVIDENCE, decode, experiment_items, media_bytes
+
+    found = 0
+    for item in experiment_items(client, run.id, "core,io"):
+        task = ItemInput.model_validate(decode(item.input))
+        if only is not None and only != task.task_id:
+            continue
+        output = decode(item.output)
+        content = media_bytes(client, output.get(EVIDENCE) if isinstance(output, dict) else None)
+        if content is None:
+            raise TrackError(f"{run.name}/{task.task_id}: Langfuse holds no evidence zip for this task")
+        dest = out / run.row.replace("|", "-") / f"{task.task_id}@v{task.task_version}"
+        if not dest.resolve().is_relative_to(out.resolve()):
+            raise TrackError(f"{run.name}/{task.task_id}: evidence destination {dest} resolves outside {out}")
+        if dest.exists() and any(dest.iterdir()):
+            raise TrackError(
+                f"{run.name}/{task.task_id}: {dest} already holds evidence; remove it or pass another directory"
+            )
+        extract_evidence(content, dest)
+        print(dest)
+        found += 1
+    return found
 
 
 def cmd_report(a: argparse.Namespace) -> int:
     from parallax.models import Verdict
     from parallax.track.projection import ItemInput, ItemOutput
-    from parallax.track.report import evidence_reasons, render
+    from parallax.track.report import Reasons, evidence_reasons, render
     from parallax.track.sink import EVIDENCE, connect, decode, experiment_items, find_runs, list_runs, media_bytes
 
     client, project = connect(write=False)
     links = pairs(a.link, "--link")
     for run in find_runs(list_runs(client, a.dataset).runs, a.run):
-        items, reasons = [], {}
+        items, reasons = [], Reasons()
         for item in experiment_items(client, run.id, "core,io"):
             output = decode(item.output)
             task, result = ItemInput.model_validate(decode(item.input)), ItemOutput.model_validate(output)
             items.append((task, result))
-            invalid = any(r.verdict is Verdict.INVALID and r.invalid_reason_sha256 for r in result.repeats)
+            quotable = any(
+                r.verdict is Verdict.FAIL or (r.verdict is Verdict.INVALID and r.invalid_reason_sha256)
+                for r in result.repeats
+            )
             evidence = (
                 media_bytes(client, output.get(EVIDENCE))
-                if a.reasons and invalid and isinstance(output, dict)
+                if a.reasons and quotable and isinstance(output, dict)
                 else None
             )
             if evidence is not None:
@@ -394,6 +441,10 @@ def run_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None
         "--videos", type=Path, metavar="DIR",
         help="keep desktop trials' display videos here, outside the run directory an upload deletes",
     )  # fmt: skip
+    p.add_argument(
+        "--run-id", metavar="ID",
+        help="the id compare, show and report select this run by (default: a resumed run's id, else a fresh uuid); reusing another run's id merges the two",
+    )  # fmt: skip
     p.add_argument("--resume", type=Path, metavar="RUN_DIR", help="continue an interrupted run")
     p.add_argument("--concurrency", type=int, default=4)
     p.add_argument("--isolation", type=Isolation, choices=list(Isolation), default=Isolation.DOCKER)
@@ -422,6 +473,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("show", help="recorded runs, newest first, or one run task by task")
     p.add_argument("run", nargs="?", help="run id or experiment name")
     p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--task", help="with --evidence, only this task id")
+    p.add_argument(
+        "--evidence", type=Path, metavar="DIR",
+        help="unpack each task's uploaded evidence (trajectory, logs, ledger) of RUN into DIR instead of listing it",
+    )  # fmt: skip
     add_dataset(p)
     p.set_defaults(func=cmd_show)
 
@@ -429,7 +485,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("run", help="run id or experiment name")
     p.add_argument(
         "--reasons", action="store_true",
-        help="quote invalid trials' reasons from their evidence; they can quote the agent's work, so keep it "
+        help="quote failed checks' details (a judge's reasoning) and invalid trials' reasons from their evidence; they can quote the agent's work, so keep it "
         "to reports only people who may read the evidence see",
     )  # fmt: skip
     p.add_argument("--link", action="append", default=[], metavar="LABEL=URL", help="a link under the report")

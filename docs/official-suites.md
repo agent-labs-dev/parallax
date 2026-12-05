@@ -77,9 +77,9 @@ bounded by `IMAGE_PULL_TIMEOUT_S` at 1800 s, then `docker run -d` on the short t
 its handle to the harness as the typed `Trial.task_container` field (a manifest harness reads
 it as `{task_container}`), and removes it after grading on every path, including a failed start
 and a cancelled trial (the removal is shielded, so a second cancellation cannot strand it). The
-run uuid is a fresh uuid per run, recorded in the run's `manifest.json` as `run_id`, never the
-output basename (which two runs can share); at run start and exit the runner sweeps containers
-carrying only that run's `parallax.run` label, so cleanup cannot remove another run's live
+run uuid is a fresh uuid per run, recorded in the run's `manifest.json` as `run_id` unless
+`--run-id` names the run or a resume keeps the id it already holds, never the output basename (which two runs can share); at run start and
+exit the runner sweeps containers carrying only that run's `parallax.run` label, so cleanup cannot remove another run's live
 container. A harness with `LIVE_CONTAINER` acts inside that container; one without it scores
 NA before the run, never a graded 0.
 
@@ -120,9 +120,8 @@ and the verifier's reward (pass or fail), not invalidated.
 
 The grader uses only the handle parallax recorded, never a harness-reported name, and a
 harness-reported reward is never trusted. The grader, never the harness, runs the verifier: it re-checks the
-record's `tests_digest` against the pinned `tests/` in its digest-checked cache, restarts the
-owned container (killing every process the agent left, a self-respawning reward writer
-included, while keeping its filesystem), then as root removes `/tests` and `/logs/verifier`
+record's `tests_digest` against the pinned `tests/` in its digest-checked cache, leaves the
+owned container running (the services the agent started stay up, as the tests probe them), then as root removes `/tests` and `/logs/verifier`
 wholesale, copies the pinned tests in, and runs `tests/test.sh` there (directly, as upstream
 Harbor does) with the container's existing network, which follows the task's `[environment]`.
 
@@ -134,12 +133,11 @@ TB2 pin targets) wraps `Verifier.verify()` in `asyncio.wait_for` and raises
 `VerifierTimeoutError` before `verify()` reaches its reward-file read, so no reward written
 before the kill is ever read. `failure_kind=infrastructure`, which leaves the trial unjudged,
 is recorded only when docker itself fails: the daemon is unreachable, the CLI exits 125, or the
-image or container is missing per `docker inspect`. After the container has restarted, any
-in-container failure (a copy that fills the disk, a broken `sh`, a missing or unparsable reward
+image or container is missing per `docker inspect`. Any in-container failure (a copy that fills the disk, a broken `sh`, a missing or unparsable reward
 file) is the agent's and scores as a failure, never a stdout fallback, and the copy and test
 exit codes are recorded in the check detail either way. Residual risk: the agent ran in the
 container and could have altered system Python or site-packages that the pinned tests import,
-the same exposure as upstream Harbor; the pinned tests themselves, once copied in, cannot be
+or left a process rewriting the reward file, the same exposure as upstream Harbor, which does not restart the container; the pinned tests themselves, once copied in, cannot be
 the agent's copies. Task images named by mutable tag are pinned by digest: the importer records
 the registry digest resolved for the pinned set in `PINNED_IMAGE_DIGESTS`, and grading refuses
 a container whose image digest differs.
@@ -163,13 +161,12 @@ their product API and any HTTPS hosts needed to install or run their CLI. Hosts 
 allowlist and non-HTTPS proxy requests are refused. A no-network task requires Docker isolation,
 because that is where the run sidecar and its internal network exist.
 
-After the harness phase, grading restarts the same owned container. Restart preserves its Docker
-network attachment, so the verifier runs under the task's original network policy and cannot
-inherit a wider public network.
+After the harness phase, grading runs in the same owned container without restarting it, so the verifier
+runs under the task's original network policy and cannot inherit a wider public network.
 
 Tests: `tests/core/test_harbor_tasks.py` runs the real verifier in Docker against tiny alpine
-fixtures (pass, fail, missing reward file, forged tests and a self-respawning background reward
-writer, verifier timeout as an agent failure, timeout cleanup) plus a Debian fixture whose
+fixtures (pass, fail, missing reward file, forged tests, a service the agent started surviving
+grading, verifier timeout as an agent failure, timeout cleanup) plus a Debian fixture whose
 `test.sh` runs `apt-get` (skipped without network), pure digest-pinning tests for
 `_image_ref`/`_check_container_image`, a Docker-marked fixture-manifest test (a shell-command
 "agent" solving the tiny task through the TB2 install and `docker exec` path), a Docker-marked

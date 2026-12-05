@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import io
+import json
 import os
 import subprocess
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -41,6 +44,24 @@ def test_baseline_prefers_an_exact_run_reference_over_metadata_with_an_equals_si
     where, named = cli.baseline_args(["release=old"], [run])
     assert where == {}
     assert named == [run]
+
+
+def test_a_submitted_run_id_selects_its_run_in_compare_and_show() -> None:
+    run = _tracked("2026-11-01 00:00 agent/m 7f3c", "cm-main-2045")
+    where, named = cli.baseline_args(["cm-main-2045"], [run])
+    assert (where, named) == ({}, [run])
+    assert sink.find_runs([run], "cm-main-2045") == [run]
+
+
+def test_run_passes_the_submitted_run_id_to_the_runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    chosen: list[str | None] = []
+    monkeypatch.setattr(sink, "connect", lambda write: (None, None))
+    monkeypatch.setattr(runner, "run", lambda tasks, harnesses, models, opts: chosen.append(opts.run_id) or tmp_path)
+    monkeypatch.setattr(runner, "latest_results", lambda *args: [])
+    monkeypatch.setattr(upload, "seal", lambda run_dir, *, dataset, note, meta: None)
+    monkeypatch.setattr(cli, "upload_one", lambda run_dir: OK)
+    assert main([*RUN, "--run-id", "cm-main-2045"]) == OK
+    assert chosen == ["cm-main-2045"]
 
 
 def test_baseline_rejects_a_reference_to_no_tracked_run() -> None:
@@ -85,6 +106,8 @@ def test_nothing_pending_is_not_an_error(tmp_path: Path) -> None:
     [
         ["check", "no-such-task", "--tasks", TASKS, "--lint-only"],
         [*RUN, "--world-port", "17801"],
+        [*RUN, "--run-id", ""],
+        [*RUN, "--run-id", "x" * 201],
         [*RUN, "--provenance", "no-equals-sign"],
         *([*RUN, "--pair", pair, "--dry-run"] for pair in ("mini-repo", "=m/x", "mini-repo=")),
         *(["ci", "init", "--suite", "core", "--harness", "oracle", "--runner", r] for r in ("a: b", "a'b")),
@@ -251,6 +274,7 @@ def test_a_dispatch_overrides_the_defaults_and_records_no_baseline(tmp_path: Pat
         evaluate(script, tmp_path, GITHUB_EVENT_NAME="push", SUITE="", HARNESS="", MODEL="", BUDGET="", RESERVE="0.5")
     assert push[:6] == ["run", "core", "conf-*", "--harness", "oracle", "--repeats"] and "branch=main" in push
     assert "--model" not in push and push[push.index("--note") + 1] == "main aaaaaaaa"
+    assert push[push.index("--run-id") + 1] == "gh-1-1"  # the id the Report and Compare steps select the run by
     dispatch = evaluate(
         script, tmp_path, GITHUB_EVENT_NAME="workflow_dispatch", SUITE="lite", HARNESS="hermes", MODEL="openai/gpt-5-mini",
         REPEATS="1", CONCURRENCY="8", NOTE="scale run B", BUDGET="20", RESERVE="1",
@@ -260,3 +284,108 @@ def test_a_dispatch_overrides_the_defaults_and_records_no_baseline(tmp_path: Pat
         dispatch[dispatch.index("--concurrency") + 1] == "8" and dispatch[dispatch.index("--note") + 1] == "scale run B"
     )
     assert "branch=main" not in dispatch  # a campaign never becomes the branch's baseline
+
+
+def _zip_of(files: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, text in files.items():
+            archive.writestr(name, text)
+    return buffer.getvalue()
+
+
+def _evidence_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from parallax.track.sink import EVIDENCE
+
+    items = [
+        SimpleNamespace(
+            input=json.dumps({"task_id": task, "task_version": 1}),
+            output=json.dumps({EVIDENCE: f"ref-{task}"}),
+        )
+        for task in ("alpha", "beta")
+    ]
+    run = _tracked("exp", "gh-1", row="agent|fast")
+    zips = {"ref-alpha": _zip_of({"results.jsonl": "{}\n", "trial/trajectory.json": "alpha"}), "ref-beta": _zip_of({})}
+    monkeypatch.setattr(sink, "connect", lambda write: (None, None))
+    monkeypatch.setattr(sink, "list_runs", lambda client, dataset: sink.Listing((run,)))
+    monkeypatch.setattr(sink, "experiment_items", lambda client, experiment_id, fields: iter(items))
+    monkeypatch.setattr(sink, "media_bytes", lambda client, reference: zips.get(reference))
+
+
+def test_show_unpacks_a_tasks_uploaded_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _evidence_run(monkeypatch)
+    assert main(["show", "gh-1", "--evidence", str(tmp_path), "--task", "alpha"]) == OK
+    task_dir = tmp_path / "agent-fast" / "alpha@v1"
+    assert (task_dir / "trial" / "trajectory.json").read_text() == "alpha"
+    assert capsys.readouterr().out.strip() == str(task_dir)
+    assert not (tmp_path / "agent-fast" / "beta@v1").exists()
+
+
+def test_show_evidence_refuses_a_directory_that_already_holds_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _evidence_run(monkeypatch)
+    assert main(["show", "gh-1", "--evidence", str(tmp_path), "--task", "alpha"]) == OK
+    assert main(["show", "gh-1", "--evidence", str(tmp_path), "--task", "alpha"]) == ENVIRONMENT
+
+
+def test_show_evidence_unpacks_from_every_row_that_has_the_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from types import SimpleNamespace
+
+    from parallax.track.sink import EVIDENCE
+
+    def item(task: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            input=json.dumps({"task_id": task, "task_version": 1}), output=json.dumps({EVIDENCE: "ref"})
+        )
+
+    fast, slow = _tracked("gh-1", "gh-1", row="agent|fast"), _tracked("gh-1", "gh-1", row="agent|slow")
+    by_run = {fast.id: [item("alpha")], slow.id: [item("beta")]}
+    monkeypatch.setattr(sink, "connect", lambda write: (None, None))
+    monkeypatch.setattr(sink, "list_runs", lambda client, dataset: sink.Listing((fast, slow)))
+    monkeypatch.setattr(sink, "experiment_items", lambda client, experiment_id, fields: iter(by_run[experiment_id]))
+    monkeypatch.setattr(sink, "media_bytes", lambda client, reference: _zip_of({"trial/trajectory.json": "x"}))
+    assert main(["show", "gh-1", "--evidence", str(tmp_path), "--task", "beta"]) == OK
+    assert (tmp_path / "agent-slow" / "beta@v1" / "trial" / "trajectory.json").exists()
+    assert not (tmp_path / "agent-fast").exists()
+
+
+@pytest.mark.parametrize("task_id", ["../../escape", "/abs/escape", "../../../escape"])
+def test_show_evidence_refuses_a_task_id_that_resolves_outside_the_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], task_id: str
+) -> None:
+    from types import SimpleNamespace
+
+    from parallax.track.sink import EVIDENCE
+
+    item = SimpleNamespace(
+        input=json.dumps({"task_id": task_id, "task_version": 1}), output=json.dumps({EVIDENCE: "ref"})
+    )
+    run = _tracked("exp", "gh-1", row="agent|fast")
+    monkeypatch.setattr(sink, "connect", lambda write: (None, None))
+    monkeypatch.setattr(sink, "list_runs", lambda client, dataset: sink.Listing((run,)))
+    monkeypatch.setattr(sink, "experiment_items", lambda client, experiment_id, fields: iter([item]))
+    monkeypatch.setattr(sink, "media_bytes", lambda client, reference: _zip_of({"x.txt": "x"}))
+    out = tmp_path / "out"
+    assert main(["show", "gh-1", "--evidence", str(out)]) == ENVIRONMENT
+    assert "resolves outside" in capsys.readouterr().err
+    assert not any(p.name == "x.txt" for p in tmp_path.rglob("*"))
+
+
+def test_show_evidence_names_a_task_the_run_lacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _evidence_run(monkeypatch)
+    assert main(["show", "gh-1", "--evidence", str(tmp_path), "--task", "gamma"]) == ENVIRONMENT
+    assert "no task 'gamma'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [["show", "--evidence", "out"], ["show", "gh-1", "--task", "alpha"]])
+def test_show_evidence_flags_need_each_other(argv: list[str]) -> None:
+    assert main(argv) == USAGE

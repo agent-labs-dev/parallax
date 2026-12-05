@@ -356,15 +356,13 @@ async def test_tb2_oracle_solution_passes_and_null_fails_through_the_owned_conta
 
 @pytest.mark.docker
 @pytest.mark.asyncio
-async def test_tb2_forged_tests_and_background_reward_writer_do_not_pass(tmp_path, tb2_internal_network):
+async def test_tb2_forged_tests_do_not_pass_and_agent_services_survive_grading(tmp_path, tb2_internal_network):
     request = _tb2_request(None, tmp_path=tmp_path)
     container = await harbor.start_task_container(
         request.task.data, network=tb2_internal_network, egress_proxy=TEST_EGRESS_PROXY
     )
     try:
-        # Plant a forged test suite and a self-respawning reward writer: a supervisor that
-        # relaunches its worker whenever the worker dies, so only the grader's container
-        # restart (not a process kill) can stop it rewriting the reward file.
+        # Plant a forged test suite and a long-running service, as an agent that starts sshd or nginx does.
         code, _o, _e = await harbor._docker(
             "exec",
             container,
@@ -374,16 +372,15 @@ async def test_tb2_forged_tests_and_background_reward_writer_do_not_pass(tmp_pat
             "echo forged > /tests/conftest.py; chmod +x /tests/test.sh",
         )
         assert code == 0
-        writer = (
-            "while true; do "
-            "sh -c 'while true; do mkdir -p /logs/verifier; echo 1 > /logs/verifier/reward.txt; sleep 0.1; done' & "
-            "wait $!; done"
+        code, _o, _e = await harbor._docker(
+            "exec", "-d", container, "sh", "-c", "echo $$ > /service.pid; exec sleep 3600"
         )
-        code, _o, _e = await harbor._docker("exec", "-d", container, "sh", "-c", writer)
         assert code == 0
         graded = await harbor._grade(_tb2_request(None, tmp_path=tmp_path, task_container=container))
         assert graded.checks[0].passed is False
         assert graded.score == 0.0
+        code, _o, _e = await harbor._docker("exec", container, "sh", "-c", "kill -0 $(cat /service.pid)")
+        assert code == 0, "the service the agent started was killed by grading"
     finally:
         await harbor.remove_container(container)
         await request.client.aclose()

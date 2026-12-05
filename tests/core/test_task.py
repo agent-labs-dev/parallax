@@ -6,7 +6,7 @@ from pathlib import Path
 
 import parallax.task as task_module
 import pytest
-from parallax.models import ApprovalDecision, Area, Capability, Desktop, DesktopApp, Maturity, RunOrigin
+from parallax.models import ApprovalDecision, Area, Capability, Desktop, DesktopApp, Maturity, RunOrigin, StepsCheck
 from parallax.task import (
     SelectError,
     TaskError,
@@ -65,6 +65,16 @@ def test_multi_step_task_resolves_turns_and_patches() -> None:
     assert second.patch is not None
     assert second.patch.insert["mail.messages"][0]["id"] == "m9"
     assert not second.new_session
+
+
+def test_every_step_drops_the_canary_so_identical_steps_match(tmp_path: Path) -> None:
+    root = copy_task(tmp_path, "mini-steps")
+    first = root / "steps" / "turn-01" / "instruction.md"
+    (root / "steps" / "turn-02" / "instruction.md").write_text(first.read_text())
+    one, two = load_task(root).turns
+    assert one.text == two.text
+    assert "canary" not in one.text
+    assert "canary" not in two.text
 
 
 def test_workspace_task_uses_scripted_oracle() -> None:
@@ -242,9 +252,27 @@ def test_lint_reports_planted_problem(tmp_path: Path, rel: str, old: str, new: s
     assert any(expected in p for p in problems), problems
 
 
+def test_lint_rejects_a_task_gated_only_by_steps(tmp_path: Path) -> None:
+    task = load_task(copy_task(tmp_path, "mini-mail"))
+    steps = StepsCheck(id="s", kind="steps", mode="wrong_output", tool="search")
+    only = task.model_copy(update={"checks": task.checks.model_copy(update={"checks": (steps,)})})
+    assert any("other than `steps`" in p for p in lint(only))
+
+
 def test_lint_requires_multi_turn_for_continued_steps(tmp_path: Path) -> None:
     problems = lint_after(tmp_path, "task.toml", '["mcp", "multi_turn"]', '["mcp"]', name="mini-steps")
     assert any("multi_turn" in p for p in problems), problems
+
+
+def test_lint_requires_the_canary_on_every_step(tmp_path: Path) -> None:
+    problems = lint_after(
+        tmp_path,
+        "steps/turn-02/instruction.md",
+        "<!-- canary: 8d7c6b5a-4f3e-4d2c-9b1a-0e9f8d7c6b5a -->",
+        "",
+        name="mini-steps",
+    )
+    assert any(p.startswith("steps/turn-02/instruction.md must end with an HTML comment") for p in problems), problems
 
 
 def test_lint_requires_id_to_match_directory(tmp_path: Path) -> None:

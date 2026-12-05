@@ -90,6 +90,10 @@ Record context with `--note` (the experiment description) and `--meta KEY=VALUE`
 parallax run lite --harness hermes --model openai/gpt-6-sol --meta branch=main --note "new system prompt"
 ```
 
+`--run-id ID` names the run for `show`, `compare` and `report`, so a script that submits a run can
+select it by the id it chose; without it a run gets a fresh uuid, and a resume keeps the id of the
+run it continues. Choose a unique id: runs that share one are read as one run.
+
 **Interrupted runs.** `parallax run ... --resume runs/<dir>` finishes the
 trials of a run that stopped part way. If the run finished but the upload
 failed, the run stays under `runs/` and `parallax upload --resume` completes
@@ -100,6 +104,7 @@ it. Every write uses a fixed id, so retrying never duplicates anything.
 ```sh
 parallax show              # recorded runs, newest first, with pass@1 and pass^k
 parallax show <run-id>     # one run, task by task
+parallax show <run-id> --evidence DIR [--task ID]   # unpack each task's trajectory, logs and ledger
 ```
 
 In Langfuse, each task version is a dataset item and each harness/model row of
