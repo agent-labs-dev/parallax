@@ -8,6 +8,10 @@ experiment item per (row, task), holding every repeat.
 
 The item output is the queryable summary: verdicts, failed checks, timing, usage and cost per
 repeat. Everything else the trials wrote travels beside it as the item's evidence zip.
+
+Each trial (task, repeat, attempt) also gets a trace of its own in the run's session, carrying its
+verdict and scores. Its id derives from the session, the trial's key and its attempt, so the live
+feed writes into the same trace while the trial runs and the upload completes it afterwards.
 """
 
 from __future__ import annotations
@@ -139,6 +143,21 @@ class TraceSpec:
 
 
 @dataclass(frozen=True)
+class TrialSpec:
+    """One trial's own trace: the trace id and root observation id `trial_ids` derives for it."""
+
+    trace_id: str
+    span_id: str
+    name: str
+    tags: tuple[str, ...]
+    version: str
+    input: ItemInput
+    output: RepeatDetail
+    metadata: dict[str, str]  # trace metadata, which Langfuse takes as strings
+    scores: tuple[Score, ...]
+
+
+@dataclass(frozen=True)
 class RunSpec:
     name: str
     row: str
@@ -148,12 +167,14 @@ class RunSpec:
     metadata: dict[str, object]
     scores: tuple[Score, ...]
     traces: tuple[TraceSpec, ...]
+    trials: tuple[TrialSpec, ...]
 
 
 @dataclass(frozen=True)
 class TrackedRun:
     dataset: str
     run_id: str
+    session: str  # the Langfuse session every trial trace and live event of the run belongs to
     created_at: datetime
     items: tuple[ItemSpec, ...]
     runs: tuple[RunSpec, ...]
@@ -162,6 +183,21 @@ class TrackedRun:
 def item_id(dataset: str, task_id: str, task_version: int) -> str:
     """Langfuse item ids are unique per project, so the dataset is part of the id."""
     return f"{dataset}:{task_id}@v{task_version}"
+
+
+def trial_ids(session: str, key: str, attempt: int) -> tuple[str, str]:
+    """The trace and root observation id of one trial attempt, the same for the live feed, the upload and a harness."""
+    digest = hashlib.sha256(f"parallax-trial|{session}|{key}|{attempt}".encode()).hexdigest()
+    return digest[:32], digest[32:48]
+
+
+def trial_name(task_id: str, repeat: int, attempt: int) -> str:
+    return f"{task_id} r{repeat}" + (f" retry {attempt}" if attempt else "")
+
+
+def run_session(manifest: RunManifest) -> str:
+    """The run's live feed session, which a resume keeps; the run id for a run written before live sessions."""
+    return manifest.live_session or manifest.run_id
 
 
 def run_name(manifest: RunManifest, harness: str, model: str | None) -> str:
@@ -212,6 +248,62 @@ def project_items(dataset: str, results: Sequence[TrialResult]) -> tuple[ItemSpe
     return tuple(items.values())
 
 
+def repeat_detail(t: TrialResult) -> RepeatDetail:
+    """One trial as Langfuse holds it: its free-text failure reason only as a hash."""
+    return RepeatDetail(
+        repeat=t.repeat,
+        verdict=t.verdict,
+        score=t.score,
+        cost_usd=t.cost_usd,
+        agent_ms=t.agent_ms,
+        wall_ms=t.wall_ms,
+        invalid_reason=None,
+        invalid_reason_sha256=hashlib.sha256(t.invalid_reason.encode()).hexdigest() if t.invalid_reason else None,
+        flags=sorted(f.value for f in t.flags),
+        task_sha256=t.task_hash,
+        config_hash=t.config_hash,
+        harness_version=t.harness_version,
+        actual_models=t.actual_models,
+        status=t.status,
+        cost_source=t.cost_source,
+        usage=t.usage,
+        checks=tuple(CheckSummary.model_validate(c.model_dump(exclude={"detail"})) for c in t.checks),
+        boot_ms=t.boot_ms,
+        ttft_ms=t.ttft_ms,
+        latency_split=t.latency_split,
+    )
+
+
+def _tags(run_id: str, t: TrialResult) -> tuple[str, ...]:
+    # Tags filter the trace and score views (and dashboards) to a run, harness, model or area.
+    return (f"run:{run_id}", f"harness:{t.harness}", f"model:{t.model or '-'}", f"area:{t.area.value}")
+
+
+def _version(t: TrialResult) -> str:
+    return t.harness if t.model is None else f"{t.harness}/{t.model}"
+
+
+def project_trial(run_id: str, session: str, row: str, t: TrialResult) -> TrialSpec:
+    """One trial attempt's own trace: its verdict, partial credit and cost as scores."""
+    trace_id, span_id = trial_ids(session, t.key, t.attempt)
+    scores = [Score("verdict", t.verdict.value, "CATEGORICAL")]
+    if is_valid(t):
+        scores.append(Score("partial_credit", t.score, "NUMERIC"))
+    if t.cost_usd is not None:
+        scores.append(Score("cost_usd", t.cost_usd, "NUMERIC", t.cost_source.value))
+    return TrialSpec(
+        trace_id=trace_id,
+        span_id=span_id,
+        name=trial_name(t.task_id, t.repeat, t.attempt),
+        tags=_tags(run_id, t),
+        version=_version(t),
+        input=ItemInput(task_id=t.task_id, task_version=t.task_version),
+        output=repeat_detail(t),
+        metadata={"row": row, "task_id": t.task_id, "repeat": str(t.repeat), "attempt": str(t.attempt), "key": t.key},
+        scores=tuple(scores),
+    )
+
+
 def project_trace(dataset: str, run_id: str, trials: Sequence[TrialResult]) -> TraceSpec:
     """One experiment item: the task's verdict per valid repeat, what failed, and each repeat in detail."""
     first = trials[0]
@@ -236,38 +328,13 @@ def project_trace(dataset: str, run_id: str, trials: Sequence[TrialResult]) -> T
         scores.append(Score("cost_usd", cost, "NUMERIC", f"mean per trial, {first.cost_source.value}"))
     if (ms := _mean(agent_ms)) is not None:
         scores.append(Score("agent_seconds", ms / 1000, "NUMERIC", "mean agent time per trial"))
-    repeats = [
-        RepeatDetail(
-            repeat=t.repeat,
-            verdict=t.verdict,
-            score=t.score,
-            cost_usd=t.cost_usd,
-            agent_ms=t.agent_ms,
-            wall_ms=t.wall_ms,
-            invalid_reason=None,
-            invalid_reason_sha256=hashlib.sha256(t.invalid_reason.encode()).hexdigest() if t.invalid_reason else None,
-            flags=sorted(f.value for f in t.flags),
-            task_sha256=t.task_hash,
-            config_hash=t.config_hash,
-            harness_version=t.harness_version,
-            actual_models=t.actual_models,
-            status=t.status,
-            cost_source=t.cost_source,
-            usage=t.usage,
-            checks=tuple(CheckSummary.model_validate(c.model_dump(exclude={"detail"})) for c in t.checks),
-            boot_ms=t.boot_ms,
-            ttft_ms=t.ttft_ms,
-            latency_split=t.latency_split,
-        )
-        for t in sorted(trials, key=lambda t: t.repeat)
-    ]
+    repeats = [repeat_detail(t) for t in sorted(trials, key=lambda t: t.repeat)]
     return TraceSpec(
         item_id=iid,
         name=first.task_id,
         task_id=first.task_id,
-        # Tags filter the trace and score views (and dashboards) to a run, harness, model or area.
-        tags=(f"run:{run_id}", f"harness:{first.harness}", f"model:{first.model or '-'}", f"area:{first.area.value}"),
-        version=first.harness if first.model is None else f"{first.harness}/{first.model}",
+        tags=_tags(run_id, first),
+        version=_version(first),
         input=ItemInput(task_id=first.task_id, task_version=first.task_version),
         output=ItemOutput(
             outcome=outcome,
@@ -327,6 +394,8 @@ def project(
     check_meta(extra or {})
     if not loaded.results:
         raise ValueError(f"{loaded.path}: the run has no results to track")
+    session = run_session(manifest)
+    attempts = group_rows(loaded.attempts)
     runs: list[RunSpec] = []
     for label, trials in group_rows(loaded.results).items():
         first = trials[0]
@@ -370,11 +439,14 @@ def project(
                 },
                 scores=_run_scores(trials, manifest.repeats, manifest.bootstrap_seed),
                 traces=traces,
+                # Every attempt, a retried one included: each is a trial that ran and has its own trace.
+                trials=tuple(project_trial(manifest.run_id, session, label, t) for t in attempts[label]),
             )
         )
     return TrackedRun(
         dataset=dataset,
         run_id=manifest.run_id,
+        session=session,
         created_at=manifest.created_at,
         items=project_items(dataset, loaded.results),
         runs=tuple(runs),
