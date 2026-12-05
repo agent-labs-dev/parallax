@@ -103,8 +103,11 @@ class LiveFeed:
         """The run's session page: every trial's trace, in the order they ran."""
         return self.project.url(f"sessions/{self.run_id}")
 
-    def trace_url(self, trace_id: str) -> str:
-        return self.project.url(f"traces/{trace_id}")
+    def trace_url(self, key: str, attempt: int) -> str | None:
+        """The trial's trace page, or None when the feed never opened its root, so the link would lead nowhere."""
+        if (key, attempt) not in self._roots:
+            return None
+        return self.project.url(f"traces/{self._trial(key, attempt)['trace_id']}")
 
     def _send(
         self,
@@ -245,9 +248,9 @@ class LiveFeed:
                     level="ERROR" if result.verdict is Verdict.INVALID else None,
                     status_message=reason,
                 ).end()
+            trace_id, root_id = trial["trace_id"], trial["parent_span_id"]
             for score in _trial_scores(result):
-                score_id = hashlib.sha256(f"{trial['trace_id']}|{score.name}".encode()).hexdigest()[:32]
-                trace_id, root_id = trial["trace_id"], trial["parent_span_id"]
+                score_id = hashlib.sha256(f"{trace_id}|{score.name}".encode()).hexdigest()[:32]
                 # A text value is a category (the verdict, a check's finding); a number is numeric.
                 match score.value:
                     case str() as category:

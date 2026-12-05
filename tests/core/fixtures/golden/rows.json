@@ -155,7 +155,7 @@
   "policy_identity": "semantic-v9::",
   "r1": {
     "manifest_sha256": "9d14178ccb53aa91dcff4add58ab4b3af5a57a4c76878477409b2852249c2de5",
-    "projection_sha256": "225c1999a9211b02c8b63982edb4229bd85d91a66509727d51d75fcabfa29548",
+    "projection_sha256": "339815c13c5db022c9df5b7eba713d56a1556947556fa2e50ed6dcc76cdb7754",
     "results_sha256": "3ade1544105c2a120a709057808c490062b9012d658c9d8cbb6afa8f64c5b9ce",
     "results_unchanged": true
   }

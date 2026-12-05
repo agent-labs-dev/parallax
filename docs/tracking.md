@@ -22,7 +22,7 @@ Each experiment item's output holds the task's verdicts, the checks that
 failed, cost, timing, harness version and config hash, the models that served
 the trials, and a record of every repeat. It also carries an **evidence zip**:
 the task's trial directories, every result row including retried attempts, and
-the run's own files. Trace tags (`run:`, `harness:`, `model:`, `area:`) filter
+the run's own files. Trace tags (`parallax-run:`, `harness:`, `model:`, `area:`) filter
 Langfuse's trace and score views to one run, harness, model or area.
 
 ## Trial traces

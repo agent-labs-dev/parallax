@@ -2320,9 +2320,8 @@ async def execute_all(
                     repeat=plan.repeat, attempt=plan.attempt,
                 )  # fmt: skip
             run = await session.trial(plan)
-        if session.live is not None:
-            trace_id, _root = trial_ids(session.trace_session, plan.key, plan.attempt)
-            run = replace(run, result=run.result.model_copy(update={"trace_url": session.live.trace_url(trace_id)}))
+        if session.live is not None and (url := session.live.trace_url(plan.key, plan.attempt)) is not None:
+            run = replace(run, result=run.result.model_copy(update={"trace_url": url}))
         row = redact(run.result.model_dump_json(), secret_values())
         with results_path.open("a", encoding="utf-8") as fh:
             fh.write(row + "\n")
@@ -2332,7 +2331,7 @@ async def execute_all(
             # A transient INVALID with attempts left is run again after the retry wait, so it is not done yet.
             pending = transient_invalid(sent) and retries_left > 0
             answers = run.evidence.answers if run.evidence is not None else ()
-            scrubbed = json.loads(redact(json.dumps(answers), secret_values()))
+            scrubbed = [redact(a, secret_values()) for a in answers]
             session.live.trial_finished(sent, live_label(sent.harness, sent.model), scrubbed, retry_pending=pending)
         finished.append(run)
         if not opts.quiet:

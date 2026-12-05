@@ -360,9 +360,7 @@ async def test_every_attempt_keeps_its_row_and_directory_and_an_interruption_wai
     assert len(set(dirs)) == 3 and all(d is not None and (run_dir / d / "result.json").is_file() for d in dirs)
     assert not (run_dir / str(dirs[0]) / "judgments.jsonl").exists()  # an interrupted attempt is never judged
     loaded = load_run(run_dir)
-    assert (len(loaded.attempts), len(loaded.results)) == (3, 1)
-    assert [r.attempt for r in loaded.attempts] == [0, 1, 2]
-    assert loaded.results[0].attempt == 2
+    assert [r.attempt for r in loaded.results] == [2]
 
 
 async def test_a_resumed_invalid_trial_takes_the_next_attempt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

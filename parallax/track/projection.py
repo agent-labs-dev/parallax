@@ -271,7 +271,6 @@ def project_trace(dataset: str, run_id: str, trials: Sequence[TrialResult]) -> T
         task_id=first.task_id,
         # Tags filter the trace and score views (and dashboards) to a run, harness, model or area.
         tags=(
-            f"run:{run_id}",
             f"{RUN_TAG}{run_id}",
             f"harness:{first.harness}",
             f"model:{first.model or '-'}",
