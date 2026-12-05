@@ -16,6 +16,7 @@ from parallax.runner import RunOptions, read_results, run_async
 from parallax.task import discover
 from parallax.track import live
 from parallax.track.live import FINISHED_EVENT, RUN_EVENT, STARTED_EVENT, Event, LiveFeed, progress, runs
+from parallax.track.projection import trial_ids
 
 TASKS = Path(__file__).parent / "fixtures" / "tasks"
 T0 = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
@@ -24,13 +25,15 @@ T0 = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
 class FakeClient:
     def __init__(self, *, fail: bool = False) -> None:
         self.sent: list[tuple[str, dict[str, Any]]] = []
+        self.traces: list[dict[str, str] | None] = []
         self.fail = fail
         self.flushed = 0
 
-    def create_event(self, *, name: str, metadata: dict[str, str]) -> None:
+    def create_event(self, *, trace_context: dict[str, str] | None, name: str, metadata: dict[str, str]) -> None:
         if self.fail:
             raise RuntimeError("langfuse down")
         self.sent.append((name, json.loads(metadata[live.PAYLOAD])))
+        self.traces.append(trace_context)
 
     def flush(self) -> None:
         self.flushed += 1
@@ -130,6 +133,16 @@ async def test_the_runner_sends_each_trial_and_writes_nothing_into_the_run(
     assert all(Verdict(v) for v in sent.values())
     assert client.flushed >= 1
     assert not any("live" in p.name for p in out.rglob("*"))
+    # Each trial's events land in the trial's own trace, the one the upload completes.
+    session = RunManifest.model_validate_json((out / "manifest.json").read_text()).live_session
+    assert session is not None
+    for (name, payload), trace in zip(client.sent, client.traces, strict=True):
+        if name == RUN_EVENT:
+            assert trace is None
+            continue
+        trace_id, span_id = trial_ids(session, payload["key"], payload["attempt"])
+        assert trace == {"trace_id": trace_id, "parent_span_id": span_id}
+        assert payload["trace_id"] == trace_id
 
 
 def test_a_v2_row_reads_back_with_its_payload_parsed_or_as_a_string() -> None:

@@ -2,7 +2,8 @@
 
 The sealed upload (`track.upload`) stays the record of a run; the feed is only for watching one. It writes small
 events under the run's session in their own environment, so they are never experiment items and the upload's
-verification never sees them, and it writes nothing into the run directory, whose files the seal hashes. A feed
+verification never sees them, and it writes nothing into the run directory, whose files the seal hashes. A trial's
+events land in that trial's own trace (`projection.trial_ids`), beneath the root observation the upload writes. A feed
 that cannot reach Langfuse logs and goes quiet: watching a run must never fail it.
 
 `progress` turns the events back into what a person watching wants: how far along, how it is going, and when it
@@ -22,8 +23,10 @@ from typing import Any
 
 import httpx
 from langfuse import Langfuse, propagate_attributes
+from langfuse.types import TraceContext
 
 from parallax.models import TrialResult, Verdict
+from parallax.track.projection import trial_ids, trial_name
 
 logger = logging.getLogger(__name__)
 
@@ -63,12 +66,19 @@ class LiveFeed:
             return None
         return cls(client, run_id)
 
-    def _send(self, name: str, payload: Mapping[str, Any]) -> None:
+    def _send(
+        self, name: str, payload: Mapping[str, Any], *, trial: TraceContext | None = None, trace_name: str | None = None
+    ) -> None:
+        """`trial`: the trial trace the event belongs in, named `trace_name`; without it the event is a trace of its own."""
         if self._failed:
             return
         try:
-            with propagate_attributes(session_id=self.run_id, environment=LIVE_ENVIRONMENT, trace_name=name):
-                self.client.create_event(name=name, metadata={PAYLOAD: json.dumps(payload, default=str)})
+            with propagate_attributes(
+                session_id=self.run_id, environment=LIVE_ENVIRONMENT, trace_name=trace_name or name
+            ):
+                self.client.create_event(
+                    trace_context=trial, name=name, metadata={PAYLOAD: json.dumps(payload, default=str)}
+                )
         except Exception as error:  # noqa: BLE001 - the feed is optional
             self._failed = True
             logger.warning("live feed stopped: %s", error)
@@ -102,14 +112,25 @@ class LiveFeed:
         self._send(RUN_EVENT, {"state": "finished", "at": _now()})
         self.flush()
 
+    def _trial(self, key: str, attempt: int) -> TraceContext:
+        trace_id, span_id = trial_ids(self.run_id, key, attempt)
+        return {"trace_id": trace_id, "parent_span_id": span_id}
+
     def trial_started(self, *, key: str, task_id: str, label: str, repeat: int, attempt: int) -> None:
+        trial = self._trial(key, attempt)
         self._send(
             STARTED_EVENT,
-            {"at": _now(), "key": key, "task": task_id, "label": label, "repeat": repeat, "attempt": attempt},
-        )
+            {
+                "at": _now(), "key": key, "task": task_id, "label": label, "repeat": repeat, "attempt": attempt,
+                "trace_id": trial["trace_id"],
+            },
+            trial=trial,
+            trace_name=trial_name(task_id, repeat, attempt),
+        )  # fmt: skip
 
     def trial_finished(self, result: TrialResult, label: str, *, retry_pending: bool = False) -> None:
         """`retry_pending`: the runner will run this trial again, so it is not done yet."""
+        trial = self._trial(result.key, result.attempt)
         self._send(
             FINISHED_EVENT,
             {
@@ -124,7 +145,10 @@ class LiveFeed:
                 "wall_s": result.wall_ms / 1000 if result.wall_ms is not None else None,
                 "cost_usd": result.cost_usd,
                 "retry_pending": retry_pending,
+                "trace_id": trial["trace_id"],
             },
+            trial=trial,
+            trace_name=trial_name(result.task_id, result.repeat, result.attempt),
         )
 
     def flush(self) -> None:
