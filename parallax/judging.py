@@ -182,6 +182,7 @@ class FallbackCall(Model):
     generation_id: str | None = None
     provider: str | None = None  # the upstream host that served the call, as the gateway reports it
     reasoning_tokens: int | None = None
+    finish_reason: str | None = None  # why the reply ended; `length` is a stop at `FALLBACK_MAX_TOKENS`
     attempt: int
     input_tokens: int | None = None
     output_tokens: int | None = None
@@ -278,6 +279,7 @@ async def fallback(
         usage: _Usage | None = None
         generation_id: str | None = None
         host: str | None = None
+        finish: str | None = None
         response: httpx.Response | None = None
         try:
             response = await client.post(
@@ -304,6 +306,7 @@ async def fallback(
             response.raise_for_status()
             payload = _Completion.model_validate_json(response.content)
             choice = payload.choices[0]
+            finish = choice.finish_reason
             if choice.finish_reason == "length" and host is not None:
                 stalled.append(host)
             if choice.message.content is None:
@@ -331,6 +334,7 @@ async def fallback(
                     generation_id=payload.id,
                     provider=host,
                     reasoning_tokens=_reasoning(usage),
+                    finish_reason=finish,
                     attempt=attempt,
                     input_tokens=usage.prompt_tokens if usage else None,
                     output_tokens=usage.completion_tokens if usage else None,
@@ -361,6 +365,7 @@ async def fallback(
                     generation_id=generation_id or (response.headers.get("x-generation-id") if response else None),
                     provider=host,
                     reasoning_tokens=_reasoning(usage),
+                    finish_reason=finish,
                     attempt=attempt,
                     input_tokens=0 if unbilled else usage.prompt_tokens if usage else None,
                     output_tokens=0 if unbilled else usage.completion_tokens if usage else None,

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+from collections.abc import Generator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -11,6 +13,7 @@ from typing import Any
 
 import pytest
 from parallax import runner
+from parallax.judging import FallbackCall
 from parallax.models import Isolation, RunManifest, Verdict
 from parallax.runner import RunOptions, read_results, run_async
 from parallax.task import discover
@@ -26,6 +29,7 @@ class FakeClient:
         self.sent: list[tuple[str, dict[str, Any]]] = []
         self.fail = fail
         self.flushed = 0
+        self.traces: list[FakeTrace] = []
 
     def create_event(self, *, name: str, metadata: dict[str, str]) -> None:
         if self.fail:
@@ -34,6 +38,27 @@ class FakeClient:
 
     def flush(self) -> None:
         self.flushed += 1
+
+    @contextlib.contextmanager
+    def start_as_current_observation(self, **trace: Any) -> Generator[FakeTrace]:
+        if self.fail:
+            raise RuntimeError("langfuse down")
+        self.traces.append(fake := FakeTrace(trace))
+        yield fake
+
+
+class FakeTrace:
+    def __init__(self, fields: dict[str, Any]) -> None:
+        self.fields = fields
+        self.generations: list[dict[str, Any]] = []
+        self.ended = 0
+
+    def start_observation(self, **generation: Any) -> FakeTrace:
+        self.generations.append(generation)
+        return self
+
+    def end(self) -> None:
+        self.ended += 1
 
 
 def event(name: str, minutes: float, **payload: Any) -> Event:
@@ -441,3 +466,41 @@ def test_a_manifest_written_before_live_sessions_still_loads(tmp_path: Path) -> 
                            repeats=1, judge=(), isolation=Isolation.HOST, selection="", grading_policy="")  # fmt: skip
     old = manifest.model_dump(mode="json")
     assert "live_session" not in old and RunManifest.model_validate(old).live_session is None
+
+
+def test_each_judge_call_is_a_generation_naming_its_host_and_why_it_stopped() -> None:
+    client = FakeClient()
+    feed = LiveFeed(client, "run-1")  # ty: ignore[invalid-argument-type]
+    stopped = FallbackCall(
+        model="judge-a", generation_id="gen-1", provider="LoopHost", reasoning_tokens=32768, finish_reason="length",
+        attempt=1, input_tokens=1000, output_tokens=32768, cost_usd=0.01, latency_ms=90_000,
+        error="no reply: finish_reason length",
+    )  # fmt: skip
+    answered = FallbackCall(model="judge-a", provider="GoodHost", finish_reason="stop", attempt=2, latency_ms=900)
+
+    feed.judge_calls(key="t1", attempt=0, calls=[stopped, answered])
+    feed.judge_calls(key="t2", attempt=0, calls=[])  # nothing judged: no trace
+
+    [trace] = client.traces
+    assert trace.fields["name"] == live.JUDGE_TRACE and trace.fields["metadata"] == {"key": "t1", "attempt": 0}
+    first, second = trace.generations
+    assert (first["as_type"], first["model"], first["level"], first["status_message"]) == (
+        "generation", "judge-a", "ERROR", "no reply: finish_reason length"
+    )  # fmt: skip
+    assert {k: first["metadata"][k] for k in ("judge_attempt", "provider", "finish_reason", "reasoning_tokens")} == {
+        "judge_attempt": 1, "provider": "LoopHost", "finish_reason": "length", "reasoning_tokens": 32768
+    }  # fmt: skip
+    assert first["usage_details"] == {"input": 1000, "output": 32768, "reasoning": 32768}
+    assert first["cost_details"] == {"total": 0.01}
+    # An answered call carries no error level, and unknown usage is left out rather than sent as zero.
+    assert (second["level"], second["usage_details"], second["cost_details"]) == (None, {}, None)
+    assert second["metadata"]["provider"] == "GoodHost"
+    assert trace.ended == 2
+
+
+def test_a_judge_trace_that_cannot_reach_langfuse_stops_the_feed(caplog: pytest.LogCaptureFixture) -> None:
+    client = FakeClient(fail=True)
+    feed = LiveFeed(client, "run-1")  # ty: ignore[invalid-argument-type]
+    feed.judge_calls(key="t1", attempt=0, calls=[FallbackCall(model="judge-a", attempt=1, latency_ms=1)])
+    feed.run_finished()
+    assert sum("live feed stopped" in r.message for r in caplog.records) == 1

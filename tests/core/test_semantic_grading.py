@@ -324,7 +324,7 @@ async def test_a_host_that_ran_out_of_tokens_is_avoided_and_named() -> None:
     assert "LoopHost" not in bodies[0]["provider"]["ignore"]
     assert "LoopHost" in bodies[1]["provider"]["ignore"]
     stopped = result.fallback_calls[0]
-    assert (stopped.provider, stopped.reasoning_tokens) == ("LoopHost", 32768)
+    assert (stopped.provider, stopped.reasoning_tokens, stopped.finish_reason) == ("LoopHost", 32768, "length")
     assert stopped.error is not None and "host LoopHost, reasoning tokens 32768" in stopped.error
 
 
