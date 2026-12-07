@@ -130,6 +130,14 @@ by the same panel.
 
 ## Compare runs
 
+Compare reads from the Langfuse project that recorded the runs. Load
+`LANGFUSE_BASE_URL` (or `LANGFUSE_HOST`) from the project's eval configuration
+and supply that project's `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` through
+your secret store. If your credential profile supplies only the keys, load the
+project settings before running the command through that profile. Set
+`PARALLAX_LANGFUSE_PROJECT` to the project ID or name to verify that the keys
+select the intended project.
+
 ```sh
 parallax compare                                   # the newest run against the previous run of each row
 parallax compare <run-id> --baseline branch=main   # against the newest earlier run with that metadata
