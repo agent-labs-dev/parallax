@@ -327,7 +327,8 @@ def cmd_compare(a: argparse.Namespace) -> int:
     if a.verdict_file is not None:
         counts = {"compared": len(results), "uncompared": uncompared, "regressed": regressed}
         try:
-            a.verdict_file.write_text(json.dumps(counts) + "\n", encoding="utf-8")
+            with a.verdict_file.open("x", encoding="utf-8") as verdict_file:
+                verdict_file.write(json.dumps(counts) + "\n")
         except OSError as exc:
             raise TrackError(f"could not write comparison verdict to {a.verdict_file}: {exc}") from exc
     return FAILED if a.fail_on_regression and (regressed or uncompared or not results) else OK

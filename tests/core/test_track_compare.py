@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from parallax.cli import FAILED, main
+from parallax.cli import ENVIRONMENT, FAILED, main
 from parallax.models import TrialResult
 from parallax.stats import MixedJudgeIdentities
 from parallax.track import sink
@@ -88,7 +88,7 @@ def test_runs_graded_under_different_judging_identities_are_never_compared() -> 
         compare_rows(_tracked(), regraded)
 
 
-def test_compare_verdict_file_distinguishes_an_incompatible_config(
+def test_compare_verdict_file_distinguishes_regression_from_incompatible_config(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -98,14 +98,34 @@ def test_compare_verdict_file_distinguishes_an_incompatible_config(
     candidate = replace(
         _tracked(trial=_alpha({"config_hash": "cfg2"})), id="candidate", name="candidate", scores=scores
     )
+    measured_base = replace(
+        base,
+        id="measured-baseline",
+        metadata={**base.metadata, "row": "alpha|m2", "run_id": "base"},
+        tasks={key: replace(task, verdicts=(1.0,)) for key, task in base.tasks.items()},
+    )
+    base = replace(base, metadata={**base.metadata, "run_id": "base"})
+    measured_candidate = replace(
+        measured_base,
+        id="measured-candidate",
+        name="measured-candidate",
+        metadata={**measured_base.metadata, "run_id": "after"},
+        tasks={key: replace(task, verdicts=(0.0,)) for key, task in measured_base.tasks.items()},
+    )
+    candidate = replace(candidate, metadata={**candidate.metadata, "run_id": "after"})
     monkeypatch.setattr(sink, "connect", lambda *, write: (None, sink.Project("test", "test", "https://example.com")))
-    monkeypatch.setattr(sink, "list_runs", lambda *_: sink.Listing((candidate, base)))
+    monkeypatch.setattr(
+        sink, "list_runs", lambda *_: sink.Listing((candidate, measured_candidate, base, measured_base))
+    )
     monkeypatch.setattr(sink, "load_tasks", lambda _, run: run)
 
     verdict = tmp_path / "verdict.json"
-    assert (
-        main(["compare", "candidate", "--baseline", "baseline", "--fail-on-regression", "--verdict-file", str(verdict)])
-        == FAILED
-    )
-    assert json.loads(verdict.read_text()) == {"compared": 0, "uncompared": 1, "regressed": 0}
+    args = ["compare", "after", "--baseline", "base", "--fail-on-regression", "--verdict-file", str(verdict)]
+    assert main(args) == FAILED
+    expected = {"compared": 1, "uncompared": 1, "regressed": 1}
+    assert json.loads(verdict.read_text()) == expected
     assert f"harness config of {ROW} differs" in capsys.readouterr().out
+
+    assert main(args) == ENVIRONMENT
+    assert json.loads(verdict.read_text()) == expected
+    assert "could not write comparison verdict" in capsys.readouterr().err
