@@ -43,7 +43,6 @@ from parallax.models import (
 )
 
 POLICY_VERSION = "semantic-v9"  # v9: an "unchanged" requirement grades the state only, never whether work was done
-PACK_LIMIT = 256 * 1024
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."
@@ -110,7 +109,6 @@ def _files(root: Path | None) -> dict[str, JsonValue] | None:
     if not root.is_dir():
         raise MissingEvidence(f"workspace snapshot missing: {root}")
     result: dict[str, JsonValue] = {}
-    size = 0
     # A virtual environment the agent made to run a script is tooling, like a git store: its interpreter
     # links and installed packages say nothing of what it did, and would overflow the judge's input.
     venvs = {cfg.parent for cfg in root.rglob("pyvenv.cfg")}
@@ -135,9 +133,6 @@ def _files(root: Path | None) -> dict[str, JsonValue] | None:
                 "binary": {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
             }
             continue
-        size += len(data)
-        if size > PACK_LIMIT:
-            raise MissingEvidence("file evidence exceeds the judge input budget")
         result[path.relative_to(root).as_posix()] = text
     return result
 
@@ -146,10 +141,7 @@ def evidence_state(task: Task, ev: Evidence, product: JsonObject | None = None) 
     if ev.world.internal_error or any(c.error is CallError.INTERNAL for c in ev.world.calls):
         raise MissingEvidence("world execution failed internally")
     policy = extensions.grading_policy(task)
-    state = world_state(task, ev) if policy is None else policy.evidence(task, ev, product)
-    if len(json.dumps(state).encode()) > PACK_LIMIT:
-        raise MissingEvidence("complete evidence exceeds the judge input budget; no truncated grade")
-    return state
+    return world_state(task, ev) if policy is None else policy.evidence(task, ev, product)
 
 
 def world_state(task: Task, ev: Evidence) -> dict[str, JsonValue]:

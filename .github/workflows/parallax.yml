@@ -17,10 +17,8 @@ name: Parallax evals
 
 on:
   # A draft runs nothing; converting a PR to draft cancels its run.
-  # A ready pull request runs only once it carries the `mergepatrol` label (the merge queue's), so
-  # the paid run tests the tree that merges.
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [main]
   # A campaign: each dispatch gets a fresh runner, so every run starts from the same clean machine.
@@ -61,7 +59,7 @@ permissions: {}
 concurrency:
   # A newer push supersedes a pull request's run; each main commit keeps its own run. A dispatched
   # campaign is a group of its own: a push never cancels it, and it never cancels another.
-  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'mergepatrol' && '-label' || '' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -69,7 +67,7 @@ jobs:
     name: evaluate
     if: >-
       vars.PARALLAX_LANGFUSE_PROJECT != '' &&
-      (github.event_name != 'pull_request' || (!github.event.pull_request.draft && !github.event.pull_request.head.repo.fork && contains(github.event.pull_request.labels.*.name, 'mergepatrol') && (github.event.action != 'labeled' || github.event.label.name == 'mergepatrol'))) &&
+      (github.event_name != 'pull_request' || (!github.event.pull_request.draft && !github.event.pull_request.head.repo.fork)) &&
       (github.event_name == 'workflow_dispatch' || (vars.PARALLAX_BUDGET_USD != '' && vars.PARALLAX_RESERVE_USD != ''))
     runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 360 || 90 }}

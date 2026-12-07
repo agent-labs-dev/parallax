@@ -113,19 +113,19 @@ async def test_without_a_panel_every_question_is_undecided_and_nothing_is_sent()
     assert judgment.fallback_calls == () and judgment.cost() == (0.0, 0)
 
 
-async def test_oversize_evidence_abstains_before_any_request() -> None:
-    from parallax.semantic import PACK_LIMIT, grade_checks
+async def test_large_evidence_is_sent_whole() -> None:
+    answer = "x" * (1024 * 1024)  # the judge's own window, not a fixed byte cap, bounds what it reads
 
-    def unexpected(request: httpx.Request) -> httpx.Response:
-        pytest.fail("oversized evidence must not be sent or truncated")
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert _sent(request)["evidence"]["evidence"]["answers"] == [answer]
+        return httpx.Response(200, json=_votes({CHECK.id: True}))
 
     task = TASK.model_copy(update={"checks": CheckSet(checks=(CHECK,))})
-    async with httpx.AsyncClient(transport=httpx.MockTransport(unexpected)) as client:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         graded = await grade_checks(
-            task, EV.model_copy(update={"answers": ("x" * PACK_LIMIT,)}), None, None, None, client=client
+            task, EV.model_copy(update={"answers": (answer,)}), PANEL, CONFIG, None, client=client
         )
-    assert graded.checks[0].passed is None
-    assert "budget" in graded.checks[0].detail
+    assert graded.checks[0].passed is True
 
 
 def test_judge_configuration_changes_resume_identity(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -406,6 +406,18 @@ async def test_a_prompt_too_long_refusal_is_a_known_zero_and_not_retried() -> No
     result = await _fallback(lambda request: httpx.Response(400, content=other), {"text": "x"})
     assert [c.cost_usd for c in result.fallback_calls] == [None, None]
     assert result.cost() == (0.0, 2)
+
+
+async def test_a_retry_that_outgrows_the_fallback_window_is_never_sent() -> None:
+    sent: list[int] = []
+
+    def malformed(request: httpx.Request) -> httpx.Response:
+        sent.append(1)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "x" * 10_000}}]})
+
+    result = await _fallback(malformed, {"text": "x" * 2_498_000})  # fits once; its refused reply tips the retry over
+    assert sent == [1] and len(result.fallback_calls) == 1
+    assert result.decisions["q"].reason.startswith("over the fallback's input budget")
 
 
 def _png(width: int, height: int, salt: bytes = b"") -> str:
