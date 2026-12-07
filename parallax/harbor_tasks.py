@@ -437,6 +437,7 @@ def terminal_bench_tasks(root: Path | None = None) -> Iterable[TaskRecord]:
 
 @dataclass(frozen=True)
 class HarborPackagePin:
+    version: str
     content_sha256: str
     archive_sha256: str
     tree_sha256: str
@@ -444,21 +445,33 @@ class HarborPackagePin:
 
 TB2_CORRECTIONS = {
     "caffe-cifar-10": HarborPackagePin(
+        "2.0.2",
         "7b0045106d7d5af724efe96b610ba64f7893f5c88528401c573c4d47e384e2bf",
         "460e39343ed6a799ad47413579ead65f3c5138e352d3a6b6362724725ba50362",
         "a527503477231a9fe593a3f219b3e9f094e27a155153845bcd650a86d2c95de8",
     ),
     "fix-git": HarborPackagePin(
+        "2.0.1",
         "16948b980df9d96de616a205f5acca1c5d395de83ff4f8ffabcafacb93226f2e",
         "cff8521361d1824ea24efa4019806ed58c1bd53cceb91fd51e1b666c5b99fc80",
         "af96b5d63508ce777931794be9db20812593f4160b90357bdfcf139728900989",
     ),
     "polyglot-c-py": HarborPackagePin(
+        "1.1.1",
         "25570ccacf63f573a252eaa2a9c62ee8b55f5aa228cc803b5beb39dd6d8afeb7",
         "4d7dbfd96f4d781c604c626331afc71f30b304b476c737dd3a387aef33ca2782",
         "8594f4660217ddc3fcda507ecfa75e794132d0e86545836a9f9b189db11f59cd",
     ),
 }
+
+
+def _corrected_policy_identity() -> str:
+    revisions = [
+        TERMINAL_BENCH_COMMIT,
+        *(f"{task}={pin.content_sha256}" for task, pin in sorted(TB2_CORRECTIONS.items())),
+    ]
+    fingerprint = hashlib.sha256("\n".join(revisions).encode()).hexdigest()
+    return f"{TB2_CORRECTED_POLICY}:{fingerprint}"
 
 
 def _matches_corrected_tree(root: Path, expected_digest: str) -> bool:
@@ -490,6 +503,8 @@ def _fetch_corrected_task(client: httpx.Client, cache: Path, task: str, pin: Har
         )
         if manifest["content_hash"] != pin.content_sha256:
             raise HarborTaskError(f"{task}: Harbor returned the wrong package digest")
+        if manifest["version"] != pin.version:
+            raise HarborTaskError(f"{task}: Harbor returned the wrong package version")
         grant = (
             client.get(f"{HARBOR_PACKAGE_API}/versions/{manifest['id']}/archive", headers=headers)
             .raise_for_status()
@@ -898,7 +913,7 @@ def _verifier_revision(task: Task) -> str:
 
 def _grader_identity(task: Task) -> str:
     if task.grading == TB2_CORRECTED_POLICY:
-        return TB2_CORRECTED_POLICY
+        return _corrected_policy_identity()
     return f"{task.grading or TB2_POLICY}:{TERMINAL_BENCH}:verifier-{TERMINAL_BENCH_COMMIT}"
 
 
@@ -1002,7 +1017,7 @@ TB2_CORRECTED_EXTENSION = TaskExtension(
             questions={"upstream": "The pinned upstream verifier decides the task."},
             evidence_form="Terminal-Bench 2 tests/test.sh reward from the pinned task revision",
         ),
-        identity=lambda: TB2_CORRECTED_POLICY,
+        identity=_corrected_policy_identity,
     ),
 )
 

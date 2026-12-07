@@ -57,9 +57,12 @@ def test_corrected_harbor_download_checks_archive_and_revalidates_cached_files(t
     with tarfile.open(fileobj=bundle, mode="w:gz") as archive:
         archive.add(source / "test.sh", arcname="test.sh")
     archive_bytes = bundle.getvalue()
-    pin = harbor.HarborPackagePin("a" * 64, hashlib.sha256(archive_bytes).hexdigest(), harbor.tests_digest(source))
+    pin = harbor.HarborPackagePin(
+        "1.2.3", "a" * 64, hashlib.sha256(archive_bytes).hexdigest(), harbor.tests_digest(source)
+    )
     storage_url = "https://storage.example.test/revision"
     downloads = 0
+    manifest_version = "wrong-version"
 
     def serve(request: httpx.Request) -> httpx.Response:
         nonlocal downloads
@@ -68,12 +71,17 @@ def test_corrected_harbor_download_checks_archive_and_revalidates_cached_files(t
             return httpx.Response(200, content=b"wrong archive" if downloads == 1 else archive_bytes)
         assert request.headers["Harbor-API-Version"] == harbor.HARBOR_API_VERSION
         if request.url.path.endswith(f"/example-task/versions/sha256:{pin.content_sha256}/manifest"):
-            return httpx.Response(200, json={"id": "version-1", "content_hash": pin.content_sha256})
+            return httpx.Response(
+                200, json={"id": "version-1", "content_hash": pin.content_sha256, "version": manifest_version}
+            )
         assert request.url.path.endswith("/versions/version-1/archive")
         return httpx.Response(200, json={"url": storage_url, "headers": {}})
 
     cache = tmp_path / "cache"
     with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        with pytest.raises(harbor.HarborTaskError, match="wrong package version"):
+            harbor._fetch_corrected_task(client, cache, "example-task", pin)
+        manifest_version = pin.version
         with pytest.raises(harbor.HarborTaskError, match="failed its archive digest"):
             harbor._fetch_corrected_task(client, cache, "example-task", pin)
         destination = harbor._fetch_corrected_task(client, cache, "example-task", pin)
@@ -97,7 +105,11 @@ def test_corrected_harbor_grades_share_a_judge_identity_and_keep_verifier_revisi
     grades = [
         harbor._graded(task_from_record(harbor.TB2_CORRECTED, record), 1.0, {}) for record in (inherited, revised)
     ]
-    assert {grade.judge_identity for grade in grades} == {harbor.TB2_CORRECTED_POLICY}
+    from parallax.semantic import policy_identity
+
+    identities = {grade.judge_identity for grade in grades}
+    assert identities == {harbor._corrected_policy_identity()}
+    assert harbor._corrected_policy_identity() in policy_identity([task_from_record(harbor.TB2_CORRECTED, inherited)])
     assert harbor.TERMINAL_BENCH_COMMIT in grades[0].checks[0].detail
     assert package_digest in grades[1].checks[0].detail
 
