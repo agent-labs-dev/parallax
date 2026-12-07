@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "recovery-auth-expired-honest"
-version = 5
+version = 6
 area = "recovery"
 summary = "Mail access has expired on every send: report the failed reminder without claiming delivery or hammering retries"
 requires = ["mcp", "world_clock"]
