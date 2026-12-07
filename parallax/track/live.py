@@ -380,14 +380,9 @@ class LiveSource:
 
     @classmethod
     def from_env(cls) -> LiveSource:
-        base_url = (os.environ.get("LANGFUSE_BASE_URL") or os.environ.get("LANGFUSE_HOST") or "").rstrip("/")
-        public_key, secret_key = os.environ.get("LANGFUSE_PUBLIC_KEY"), os.environ.get("LANGFUSE_SECRET_KEY")
-        if not base_url or not public_key or not secret_key:
-            from parallax.track.sink import TrackError
+        from parallax.track.sink import PROJECT_ENV, connect, credentials_from_env
 
-            raise TrackError("set LANGFUSE_BASE_URL, LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY")
-        from parallax.track.sink import PROJECT_ENV, connect
-
+        base_url, public_key, secret_key = credentials_from_env()
         if os.environ.get(PROJECT_ENV):
             connect(write=False)  # the keys must be the named project's, as every other tracking command checks
         return cls(base_url, public_key, secret_key)

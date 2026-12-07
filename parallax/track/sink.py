@@ -145,14 +145,32 @@ def _client(base_url: str, public_key: str, secret_key: str) -> Langfuse:
     )
 
 
-def connect(*, write: bool) -> tuple[Langfuse, Project]:
-    """A client for the project the SDK variables name; with `write`, only the project PARALLAX_LANGFUSE_PROJECT names."""
+def credentials_from_env() -> tuple[str, str, str]:
+    """The Langfuse server URL and project API keys from the SDK environment."""
     public_key = os.environ.get("LANGFUSE_PUBLIC_KEY")
     secret_key = os.environ.get("LANGFUSE_SECRET_KEY")
     base_url = (os.environ.get("LANGFUSE_BASE_URL") or os.environ.get("LANGFUSE_HOST") or "").rstrip("/")
-    expected = os.environ.get(PROJECT_ENV)
     if not base_url or not public_key or not secret_key:
-        raise TrackError("set LANGFUSE_BASE_URL, LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY")
+        missing = ", ".join(
+            name
+            for name, value in (
+                ("LANGFUSE_BASE_URL (or LANGFUSE_HOST)", base_url),
+                ("LANGFUSE_PUBLIC_KEY", public_key),
+                ("LANGFUSE_SECRET_KEY", secret_key),
+            )
+            if not value
+        )
+        raise TrackError(
+            f"missing Langfuse settings: {missing}. "
+            "Load the server URL from the eval project's configuration and its API keys from your secret store."
+        )
+    return base_url, public_key, secret_key
+
+
+def connect(*, write: bool) -> tuple[Langfuse, Project]:
+    """A client for the project the SDK variables name; with `write`, only the project PARALLAX_LANGFUSE_PROJECT names."""
+    base_url, public_key, secret_key = credentials_from_env()
+    expected = os.environ.get(PROJECT_ENV)
     client = _client(base_url, public_key, secret_key)
     projects = client.api.projects.get().data
     if len(projects) != 1:

@@ -82,6 +82,22 @@ def test_a_run_without_langfuse_stops_before_executing(tmp_path: Path, monkeypat
     assert main([*RUN, "--out", str(tmp_path / "run")]) == ENVIRONMENT
 
 
+def test_compare_with_keys_but_no_server_names_only_the_missing_setting(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("LANGFUSE_BASE_URL", raising=False)
+    monkeypatch.delenv("LANGFUSE_HOST", raising=False)
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "test-public")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "test-secret")
+
+    assert main(["compare", "candidate", "--baseline", "baseline"]) == ENVIRONMENT
+    error = capsys.readouterr().err
+    assert "LANGFUSE_BASE_URL (or LANGFUSE_HOST)" in error
+    assert "project's configuration" in error
+    assert "LANGFUSE_PUBLIC_KEY" not in error
+    assert "LANGFUSE_SECRET_KEY" not in error
+
+
 @pytest.mark.parametrize(("uploaded", "want"), [(OK, FAILED), (ENVIRONMENT, ENVIRONMENT)])
 def test_an_invalid_run_is_sealed_uploaded_and_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, uploaded: int, want: int
