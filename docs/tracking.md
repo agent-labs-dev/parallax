@@ -138,5 +138,11 @@ the row is tied. Under `--fail-on-regression`, a row that could not be compared
 fails the gate too: it has not been shown to be free of regressions. For the
 power a run gives, see [methodology](methodology.md#statistics).
 
+For automation, `--verdict-file PATH` writes JSON with integer counts
+`compared`, `uncompared`, and `regressed`. Regressed rows are included in
+`compared`. Both `uncompared` and `regressed` can be positive in the same
+run. Use a fresh path per invocation and treat a missing file as a reporting
+error. The report text and `--fail-on-regression` exit code stay the same.
+
 Each compared row links to Langfuse's side-by-side view of the two experiments,
 which shows every score and the recorded repeats item by item.

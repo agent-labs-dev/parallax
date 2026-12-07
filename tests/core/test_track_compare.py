@@ -7,13 +7,16 @@ returns it: one string per key, list values JSON-encoded.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from parallax.cli import FAILED, main
 from parallax.models import TrialResult
 from parallax.stats import MixedJudgeIdentities
-from parallax.track.compare import RunRecord, TaskRecord, compare_rows, identity_of
+from parallax.track import sink
+from parallax.track.compare import VERIFIED, RunRecord, TaskRecord, compare_rows, identity_of
 from parallax.track.projection import project
 from parallax.track.rows import LoadedRun, identity_conflicts, load_run
 
@@ -83,3 +86,26 @@ def test_runs_graded_under_different_judging_identities_are_never_compared() -> 
     regraded = _tracked(trial=_alpha({"judge_identity": "browser-evidence-v2:abc"}))
     with pytest.raises(MixedJudgeIdentities, match="different judging identities"):
         compare_rows(_tracked(), regraded)
+
+
+def test_compare_verdict_file_distinguishes_an_incompatible_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    scores = {VERIFIED: 1.0, "valid_trials": 1.0, "invalid_trials": 0.0}
+    base = replace(_tracked(), id="baseline", name="baseline", scores=scores)
+    candidate = replace(
+        _tracked(trial=_alpha({"config_hash": "cfg2"})), id="candidate", name="candidate", scores=scores
+    )
+    monkeypatch.setattr(sink, "connect", lambda *, write: (None, sink.Project("test", "test", "https://example.com")))
+    monkeypatch.setattr(sink, "list_runs", lambda *_: sink.Listing((candidate, base)))
+    monkeypatch.setattr(sink, "load_tasks", lambda _, run: run)
+
+    verdict = tmp_path / "verdict.json"
+    assert (
+        main(["compare", "candidate", "--baseline", "baseline", "--fail-on-regression", "--verdict-file", str(verdict)])
+        == FAILED
+    )
+    assert json.loads(verdict.read_text()) == {"compared": 0, "uncompared": 1, "regressed": 0}
+    assert f"harness config of {ROW} differs" in capsys.readouterr().out
