@@ -461,10 +461,20 @@ TB2_CORRECTIONS = {
 }
 
 
+def _matches_corrected_tree(root: Path, expected_digest: str) -> bool:
+    # Docker copies symlinks as links, whereas the digest reads their targets.
+    return (
+        root.is_dir()
+        and not root.is_symlink()
+        and not any(path.is_symlink() for path in root.rglob("*"))
+        and _manifest_digest(root) == expected_digest
+    )
+
+
 def _fetch_corrected_task(client: httpx.Client, cache: Path, task: str, pin: HarborPackagePin) -> Path:
     destination = cache / f"{task}-{pin.content_sha256}"
-    if destination.is_dir():
-        if _manifest_digest(destination) != pin.tree_sha256:
+    if destination.exists() or destination.is_symlink():
+        if not _matches_corrected_tree(destination, pin.tree_sha256):
             raise HarborTaskError(f"{task}: cached Harbor package failed its tree digest")
         return destination
 
@@ -498,12 +508,12 @@ def _fetch_corrected_task(client: httpx.Client, cache: Path, task: str, pin: Har
         staging.mkdir()
         with tarfile.open(fileobj=io.BytesIO(archive), mode="r:*") as bundle:
             bundle.extractall(staging, filter="data")
-        if _manifest_digest(staging) != pin.tree_sha256:
+        if not _matches_corrected_tree(staging, pin.tree_sha256):
             raise HarborTaskError(f"{task}: Harbor package failed its tree digest")
         try:
             os.rename(staging, destination)
         except OSError:
-            if not destination.is_dir() or _manifest_digest(destination) != pin.tree_sha256:
+            if not _matches_corrected_tree(destination, pin.tree_sha256):
                 raise
     return destination
 
@@ -887,8 +897,9 @@ def _verifier_revision(task: Task) -> str:
 
 
 def _grader_identity(task: Task) -> str:
-    source = TB2_CORRECTED if task.grading == TB2_CORRECTED_POLICY else TERMINAL_BENCH
-    return f"{task.grading or TB2_POLICY}:{source}:verifier-{_verifier_revision(task)}"
+    if task.grading == TB2_CORRECTED_POLICY:
+        return TB2_CORRECTED_POLICY
+    return f"{task.grading or TB2_POLICY}:{TERMINAL_BENCH}:verifier-{TERMINAL_BENCH_COMMIT}"
 
 
 def _graded(task: Task, reward: float, outcome: dict[str, JsonValue]) -> Graded:
