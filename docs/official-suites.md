@@ -69,6 +69,11 @@ per-file SHA-256 manifest (`efcb17d74def636fc67695b6a2bfb4a6b65945c2e52e5e0eff05
 kept in the user cache. Multi-step tasks are rejected by the importer rather than truncated; the
 pinned set is single-step.
 
+Use `terminal-bench-2-corrected` for the same 89 tasks with the corrected Harbor packages for
+`caffe-cifar-10` (2.0.2), `fix-git` (2.0.1), and `polyglot-c-py` (1.1.1). The corrected source
+pins each package revision, archive, and extracted tree, and records the package digest on the
+revised tasks. Use `terminal-bench-2` for comparisons against historical runs on the Git snapshot.
+
 Grading is structured, not answer-text matching. Parallax owns the task container: for each
 trial of a task requiring `live_container`, the runner generates the container name and records
 it on the trial before `docker run` (labelled `parallax.trial=<trial id>` and

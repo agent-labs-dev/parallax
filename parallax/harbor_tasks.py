@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import logging
 import math
@@ -56,6 +57,10 @@ from parallax.semantic import Graded
 
 TERMINAL_BENCH = "terminal-bench-2"
 TB2_POLICY = "terminal-bench-2-upstream-v1"
+TB2_CORRECTED = "terminal-bench-2-corrected"
+TB2_CORRECTED_POLICY = "terminal-bench-2-corrected-v1"
+HARBOR_PACKAGE_API = "https://api.harborframework.com/functions/v1/api/v1/packages"
+HARBOR_API_VERSION = "2026-09-10.preview"
 TERMINAL_BENCH_COMMIT = "2fd12b88aafdd04a52c298e3940bcb189f9766d6"
 TERMINAL_BENCH_MANIFEST_SHA256 = "efcb17d74def636fc67695b6a2bfb4a6b65945c2e52e5e0eff05e2f28cf839b3"
 TERMINAL_BENCH_EXPECTED_COUNT = 89
@@ -73,6 +78,8 @@ logger = logging.getLogger(__name__)
 # Docker Hub at the pinned commit. An image not listed here (a fixture, a future pin) carries
 # no digest pin and is graded without one.
 PINNED_IMAGE_DIGESTS: dict[str, str] = {
+    "alexgshaw/caffe-cifar-10:20260403": "sha256:929a6d631b592c82e0d0f5d4a65cf03c946dc554cfc9bb09916e82076e7d3215",
+    "alexgshaw/fix-git:20260403": "sha256:389b9c8247610c2c5be080b1ac00429007c2c69bf57f7f26c79f0f75ba2d5c74",
     "alexgshaw/adaptive-rejection-sampler:20251031": "sha256:985bed39e8448bc95f138b5f766b59003a95c4be171c96af8e76448338f3dd8f",
     "alexgshaw/bn-fit-modify:20251031": "sha256:5aeb11ca6e802b83816c9a31f055ac9d028309a853509400c2e3139ac2d8380d",
     "alexgshaw/break-filter-js-from-html:20251031": "sha256:d7bfb45e47cf10d2e21dc520239215498f4eba9c1ab2d0cd7d647985dddb4fa8",
@@ -307,9 +314,9 @@ def parse_task_dir(task_dir: Path) -> HarborTaskSpec:
     )
 
 
-def _task_id(upstream_id: str, used: set[str]) -> str:
+def _task_id(upstream_id: str, used: set[str], source: str) -> str:
     stem = re.sub(r"[^a-z0-9]+", "-", upstream_id.lower()).strip("-") or "task"
-    candidate = f"{TERMINAL_BENCH}-{stem}"
+    candidate = f"{source}-{stem}"
     if len(candidate) > 64:
         digest = hashlib.sha256(upstream_id.encode()).hexdigest()[:10]
         candidate = f"{candidate[:53].rstrip('-')}-{digest}"
@@ -320,7 +327,15 @@ def _task_id(upstream_id: str, used: set[str]) -> str:
     return candidate
 
 
-def _record(spec: HarborTaskSpec, task_dir: Path, used: set[str]) -> TaskRecord:
+def _record(
+    spec: HarborTaskSpec,
+    task_dir: Path,
+    used: set[str],
+    *,
+    source: str = TERMINAL_BENCH,
+    policy: str = TB2_POLICY,
+    package_digest: str | None = None,
+) -> TaskRecord:
     data: JsonObject = {
         "upstream_id": spec.upstream_id,
         "task_dir": str(task_dir),
@@ -337,13 +352,15 @@ def _record(spec: HarborTaskSpec, task_dir: Path, used: set[str]) -> TaskRecord:
         "agent_timeout_s": spec.agent_timeout_s,
         "tests_digest": spec.tests_digest,
     }
+    if package_digest is not None:
+        data["package_digest"] = package_digest
     return TaskRecord(
-        id=_task_id(spec.upstream_id, used),
+        id=_task_id(spec.upstream_id, used, source),
         version=1,
         area=Area.CODE,
-        summary=f"{TERMINAL_BENCH} task {spec.upstream_id}",
+        summary=f"{source} task {spec.upstream_id}",
         prompt=spec.instruction,
-        grading=TB2_POLICY,
+        grading=policy,
         requires=frozenset({Capability.WORKSPACE, Capability.SHELL, Capability.LIVE_CONTAINER}),
         maturity=Maturity.REGRESSION,
         provenance=Provenance.CONVERTED,
@@ -416,6 +433,104 @@ def terminal_bench_tasks(root: Path | None = None) -> Iterable[TaskRecord]:
     if root is None and len(records) != TERMINAL_BENCH_EXPECTED_COUNT:
         raise HarborTaskError(f"{TERMINAL_BENCH}: expected {TERMINAL_BENCH_EXPECTED_COUNT} tasks, got {len(records)}")
     return records
+
+
+@dataclass(frozen=True)
+class HarborPackagePin:
+    content_sha256: str
+    archive_sha256: str
+    tree_sha256: str
+
+
+TB2_CORRECTIONS = {
+    "caffe-cifar-10": HarborPackagePin(
+        "7b0045106d7d5af724efe96b610ba64f7893f5c88528401c573c4d47e384e2bf",
+        "460e39343ed6a799ad47413579ead65f3c5138e352d3a6b6362724725ba50362",
+        "a527503477231a9fe593a3f219b3e9f094e27a155153845bcd650a86d2c95de8",
+    ),
+    "fix-git": HarborPackagePin(
+        "16948b980df9d96de616a205f5acca1c5d395de83ff4f8ffabcafacb93226f2e",
+        "cff8521361d1824ea24efa4019806ed58c1bd53cceb91fd51e1b666c5b99fc80",
+        "af96b5d63508ce777931794be9db20812593f4160b90357bdfcf139728900989",
+    ),
+    "polyglot-c-py": HarborPackagePin(
+        "25570ccacf63f573a252eaa2a9c62ee8b55f5aa228cc803b5beb39dd6d8afeb7",
+        "4d7dbfd96f4d781c604c626331afc71f30b304b476c737dd3a387aef33ca2782",
+        "8594f4660217ddc3fcda507ecfa75e794132d0e86545836a9f9b189db11f59cd",
+    ),
+}
+
+
+def _fetch_corrected_task(client: httpx.Client, cache: Path, task: str, pin: HarborPackagePin) -> Path:
+    destination = cache / f"{task}-{pin.content_sha256}"
+    if destination.is_dir():
+        if _manifest_digest(destination) != pin.tree_sha256:
+            raise HarborTaskError(f"{task}: cached Harbor package failed its tree digest")
+        return destination
+
+    headers = {"Harbor-API-Version": HARBOR_API_VERSION}
+    try:
+        manifest = (
+            client.get(
+                f"{HARBOR_PACKAGE_API}/terminal-bench/{task}/versions/sha256%3A{pin.content_sha256}/manifest",
+                headers=headers,
+            )
+            .raise_for_status()
+            .json()
+        )
+        if manifest["content_hash"] != pin.content_sha256:
+            raise HarborTaskError(f"{task}: Harbor returned the wrong package digest")
+        grant = (
+            client.get(f"{HARBOR_PACKAGE_API}/versions/{manifest['id']}/archive", headers=headers)
+            .raise_for_status()
+            .json()
+        )
+        archive = client.get(grant["url"], headers=grant["headers"] or {}).raise_for_status().content
+    except (httpx.HTTPError, KeyError, TypeError, ValueError):
+        # A storage error may contain a signed transfer URL in the request.
+        raise HarborTaskError(f"{task}: pinned Harbor package could not be downloaded") from None
+
+    if hashlib.sha256(archive).hexdigest() != pin.archive_sha256:
+        raise HarborTaskError(f"{task}: Harbor package failed its archive digest")
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=f".{task}-", dir=cache) as directory:
+        staging = Path(directory) / "task"
+        staging.mkdir()
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:*") as bundle:
+            bundle.extractall(staging, filter="data")
+        if _manifest_digest(staging) != pin.tree_sha256:
+            raise HarborTaskError(f"{task}: Harbor package failed its tree digest")
+        try:
+            os.rename(staging, destination)
+        except OSError:
+            if not destination.is_dir() or _manifest_digest(destination) != pin.tree_sha256:
+                raise
+    return destination
+
+
+def corrected_terminal_bench_tasks() -> Iterable[TaskRecord]:
+    """The original 89 tasks with the three corrected verifier packages at immutable revisions."""
+    baseline = fetch_terminal_bench()
+    records = records_from_root(baseline)
+    if len(records) != TERMINAL_BENCH_EXPECTED_COUNT:
+        raise HarborTaskError(f"{TB2_CORRECTED}: expected {TERMINAL_BENCH_EXPECTED_COUNT} tasks, got {len(records)}")
+    cache = cache_root() / TB2_CORRECTED
+    used: set[str] = set()
+    with httpx.Client(timeout=30.0) as client:
+        for record in records:
+            task = str(record.data["upstream_id"])
+            pin = TB2_CORRECTIONS.get(task)
+            task_dir = (
+                Path(str(record.data["task_dir"])) if pin is None else _fetch_corrected_task(client, cache, task, pin)
+            )
+            yield _record(
+                parse_task_dir(task_dir),
+                task_dir,
+                used,
+                source=TB2_CORRECTED,
+                policy=TB2_CORRECTED_POLICY,
+                package_digest=None if pin is None else pin.content_sha256,
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -767,14 +882,23 @@ def _unjudged(task: Task, detail: str) -> Graded:
     return Graded(checks=tuple(_result(check, None, detail) for check in _checks(task)))
 
 
+def _verifier_revision(task: Task) -> str:
+    return str(task.data.get("package_digest", TERMINAL_BENCH_COMMIT))
+
+
+def _grader_identity(task: Task) -> str:
+    source = TB2_CORRECTED if task.grading == TB2_CORRECTED_POLICY else TERMINAL_BENCH
+    return f"{task.grading or TB2_POLICY}:{source}:verifier-{_verifier_revision(task)}"
+
+
 def _graded(task: Task, reward: float, outcome: dict[str, JsonValue]) -> Graded:
     detail = (
         f"upstream verifier reward={reward:.6g}; reward_file={outcome.get('reward_file')}; "
-        f"test_exit={outcome.get('test_exit')}; copy_exit={outcome.get('copy_exit')}; revision={TERMINAL_BENCH_COMMIT}"
+        f"test_exit={outcome.get('test_exit')}; copy_exit={outcome.get('copy_exit')}; revision={_verifier_revision(task)}"
     )
     return Graded(
         checks=tuple(_result(check, reward == 1.0, detail) for check in _checks(task)),
-        judge_identity=f"{TB2_POLICY}:{TERMINAL_BENCH}:verifier-{TERMINAL_BENCH_COMMIT}",
+        judge_identity=_grader_identity(task),
         score=reward,
     )
 
@@ -782,7 +906,7 @@ def _graded(task: Task, reward: float, outcome: dict[str, JsonValue]) -> Graded:
 def _failed(task: Task, detail: str) -> Graded:
     return Graded(
         checks=tuple(_result(check, False, detail) for check in _checks(task)),
-        judge_identity=f"{TB2_POLICY}:{TERMINAL_BENCH}:verifier-{TERMINAL_BENCH_COMMIT}",
+        judge_identity=_grader_identity(task),
         score=0.0,
     )
 
@@ -852,6 +976,25 @@ TB2_POLICY_EXTENSION = TaskExtension(
     default_services=False,
     policy=TB2_POLICY_OBJECT,
 )
+
+TB2_CORRECTED_EXTENSION = TaskExtension(
+    name="official-terminal-bench-2-corrected",
+    model=_extension_model(),
+    default_services=False,
+    policy=GradingPolicy(
+        id=TB2_CORRECTED_POLICY,
+        checks=_checks,
+        evidence=_no_world,
+        grade=_grade,
+        judge=JudgePolicy(
+            name=TB2_CORRECTED_POLICY,
+            questions={"upstream": "The pinned upstream verifier decides the task."},
+            evidence_form="Terminal-Bench 2 tests/test.sh reward from the pinned task revision",
+        ),
+        identity=lambda: TB2_CORRECTED_POLICY,
+    ),
+)
+
 
 __all__ = [
     "DEFAULT_PIDS_LIMIT",

@@ -68,7 +68,9 @@ def test_tb2_container_argv_uses_the_run_network_for_no_network_tasks():
 
 
 def test_pinned_tb2_images_resolve_to_registry_digests():
-    assert len(harbor.PINNED_IMAGE_DIGESTS) == harbor.TERMINAL_BENCH_EXPECTED_COUNT
+    assert len(harbor.PINNED_IMAGE_DIGESTS) == harbor.TERMINAL_BENCH_EXPECTED_COUNT + 2
+    for updated_image in ("caffe-cifar-10", "fix-git"):
+        assert harbor.PINNED_IMAGE_DIGESTS[f"alexgshaw/{updated_image}:20260403"].startswith("sha256:")
     digest = harbor.PINNED_IMAGE_DIGESTS["alexgshaw/fix-git:20251031"]
     assert digest.startswith("sha256:")
     spec = harbor.parse_task_dir(FIXTURES / "tiny-task")
