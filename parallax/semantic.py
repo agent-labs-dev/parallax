@@ -45,7 +45,7 @@ from parallax.models import (
     TrajectoryStatus,
 )
 
-POLICY_VERSION = "semantic-v10"  # v10: state cardinality questions carry the selected row IDs and count
+POLICY_VERSION = "semantic-v11"  # v11: observed counts and a request-specific question ID schema
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."

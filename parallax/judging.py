@@ -237,6 +237,13 @@ def _reasoning(usage: _Usage | None) -> int | None:
     return usage.completion_tokens_details.reasoning_tokens if usage and usage.completion_tokens_details else None
 
 
+def _reply_schema(questions: Mapping[str, str]) -> JsonObject:
+    schema = JudgeReply.model_json_schema()
+    if questions:  # an empty enum is invalid JSON Schema
+        schema["$defs"]["JudgeItem"]["properties"]["q"]["enum"] = sorted(questions)
+    return schema
+
+
 async def fallback(
     client: httpx.AsyncClient,
     config: JudgeConfig,
@@ -274,6 +281,7 @@ async def fallback(
         {"role": "system", "content": FALLBACK_INSTRUCTIONS},
         {"role": "user", "content": user},
     ]
+    reply_schema = _reply_schema(questions)
     for attempt in range(1, FALLBACK_ATTEMPTS + 1):
         if attempt > 1:  # a retry carries its refused reply and the correction, which can tip the request over
             retry = FALLBACK_INSTRUCTIONS + content + "".join(str(m["content"]) for m in messages[2:])
@@ -295,7 +303,7 @@ async def fallback(
                     "max_tokens": FALLBACK_MAX_TOKENS,
                     "response_format": {
                         "type": "json_schema",
-                        "json_schema": {"name": "judgment", "strict": True, "schema": JudgeReply.model_json_schema()},
+                        "json_schema": {"name": "judgment", "strict": True, "schema": reply_schema},
                     },
                     "messages": messages,
                     **config.routing(stalled),
@@ -478,7 +486,7 @@ def identity(policy: JudgePolicy, panel: JudgePanel | None, llm_config: JudgeCon
             "instructions": FALLBACK_INSTRUCTIONS,
             "reply_correction": REPLY_CORRECTION,
             "routing": llm_config.routing(),
-            "reply_schema": JudgeReply.model_json_schema(),
+            "reply_schema": _reply_schema(policy.questions),
             "attempts": FALLBACK_ATTEMPTS,
             "timeout_s": FALLBACK_TIMEOUT_S,
             "context_tokens": {m: FALLBACK_CONTEXT_TOKENS.get(m) for m in panel.models},
