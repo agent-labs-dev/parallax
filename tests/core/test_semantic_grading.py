@@ -581,16 +581,19 @@ async def test_screenshots_reach_the_panel_as_images_once_each() -> None:
     assert "a request" in (images.over_limits(found, capped) or "")
 
 
-async def test_a_grading_policy_grades_its_checks_from_product_state(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("named", [False, True])
+async def test_a_grading_policy_grades_its_checks_from_product_state(
+    monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
     from parallax import extensions
-    from parallax.semantic import grade_checks, policy_identity
+    from parallax.semantic import DIAGNOSTIC_SCOPE, grade_checks, policy_identity
     from pydantic import BaseModel
 
     outcome = RubricCheck(id="renamed", kind="rubric", mode="missing_action", items=("Was the channel renamed?",))
     policy = extensions.GradingPolicy(
         id="product-v1",
         checks=lambda task: (outcome,),
-        evidence=lambda task, ev, product: {"answers": list(ev.answers), "product": product},
+        evidence=lambda task, ev, product: {"product": product, "diagnostic_scope": "Read final state for renames."},
     )
     ext = extensions.TaskExtension("fake", BaseModel, policy=policy)
     monkeypatch.setattr(extensions, "task_extensions", lambda: {"fake": ext})
@@ -601,7 +604,8 @@ async def test_a_grading_policy_grades_its_checks_from_product_state(monkeypatch
         sent.append(body)
         return httpx.Response(200, json=_votes(dict.fromkeys(body["questions"], True)))
 
-    task = TASK.model_copy(update={"checks": CheckSet(checks=(CHECK,)), "extensions": {"fake": {}}})
+    selection = {"grading": policy.id} if named else {"extensions": {"fake": {}}}
+    task = TASK.model_copy(update={"checks": CheckSet(checks=(CHECK,)), **selection})
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         graded = await grade_checks(
             task,
@@ -611,10 +615,14 @@ async def test_a_grading_policy_grades_its_checks_from_product_state(monkeypatch
             None,
             client=client,
             product={"channel": "renamed"},
+            execution={"status": "completed", "tool_diagnostics": []},
         )
     assert [c.id for c in graded.checks] == ["renamed"]
     assert graded.checks[0].passed is True
-    assert sent[0]["evidence"]["product"] == {"channel": "renamed"}
+    validity, quality = (body["evidence"] for body in sent)
+    assert validity["diagnostic_scope"] == "Read final state for renames."
+    assert quality["diagnostic_scope"] == {"policy": validity["diagnostic_scope"], "tool_trace": DIAGNOSTIC_SCOPE}
+    assert validity["product"] == quality["product"] == {"channel": "renamed"}
     assert "product-v1" in policy_identity()
 
 
