@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import contextlib
 import hashlib
 import importlib
 import io
@@ -179,15 +180,18 @@ RECORDED_CALL = {
 
 
 @pytest.fixture
-def judge_calls(monkeypatch) -> list[dict[str, object]]:
-    """The judge calls the bridge meter records; the SDK methods it wraps are restored after the test."""
+def restore_judge_sdk(monkeypatch):
     completions = importlib.import_module("openai.resources.chat.completions")
     base = importlib.import_module("openai._base_client")
     for cls, name in ((completions.Completions, "create"), (completions.AsyncCompletions, "create"),
                       (base.BaseClient, "_build_request")):  # fmt: skip
         monkeypatch.setattr(cls, name, getattr(cls, name))
+
+
+@pytest.fixture
+def judge_calls(restore_judge_sdk) -> list[dict[str, object]]:
     calls: list[dict[str, object]] = []
-    official_bridge._meter(calls)
+    official_bridge._meter(calls, [])
     return calls
 
 
@@ -249,12 +253,92 @@ def test_a_retry_that_fails_before_it_is_sent_is_not_metered_as_an_attempt(monke
     completions = importlib.import_module("openai.resources.chat.completions")
     monkeypatch.setattr(completions.Completions, "create", completions.Completions.create)
     calls: list[dict[str, object]] = []
-    official_bridge._meter(calls)
+    official_bridge._meter(calls, [])
     http = httpx.Client(transport=httpx.MockTransport(lambda _request: httpx.Response(500, json={})))
     client = openai.OpenAI(api_key="test", base_url="https://judge.invalid/v1", http_client=http, max_retries=1)
     with pytest.raises(RuntimeError):
         client.chat.completions.create(model="openai/gpt-6.1-terra", messages=[{"role": "user", "content": "OK"}])
     assert [call["error"] for call in calls] == ["RuntimeError"]
+
+
+@pytest.mark.parametrize(
+    ("host", "status", "message", "terminal"),
+    [
+        ("openrouter.ai", 403, "Key limit exceeded (daily limit)", True),
+        ("openrouter.ai", 403, "Forbidden", False),
+        ("openrouter.ai", 429, "Key limit exceeded (daily limit)", False),
+        ("judge.invalid", 403, "Key limit exceeded (daily limit)", False),
+    ],
+)
+@pytest.mark.parametrize("swallowed", [False, True])
+@pytest.mark.asyncio
+async def test_official_bridge_preserves_judge_rejection(
+    monkeypatch, restore_judge_sdk, tmp_path, host, status, message, terminal, swallowed
+):
+    base_url = f"https://{host}/api/v1"
+    row = {"task_id": "row-1", "confirmed_task": "Complete the task", "website": "https://example.test/start"}
+    task = task_from_record(official.ONLINE_MIND2WEB, official._record(official.MIND2WEB_SPEC, row, 0, set()))
+    page = {"url": "https://example.test/done", "title": "Done", "text": "Finished", "screenshot_png_b64": "iVBORw=="}
+    config = JudgeConfig(base_url=base_url, api_key="test")
+    transport = httpx.MockTransport(
+        lambda _request: httpx.Response(status, json={"error": {"code": status, "message": message}})
+    )
+    with httpx.Client(transport=transport) as http:
+        client = openai.OpenAI(api_key="test", base_url=base_url, http_client=http, max_retries=0)
+
+        def judge(_payload):
+            try:
+                client.chat.completions.create(model="configured/model", messages=[{"role": "user", "content": "OK"}])
+            except openai.APIStatusError:
+                if not swallowed:
+                    raise
+                return {"passed": False, "score": 0.0}
+            pytest.fail("test response must be rejected")
+
+        class Process:
+            returncode = 0
+
+            async def communicate(self, stdin):
+                output, errors = io.StringIO(), io.StringIO()
+                monkeypatch.setattr(sys, "stdin", io.StringIO(stdin.decode()))
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                    try:
+                        official_bridge.main()
+                    except openai.APIStatusError as exc:
+                        errors.write(failure(exc, "test"))
+                        self.returncode = 1
+                return output.getvalue().encode(), errors.getvalue().encode()
+
+        async def start_bridge(*_args, **_kwargs):
+            return Process()
+
+        monkeypatch.setattr(official_bridge, "_root", lambda _payload: None)
+        monkeypatch.setattr(official_bridge, "_judge_mind2web", judge)
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", start_bridge)
+        monkeypatch.setenv("PARALLAX_OFFICIAL_ONLINE_MIND2WEB_ROOT", str(tmp_path))
+        monkeypatch.setenv("PARALLAX_OFFICIAL_ONLINE_MIND2WEB_JUDGE_PYTHON", sys.executable)
+
+        async with httpx.AsyncClient() as async_client:
+            graded = await official._grade(
+                official.MIND2WEB_SPEC,
+                GradeRequest(
+                    task=task,
+                    evidence=None,
+                    answers=("Finished",),
+                    product={"browser": {"final_page": page, "answer": "Finished", "steps": [], "pages": []}},
+                    execution={},
+                    harness_model=None,
+                    panel=JudgePanel(models=("configured/model",)),
+                    judge_config=config,
+                    client=async_client,
+                ),
+            )
+
+    assert config.daily_cap_reason == (f"HTTP {status}: {message}" if terminal else None)
+    assert graded.checks[0].passed is (None if terminal or not swallowed else False)
+    assert graded.unpriced_calls + sum(record.cost()[1] for record in graded.judgments) == 1
+    if terminal:
+        assert not graded.judgments[0].decisions
 
 
 @pytest.mark.asyncio
@@ -382,7 +466,7 @@ def test_the_bridge_writes_only_its_result_to_stdout_when_the_upstream_judge_pri
         return {"passed": False}
 
     monkeypatch.setattr(official_bridge, "_root", lambda request: None)
-    monkeypatch.setattr(official_bridge, "_meter", lambda calls: None)
+    monkeypatch.setattr(official_bridge, "_meter", lambda calls, forbidden: None)
     monkeypatch.setattr(official_bridge, "_judge_mind2web", judge)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"operation": "judge", "suite": "online-mind2web"})))
     official_bridge.main()
