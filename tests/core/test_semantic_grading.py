@@ -597,6 +597,7 @@ async def test_a_grading_policy_grades_its_checks_from_product_state(
     )
     ext = extensions.TaskExtension("fake", BaseModel, policy=policy)
     monkeypatch.setattr(extensions, "task_extensions", lambda: {"fake": ext})
+    monkeypatch.setattr(extensions, "grading_policies", lambda: {policy.id: policy})
     sent = []
 
     def handler(request: httpx.Request) -> httpx.Response:
