@@ -29,7 +29,8 @@ jobs:
           uv run --locked pytest -q tests/smoke/test_controls.py::test_controls_pass_offline
       - name: Replay the updated fixture offline
         run: uv run --locked pytest -q tests/smoke/test_controls.py::test_controls_pass_offline
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: judge-replay-211
           path: tests/smoke/fixtures/judge-replay.json

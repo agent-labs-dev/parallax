@@ -51,7 +51,7 @@ class JudgeReplay:
         body = await request.body()
         key = request_key(path, body)
         if self.record_key is not None and key not in self.recorded:
-            if self.forwarded >= 6:
+            if self.forwarded >= 16:
                 self.misses.append(path)
                 return JSONResponse({"error": "recording request cap reached"}, status_code=418)
             self.forwarded += 1
@@ -61,7 +61,8 @@ class JudgeReplay:
                     content=body,
                     headers={"Authorization": f"Bearer {self.record_key}", "Content-Type": "application/json"},
                 )
-            self.recorded[key] = {"path": path, "status": upstream.status_code, "reply": upstream.json()}
+            if upstream.is_success:
+                self.recorded[key] = {"path": path, "status": upstream.status_code, "reply": upstream.json()}
             return Response(upstream.content, status_code=upstream.status_code, media_type="application/json")
         entry = self.recorded.get(key)
         if entry is None:
