@@ -7,6 +7,7 @@ Exit codes: 0 ok; 1 a failed check, a run with INVALID > 10%, or a regression un
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 from collections import Counter
@@ -92,6 +93,7 @@ def summary(results: Sequence[TrialResult]) -> str:
 
 
 def cmd_run(a: argparse.Namespace) -> int:
+    from parallax.models import RunManifest
     from parallax.provenance import check_caller_keys
     from parallax.runner import INVALID_EXIT_SHARE, RunOptions, default_out, invalid_share, latest_results, run
     from parallax.track.projection import META_VALUE_MAX, check_meta
@@ -140,9 +142,12 @@ def cmd_run(a: argparse.Namespace) -> int:
     results = latest_results(run_dir / "results.jsonl")
     share = invalid_share(results)
     print(f"{run_dir.name}: {summary(results)}")
+    manifest = RunManifest.model_validate_json((run_dir / "manifest.json").read_text())
     seal(run_dir, dataset=a.dataset, note=a.note, meta=meta)
     if (status := upload_one(run_dir)) != OK:
         return status
+    if manifest.judge_stop is not None:
+        return FAILED
     if share > INVALID_EXIT_SHARE:
         print(
             f"INVALID share {share:.0%} exceeds {INVALID_EXIT_SHARE:.0%}: the run measures the environment, not the agent"
@@ -292,7 +297,8 @@ def cmd_compare(a: argparse.Namespace) -> int:
     where, named = baseline_args(a.baseline, runs)
     notes: list[str] = []
     results: list[RowComparison] = []
-    for cand in find_runs(runs, a.candidate or runs[0].metadata["run_id"]):
+    candidates = find_runs(runs, a.candidate or runs[0].metadata["run_id"])
+    for cand in candidates:
         row = cand.row.replace("|", "/")
         before = baseline_for(runs, cand, where, named=named)
         if before is None:
@@ -319,9 +325,16 @@ def cmd_compare(a: argparse.Namespace) -> int:
         results.append(comparison)
         notes.append(f"{row}: [side by side in Langfuse]({project_.experiment_url(cand.id, against=before.id)})")
     print("\n\n".join([*([render(results)] if results else []), "\n".join(notes)]))
-    regressed = any(c.direction is Direction.REGRESSED for c in results)
+    regressed = sum(c.direction is Direction.REGRESSED for c in results)
     # A gate that could not compare a row has not shown that row is free of regressions.
-    uncompared = len(notes) > len(results)
+    uncompared = len(candidates) - len(results)
+    if a.verdict_file is not None:
+        counts = {"compared": len(results), "uncompared": uncompared, "regressed": regressed}
+        try:
+            with a.verdict_file.open("x", encoding="utf-8") as verdict_file:
+                verdict_file.write(json.dumps(counts) + "\n")
+        except OSError as exc:
+            raise TrackError(f"could not write comparison verdict to {a.verdict_file}: {exc}") from exc
     return FAILED if a.fail_on_regression and (regressed or uncompared or not results) else OK
 
 
@@ -512,6 +525,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="pair runs whose harness configs differ, when the config is the treatment; every other identity "
         "difference still refuses the pair",
     )  # fmt: skip
+    p.add_argument(
+        "--verdict-file",
+        type=Path,
+        metavar="PATH",
+        help="write compared, uncompared and regressed row counts as JSON",
+    )
     p.add_argument("--seed", type=int, default=0, help="bootstrap seed")
     add_dataset(p)
     p.set_defaults(func=cmd_compare)

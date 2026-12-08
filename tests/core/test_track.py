@@ -122,6 +122,25 @@ def test_environment_broken_runs_cannot_establish_a_regression_gate(scores: dict
     assert (validity_conflict(base, candidate) is None) is comparable
 
 
+def test_a_quota_stopped_run_is_excluded_from_regression_comparisons() -> None:
+    from dataclasses import replace
+
+    from parallax.track.compare import validity_conflict
+
+    complete = replace(_run("complete", 1, PASSING), scores={VERIFIED: 1.0, "valid_trials": 20, "invalid_trials": 0})
+    partial = _run("partial", 2, PASSING)
+    partial = replace(
+        partial,
+        metadata={**partial.metadata, "judge_stop": '{"reason":"daily judge limit","unstarted_trials":9}'},
+        scores={VERIFIED: 1.0, "valid_trials": 10, "invalid_trials": 1},
+    )
+    candidate = _run("candidate", 3, PASSING)
+
+    assert validity_conflict(complete, partial) == "partial stopped after the shared judge reached its daily limit"
+    assert validity_conflict(partial, complete) == "partial stopped after the shared judge reached its daily limit"
+    assert baseline_for([complete, partial], candidate, {}) is complete
+
+
 @pytest.mark.parametrize(
     ("candidate", "direction", "now_failing"),
     [

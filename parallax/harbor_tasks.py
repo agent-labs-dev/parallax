@@ -987,6 +987,7 @@ TB2_POLICY_OBJECT = GradingPolicy(
         evidence_form=f"terminal-bench-2 tests/test.sh reward, pinned revision {TERMINAL_BENCH_COMMIT}",
     ),
     identity=lambda: f"{TB2_POLICY}:{TERMINAL_BENCH}:verifier-{TERMINAL_BENCH_COMMIT}",
+    uses_shared_judge=False,
 )
 
 

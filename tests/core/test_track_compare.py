@@ -7,13 +7,16 @@ returns it: one string per key, list values JSON-encoded.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from parallax.cli import ENVIRONMENT, FAILED, main
 from parallax.models import TrialResult
 from parallax.stats import MixedJudgeIdentities
-from parallax.track.compare import RunRecord, TaskRecord, compare_rows, identity_of
+from parallax.track import sink
+from parallax.track.compare import VERIFIED, RunRecord, TaskRecord, compare_rows, identity_of
 from parallax.track.projection import project
 from parallax.track.rows import LoadedRun, identity_conflicts, load_run
 
@@ -83,3 +86,46 @@ def test_runs_graded_under_different_judging_identities_are_never_compared() -> 
     regraded = _tracked(trial=_alpha({"judge_identity": "browser-evidence-v2:abc"}))
     with pytest.raises(MixedJudgeIdentities, match="different judging identities"):
         compare_rows(_tracked(), regraded)
+
+
+def test_compare_verdict_file_distinguishes_regression_from_incompatible_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    scores = {VERIFIED: 1.0, "valid_trials": 1.0, "invalid_trials": 0.0}
+    base = replace(_tracked(), id="baseline", name="baseline", scores=scores)
+    candidate = replace(
+        _tracked(trial=_alpha({"config_hash": "cfg2"})), id="candidate", name="candidate", scores=scores
+    )
+    measured_base = replace(
+        base,
+        id="measured-baseline",
+        metadata={**base.metadata, "row": "alpha|m2", "run_id": "base"},
+        tasks={key: replace(task, verdicts=(1.0,)) for key, task in base.tasks.items()},
+    )
+    base = replace(base, metadata={**base.metadata, "run_id": "base"})
+    measured_candidate = replace(
+        measured_base,
+        id="measured-candidate",
+        name="measured-candidate",
+        metadata={**measured_base.metadata, "run_id": "after"},
+        tasks={key: replace(task, verdicts=(0.0,)) for key, task in measured_base.tasks.items()},
+    )
+    candidate = replace(candidate, metadata={**candidate.metadata, "run_id": "after"})
+    monkeypatch.setattr(sink, "connect", lambda *, write: (None, sink.Project("test", "test", "https://example.com")))
+    monkeypatch.setattr(
+        sink, "list_runs", lambda *_: sink.Listing((candidate, measured_candidate, base, measured_base))
+    )
+    monkeypatch.setattr(sink, "load_tasks", lambda _, run: run)
+
+    verdict = tmp_path / "verdict.json"
+    args = ["compare", "after", "--baseline", "base", "--fail-on-regression", "--verdict-file", str(verdict)]
+    assert main(args) == FAILED
+    expected = {"compared": 1, "uncompared": 1, "regressed": 1}
+    assert json.loads(verdict.read_text()) == expected
+    assert f"harness config of {ROW} differs" in capsys.readouterr().out
+
+    assert main(args) == ENVIRONMENT
+    assert json.loads(verdict.read_text()) == expected
+    assert "could not write comparison verdict" in capsys.readouterr().err
