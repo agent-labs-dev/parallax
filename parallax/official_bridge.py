@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 
 def _root(request: dict[str, Any]) -> Path:
@@ -69,11 +69,19 @@ def _unpriced(error: str) -> dict[str, Any]:
             "error": error}  # fmt: skip
 
 
-def _meter(calls: list[dict[str, Any]]) -> None:
+class JudgeForbidden(TypedDict):
+    host: str
+    status: int
+    message: str
+
+
+def _meter(calls: list[dict[str, Any]], forbidden: list[JudgeForbidden]) -> None:
     """Record every chat completion the upstream judge makes, whichever client it builds, by wrapping the SDK's own
     `create` in this process; the judge's prompts and parsing are untouched. The SDK retries inside `create`, and a
     retried attempt may already have been billed, so each retry, and each `create` that raises, records an unpriced
-    attempt and the trial keeps its budget hold."""
+    attempt and the trial keeps its budget hold. Carry structured forbidden responses even when the upstream judge
+    catches the SDK exception and returns a score."""
+    openai = importlib.import_module("openai")
     completions = importlib.import_module("openai.resources.chat.completions")
     client = importlib.import_module("openai._base_client")
     sync_create, async_create = completions.Completions.create, completions.AsyncCompletions.create
@@ -83,12 +91,19 @@ def _meter(calls: list[dict[str, Any]]) -> None:
     # 2.x and 3.x.
     build_request = client.BaseClient._build_request
 
+    def failed(exc: BaseException) -> None:
+        calls.append(_unpriced(type(exc).__name__))
+        if isinstance(exc, openai.PermissionDeniedError) and isinstance(exc.body, dict):
+            message = exc.body.get("message")
+            if isinstance(message, str):
+                forbidden.append({"host": exc.response.request.url.host, "status": exc.status_code, "message": message})
+
     def create(self: Any, *args: Any, **kwargs: Any) -> Any:
         started = time.monotonic()
         try:
             response = sync_create(self, *args, **kwargs)
         except BaseException as exc:
-            calls.append(_unpriced(type(exc).__name__))
+            failed(exc)
             raise
         calls.append(_call(response, started))
         return response
@@ -98,7 +113,7 @@ def _meter(calls: list[dict[str, Any]]) -> None:
         try:
             response = await async_create(self, *args, **kwargs)
         except BaseException as exc:
-            calls.append(_unpriced(type(exc).__name__))
+            failed(exc)
             raise
         calls.append(_call(response, started))
         return response
@@ -221,12 +236,21 @@ def main() -> None:
     if request.get("operation") != "judge":
         raise RuntimeError("unsupported bridge operation")
     calls: list[dict[str, Any]] = []
-    _meter(calls)
+    forbidden: list[JudgeForbidden] = []
+    _meter(calls, forbidden)
     # stdout carries only the bridge's JSON result. The upstream judges print their own diagnostics to stdout (the
     # Online-Mind2Web WebJudge prints "Error processing response" when a snapshot reply holds no score), so they
     # write to stderr while they run.
+    result: dict[str, Any]
     with contextlib.redirect_stdout(sys.stderr):
-        result = _judge_bu(request) if suite == "bu-bench" else _judge_mind2web(request)
+        try:
+            result = _judge_bu(request) if suite == "bu-bench" else _judge_mind2web(request)
+        except Exception as exc:
+            if not calls:
+                raise
+            result = {"error": failure(exc, os.environ.get("OPENAI_API_KEY", ""))}
+    if forbidden:
+        result["forbidden"] = forbidden
     json.dump({**result, "calls": calls}, sys.stdout)
     sys.stdout.write("\n")
 

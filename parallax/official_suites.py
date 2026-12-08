@@ -26,7 +26,14 @@ from pydantic import BaseModel, Field, JsonValue, model_validator
 
 from parallax.browser_evidence import BrowserEvidence, reported
 from parallax.extensions import GradeRequest, GradingPolicy, TaskExtension
-from parallax.judge import OPENROUTER_BASE_URL, JudgeConfig, JudgeConfigError, MissingEvidence, providers_from_env
+from parallax.judge import (
+    OPENROUTER_BASE_URL,
+    OPENROUTER_HOST,
+    JudgeConfig,
+    JudgeConfigError,
+    MissingEvidence,
+    providers_from_env,
+)
 from parallax.judging import FALLBACK_MAX_TOKENS, FALLBACK_SAMPLING, Decision, FallbackCall, JudgePolicy, Judgment
 from parallax.models import (
     Area,
@@ -705,6 +712,19 @@ def _judgment(
     )
 
 
+def _record_bridge_daily_cap(config: JudgeConfig | None, result: Mapping[str, Any]) -> str | None:
+    forbidden = result.get("forbidden")
+    if config is None or not isinstance(forbidden, list):
+        return None
+    for rejection in forbidden:
+        if not isinstance(rejection, dict) or rejection.get("host") != OPENROUTER_HOST:
+            continue
+        status, message = rejection.get("status"), rejection.get("message")
+        if isinstance(status, int) and isinstance(message, str) and config.record_daily_cap(status, message):
+            return config.daily_cap_reason
+    return None
+
+
 async def _upstream(spec: SuiteSpec, req: GradeRequest, evidence: BrowserEvidence, model: str) -> Graded:
     checks = _checks(req.task)
     try:
@@ -716,10 +736,15 @@ async def _upstream(spec: SuiteSpec, req: GradeRequest, evidence: BrowserEvidenc
         # judge cost is unknown.
         unjudged = _unjudged(req.task, f"missing evidence: official judge unavailable: {exc}")
         return unjudged.model_copy(update={"unpriced_calls": 1})
-    judgment = _judgment(spec, model, payload, result)
+    error = _record_bridge_daily_cap(req.judge_config, result) or result.get("error")
+    # If upstream catches a terminal rejection and returns a score, keep its measured calls only.
+    recorded = {"calls": result.get("calls")} if isinstance(error, str) else result
+    judgment = _judgment(spec, model, payload, recorded)
     # A bridge that reported no calls leaves the judge cost unknown.
     judgments, unpriced = ((judgment,), 0) if judgment is not None else ((), 1)
     spend = {"judgments": judgments, "unpriced_calls": unpriced}
+    if isinstance(error, str):
+        return _unjudged(req.task, f"missing evidence: official judge unavailable: {error}").model_copy(update=spend)
     if not isinstance(result.get("score"), (int, float)) or not isinstance(result.get("passed"), bool):
         return _unjudged(req.task, "missing evidence: upstream judge returned no valid score").model_copy(update=spend)
     score = float(result["score"])
