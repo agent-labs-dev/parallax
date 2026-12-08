@@ -15,7 +15,9 @@ from parallax.models import (
     CheckSet,
     Evidence,
     FailureMode,
+    Match,
     RubricCheck,
+    StateCheck,
     StateDiff,
     StepsCheck,
     TrajectoryStatus,
@@ -23,7 +25,7 @@ from parallax.models import (
     WorldEvidence,
 )
 from parallax.runner import decide
-from parallax.semantic import STEPS_SCOPE, grade_checks
+from parallax.semantic import STEPS_SCOPE, grade_checks, question
 from parallax.task import discover
 
 TASK = discover([Path(__file__).parent / "fixtures" / "tasks"])[0]
@@ -98,6 +100,54 @@ async def test_the_panel_decides_each_check_from_the_evidence(vote: bool | None)
         graded = await grade_checks(task, EV, PANEL, CONFIG, None, client=client)
     assert graded.checks[0].passed is vote
     assert seen == ["/v1/chat/completions"]
+
+
+@pytest.mark.parametrize(
+    "new_ids, vote",
+    [((), False), (("msg_1",), True), (("msg_1", "msg_2"), False), (("msg_1",), None)],
+)
+async def test_the_panel_receives_the_selected_world_rows_and_their_count(
+    new_ids: tuple[str, ...], vote: bool | None
+) -> None:
+    check = StateCheck(
+        id="one-post-only",
+        kind="state",
+        mode="collateral_change",
+        table="chat.messages",
+        where={"id": Match(none_of=("seed",))},
+        count=1,
+    )
+    task = TASK.model_copy(update={"checks": CheckSet(checks=(check,))})
+    rows = {row_id: {"id": row_id} for row_id in ("seed", *new_ids)}
+    ev = EV.model_copy(update={"world": EV.world.model_copy(update={"final": {"chat.messages": rows}})})
+    observation = {"snapshot": "final", "matched_row_ids": list(new_ids), "matched_row_count": len(new_ids)}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        questions = _sent(request)["questions"]
+        question = questions[check.id]
+        spec = json.loads(question[question.index("{") :])
+        assert spec["count"] == 1
+        assert spec["observed_state"] == observation
+        return httpx.Response(200, json=_votes({check.id: vote}))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        graded = await grade_checks(task, ev, PANEL, CONFIG, None, client=client)
+    assert graded.checks[0].passed is vote
+    recorded = graded.judgments[0].questions[check.id]
+    assert json.loads(recorded[recorded.index("{") :])["observed_state"] == observation
+
+
+def test_a_legacy_prose_selector_is_left_to_the_judge() -> None:
+    check = StateCheck(
+        id="matches-reference",
+        kind="state",
+        mode="missing_action",
+        table="chat.messages",
+        where={"body": Match(regex="TKT-")},
+        count=1,
+    )
+    ev = EV.model_copy(update={"world": EV.world.model_copy(update={"final": {"chat.messages": {}}})})
+    assert question(check, ev).endswith(check.model_dump_json())
 
 
 async def test_without_a_panel_every_question_is_undecided_and_nothing_is_sent() -> None:
