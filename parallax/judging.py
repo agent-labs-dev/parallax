@@ -356,9 +356,11 @@ async def fallback(
                 else None
             )
             unbilled = refused is not None and refused.startswith(UNBILLED_FALLBACK_REJECTIONS)
+            message = gateway_message(response.content) if response is not None and response.is_error else None
+            terminal = response is not None and config.record_daily_cap(response.status_code, message)
             if refused is not None:
                 error = f"HTTP 400: {refused}"
-            elif response is not None and response.is_error and (message := gateway_message(response.content)):
+            elif response is not None and message:
                 error = f"HTTP {response.status_code}: {message}"
             else:
                 error = str(exc)
@@ -378,7 +380,7 @@ async def fallback(
                     error=error,
                 )
             )
-            if unbilled:  # the same request is refused the same way again
+            if unbilled or terminal:  # the same request is refused the same way again
                 break
     raise FallbackError("LLM judge failed: " + " | ".join(errors), tuple(calls))
 
@@ -432,6 +434,8 @@ async def judge_questions(
             except FallbackError as exc:
                 calls.extend(exc.calls)
                 errors.append(str(exc))
+                if llm_config.daily_cap_reason is not None:
+                    break  # the remainder of the panel uses the same credential
         if errors:
             reason = "; ".join(errors)
         for key in questions:

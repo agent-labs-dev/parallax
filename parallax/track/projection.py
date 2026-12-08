@@ -365,6 +365,7 @@ def project(
                         "parallax_version": manifest.parallax_version,
                         "judge": list(manifest.judge),
                         "judge_policy": judge_policy(manifest, trials),
+                        "judge_stop": manifest.judge_stop.model_dump(mode="json") if manifest.judge_stop else None,
                         # Absent unless a declared judging policy graded the row (`stats.judge_identity`).
                         "judge_identity": judge_identity(trials),
                         "repeats": manifest.repeats,

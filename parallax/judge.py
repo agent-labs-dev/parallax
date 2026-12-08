@@ -6,7 +6,7 @@ import os
 from collections.abc import Sequence
 from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 
 from parallax.models import JsonObject, JsonValue, Model
 
@@ -64,6 +64,24 @@ class JudgeConfig(Model):
     base_url: str
     api_key: str
     providers: tuple[str, ...] = ()  # `PROVIDERS_ENV`; empty lets the gateway route
+
+    _daily_cap_reason: str | None = PrivateAttr(default=None)
+
+    @property
+    def daily_cap_reason(self) -> str | None:
+        return self._daily_cap_reason
+
+    def record_daily_cap(self, status: int, message: str | None) -> bool:
+        # This is OpenRouter's gateway-level credential cap. Other 403s and 429 rate limits
+        # do not prove that this credential is exhausted for the run.
+        if (
+            urlsplit(self.base_url).hostname == OPENROUTER_HOST
+            and status == 403
+            and message == "Key limit exceeded (daily limit)"
+        ):
+            self._daily_cap_reason = f"HTTP {status}: {message}"
+            return True
+        return False
 
     def routing(self, avoid: Sequence[str] = ()) -> JsonObject:
         """The request fields that route the judge, in the gateway's own shape. OpenRouter is always told to use only

@@ -92,6 +92,7 @@ def summary(results: Sequence[TrialResult]) -> str:
 
 
 def cmd_run(a: argparse.Namespace) -> int:
+    from parallax.models import RunManifest
     from parallax.provenance import check_caller_keys
     from parallax.runner import INVALID_EXIT_SHARE, RunOptions, default_out, invalid_share, latest_results, run
     from parallax.track.projection import META_VALUE_MAX, check_meta
@@ -140,9 +141,12 @@ def cmd_run(a: argparse.Namespace) -> int:
     results = latest_results(run_dir / "results.jsonl")
     share = invalid_share(results)
     print(f"{run_dir.name}: {summary(results)}")
+    manifest = RunManifest.model_validate_json((run_dir / "manifest.json").read_text())
     seal(run_dir, dataset=a.dataset, note=a.note, meta=meta)
     if (status := upload_one(run_dir)) != OK:
         return status
+    if manifest.judge_stop is not None:
+        return FAILED
     if share > INVALID_EXIT_SHARE:
         print(
             f"INVALID share {share:.0%} exceeds {INVALID_EXIT_SHARE:.0%}: the run measures the environment, not the agent"

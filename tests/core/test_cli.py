@@ -21,6 +21,14 @@ TASKS = str(Path(__file__).parent / "fixtures" / "tasks")
 RUN = ["run", TASKS, "--harness", "oracle", "--isolation", "host"]
 
 
+def write_manifest(out: Path, judge_stopped: bool = False) -> None:
+    fixture = Path(__file__).parent / "fixtures" / "runs" / "r1" / "manifest.json"
+    manifest = json.loads(fixture.read_text())
+    if judge_stopped:
+        manifest["judge_stop"] = {"reason": "HTTP 403: Key limit exceeded (daily limit)", "unstarted_trials": 2}
+    (out / "manifest.json").write_text(json.dumps(manifest))
+
+
 def _tracked(name: str, run_id: str, row: str = "h|m", branch: str = "main") -> RunRecord:
     return RunRecord(
         name,
@@ -55,6 +63,7 @@ def test_a_submitted_run_id_selects_its_run_in_compare_and_show() -> None:
 
 def test_run_passes_the_submitted_run_id_to_the_runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     chosen: list[str | None] = []
+    write_manifest(tmp_path)
     monkeypatch.setattr(sink, "connect", lambda write: (None, None))
     monkeypatch.setattr(runner, "run", lambda tasks, harnesses, models, opts: chosen.append(opts.run_id) or tmp_path)
     monkeypatch.setattr(runner, "latest_results", lambda *args: [])
@@ -98,15 +107,17 @@ def test_compare_with_keys_but_no_server_names_only_the_missing_setting(
     assert "LANGFUSE_SECRET_KEY" not in error
 
 
+@pytest.mark.parametrize("judge_stopped", [False, True])
 @pytest.mark.parametrize(("uploaded", "want"), [(OK, FAILED), (ENVIRONMENT, ENVIRONMENT)])
 def test_an_invalid_run_is_sealed_uploaded_and_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, uploaded: int, want: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, uploaded: int, want: int, judge_stopped: bool
 ) -> None:
     sealed: list[dict[str, str]] = []
+    write_manifest(tmp_path, judge_stopped)
     monkeypatch.setattr(sink, "connect", lambda write: (None, None))
     monkeypatch.setattr(runner, "run", lambda *args: tmp_path)
     monkeypatch.setattr(runner, "latest_results", lambda *args: [])
-    monkeypatch.setattr(runner, "invalid_share", lambda *args: 1.0)
+    monkeypatch.setattr(runner, "invalid_share", lambda *args: 0.1 if judge_stopped else 1.0)
     monkeypatch.setattr(upload, "seal", lambda run_dir, *, dataset, note, meta: sealed.append(meta))
     monkeypatch.setattr(cli, "upload_one", lambda run_dir: uploaded)
     assert main([*RUN, "--meta", "branch=main"]) == want
