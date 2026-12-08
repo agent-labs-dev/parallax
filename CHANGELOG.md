@@ -6,6 +6,10 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The fallback judge request schema limits replies to the question IDs it asks, including on execution-validity checks.
+
 ## [2.0.0.dev70] - 2026-12-05
 
 ### Fixed
