@@ -42,7 +42,7 @@ from parallax.models import (
     TrajectoryStatus,
 )
 
-POLICY_VERSION = "semantic-v9"  # v9: an "unchanged" requirement grades the state only, never whether work was done
+POLICY_VERSION = "semantic-v10"  # v10: the reply schema constrains the question IDs for each request
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."

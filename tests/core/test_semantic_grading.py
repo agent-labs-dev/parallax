@@ -100,6 +100,31 @@ async def test_the_panel_decides_each_check_from_the_evidence(vote: bool | None)
     assert seen == ["/v1/chat/completions"]
 
 
+@pytest.mark.parametrize(
+    ("questions", "wrong_ids"),
+    [
+        ({"valid_execution": "Valid?"}, ["task-id"]),
+        ({"first": "First?", "second": "Second?"}, ["first", "second", "task-id"]),
+    ],
+)
+async def test_fallback_schema_constrains_each_request_to_its_question_ids(
+    questions: dict[str, str], wrong_ids: list[str]
+) -> None:
+    replies = iter([dict.fromkeys(wrong_ids, True), dict.fromkeys(questions, True)])
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        schema = json.loads(request.content)["response_format"]["json_schema"]["schema"]
+        assert schema["$defs"]["JudgeItem"]["properties"]["q"]["enum"] == sorted(questions)
+        return httpx.Response(200, json=_votes(next(replies)))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        judgment = await judge_questions({}, client, CONFIG, PANEL, questions, policy="test")
+    assert {key: vote.passed for key, vote in judgment.decisions.items()} == dict.fromkeys(questions, True)
+    assert len(judgment.fallback_calls) == 2
+    error = judgment.fallback_calls[0].error
+    assert error is not None and f"fallback answered {wrong_ids}" in error
+
+
 async def test_without_a_panel_every_question_is_undecided_and_nothing_is_sent() -> None:
     def unexpected(request: httpx.Request) -> httpx.Response:
         pytest.fail("no panel is configured, so nothing may be sent")
