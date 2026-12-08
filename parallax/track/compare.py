@@ -128,6 +128,8 @@ def compare_rows(base: RunRecord, cand: RunRecord, *, seed: int = 0) -> RowCompa
 
 def validity_conflict(base: RunRecord, cand: RunRecord) -> str | None:
     for run in (base, cand):
+        if run.metadata.get("judge_stop"):
+            return f"{run.name} stopped after the shared judge reached its daily limit"
         valid, invalid = run.scores.get("valid_trials"), run.scores.get("invalid_trials")
         if valid is None or invalid is None or valid + invalid <= 0:
             return f"{run.name} does not establish execution validity"
@@ -165,7 +167,7 @@ def baseline_for(
     *,
     named: Sequence[RunRecord] = (),
 ) -> RunRecord | None:
-    """The newest earlier run of this row matching `where`, VERIFIED so a half-uploaded one is never the baseline.
+    """The newest earlier verified run of this row matching `where` that completed without a judge stop.
 
     With `named`, the baseline must be one of those runs: a caller that named a run id or experiment name
     gets that run, not the newest one that happens to match the metadata filters.
@@ -174,7 +176,14 @@ def baseline_for(
         pool = [r for r in named if r.row == run.row and r.id != run.id and VERIFIED in r.scores]
         pool = [r for r in pool if all(r.metadata.get(k) == v for k, v in where.items())]
         return max(pool, key=lambda r: r.started_at) if pool else None
-    earlier = [r for r in runs if r.row == run.row and r.started_at < run.started_at and VERIFIED in r.scores]
+    earlier = [
+        r
+        for r in runs
+        if r.row == run.row
+        and r.started_at < run.started_at
+        and VERIFIED in r.scores
+        and not r.metadata.get("judge_stop")
+    ]
     earlier = [r for r in earlier if all(r.metadata.get(k) == v for k, v in where.items())]
     return max(earlier, key=lambda r: r.started_at) if earlier else None
 

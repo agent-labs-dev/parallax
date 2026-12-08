@@ -46,7 +46,7 @@ DEFAULT_DATASET = "parallax"
 # one is refused up front rather than silently losing to it.
 RESERVED_META = frozenset({
     "run_id", "row", "harness", "model", "harness_versions", "config_hashes", "validity_control",
-    "parallax_version", "judge", "judge_policy", "repeats", "isolation",
+    "parallax_version", "judge", "judge_policy", "judge_stop", "repeats", "isolation",
     "selection_sha", "tasks", "started_at", "parallax_head", "judge_identity",
 })  # fmt: skip
 META_VALUE_MAX = 200  # Langfuse truncates longer experiment metadata values
