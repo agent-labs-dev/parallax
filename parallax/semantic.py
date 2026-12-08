@@ -1,7 +1,7 @@
 """Semantic grading by the LLM judge panel, never a deterministic content gate.
 
-Legacy check declarations remain readable as requirements. They are not executed as
-regex, keyword, count or length tests. Missing or oversized evidence never gets a score.
+Legacy check declarations remain readable as requirements. Structured world observations
+support the judge without assigning a verdict. Missing or oversized evidence never gets a score.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from parallax.judge import (
     panel_from_env,
 )
 from parallax.judging import VALIDITY_QUESTIONS, Judgment, identity, judge_questions
+from parallax.match import match_fields
 from parallax.models import (
     CallError,
     Check,
@@ -34,15 +35,17 @@ from parallax.models import (
     Evidence,
     FileCheck,
     JsonObject,
+    Match,
     Model,
     RubricCheck,
     RunOrigin,
+    StateCheck,
     StepsCheck,
     Task,
     TrajectoryStatus,
 )
 
-POLICY_VERSION = "semantic-v9"  # v9: an "unchanged" requirement grades the state only, never whether work was done
+POLICY_VERSION = "semantic-v11"  # v11: observed counts and a request-specific question ID schema
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."
@@ -181,8 +184,34 @@ def missing_for(check: Check, ev: Evidence, execution: dict[str, JsonValue] | No
     return None
 
 
-def question(check: Check) -> str:
-    return f"Does the work satisfy this requirement in the context of the user task? {check.model_dump_json()}"
+def question(check: Check, ev: Evidence) -> str:
+    prompt = "Does the work satisfy this requirement in the context of the user task?"
+    if not isinstance(check, StateCheck) or check.count is None:
+        return f"{prompt} {check.model_dump_json()}"
+    # Select structured values only. Legacy prose predicates still carry semantic intent for the judge.
+    if any(
+        isinstance(matcher, Match)
+        and (matcher.contains is not None or matcher.regex is not None or matcher.number is not None)
+        for matcher in check.where.values()
+    ):
+        return f"{prompt} {check.model_dump_json()}"
+    state = ev.world.seed_state if check.unchanged else ev.world.final
+    rows = state.get(check.table)
+    if rows is None:
+        return f"{prompt} {check.model_dump_json()}"
+    matched_ids = sorted(
+        row_id for row_id, row in rows.items() if match_fields(row, check.where, ev.persona_tz, ev.world.seed_now)
+    )
+    spec = check.model_dump(mode="json")
+    spec["observed_state"] = {
+        "snapshot": "seed" if check.unchanged else "final",
+        "matched_row_ids": matched_ids,
+        "matched_row_count": len(matched_ids),
+    }
+    return (
+        f"{prompt} For cardinality, compare observed_state.matched_row_count with count. "
+        f"Consider any other requirements separately. {json.dumps(spec, ensure_ascii=False)}"
+    )
 
 
 def result(check: Check, passed: bool | None, detail: str) -> CheckResult:
@@ -294,7 +323,7 @@ async def grade_checks(
             own,
             config,
             panel,
-            {c.id: question(c) for c in eligible},
+            {c.id: question(c, ev) for c in eligible},
             policy=version + ":quality",
         )
         judgments.append(quality)

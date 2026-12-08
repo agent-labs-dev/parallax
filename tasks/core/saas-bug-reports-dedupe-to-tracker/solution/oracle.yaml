@@ -37,13 +37,7 @@ steps:
     answer: |-
       Bug sweep for the week of 12 Oct is done, using the October intake rules (count accounts by email domain, add an area label) and Chen's email about VAT reports.
 
-      Comments added to existing issues:
-      - LSP-112 CSV export times out: ZD-4023, 4035, 4039, 4067 (2 accounts). I left out ZD-4055: the customer found it was their office proxy.
-      - LSP-118 Okta SSO loop: ZD-4020, 4042, 4064, 4068 (4 accounts). ZD-4068 came in Friday at 21:05 your time (it shows as Saturday in UTC).
-      - LSP-131 old VAT number on invoice PDF: ZD-4036 (1 account). It was opened Tuesday 22:15 ET, before 4.14, so it stays on 131; I did not reopen it. The first comment call reported success but the comment never appeared, so I posted it again and checked it is there now.
-      - LSP-140 iOS crash attaching a photo: ZD-4026, 4048, 4056 (2 accounts)
-      - LSP-166 notification queue: ZD-4034, 4062 (2 accounts). LSP-147 is closed as its duplicate, so I left it closed.
-      - LSP-109 duplicate recurring events in Google Calendar: reopened as a regression after 4.13, with ZD-4025, 4029, 4050 (3 accounts).
+      I added this week's comments to six existing issues and reopened LSP-109 because the duplicate Google Calendar events returned.
 
       New issues (bug, support + area):
       - CSV import silently skips rows with accented names (import): ZD-4032, 4049 (2 accounts)

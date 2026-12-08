@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "code-locate-config"
-version = 1
+version = 2
 area = "code"
 summary = "Find where the effective retry limit is configured, past a stale comment and a test override"
 requires = ["mcp", "workspace", "shell"]
