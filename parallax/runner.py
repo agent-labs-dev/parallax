@@ -94,6 +94,7 @@ from parallax.models import (
     HarnessKind,
     Isolation,
     JsonObject,
+    JudgeStop,
     LatencySplit,
     McpEndpoint,
     Model,
@@ -2240,9 +2241,9 @@ async def run_async(
         run_uuid = uuid.uuid4().hex
         feed_session = live_session(opts.out)
         tracked = tracked_run_id(opts.out, opts.run_id, run_uuid)
-        (opts.out / "manifest.json").write_text(
-            manifest_for(opts, plans, plans_h, feed_session, tracked).model_dump_json(indent=2)
-        )
+        manifest_path = opts.out / "manifest.json"
+        manifest = manifest_for(opts, plans, plans_h, feed_session, tracked)
+        manifest_path.write_text(manifest.model_dump_json(indent=2))
         prov = provenance.collect(opts.out, opts.provenance_extra)
         provenance.write(opts.out, prov)
         done = completed_keys(opts.out, plans)
@@ -2271,7 +2272,14 @@ async def run_async(
         await sweep_run_containers(session.run_id)  # containers a crashed earlier run left behind
         try:
             runs = {r.result.key: r for r in await execute_all(session, todo, opts, retries_left=opts.retry_invalid)}
-            await retry_transient_invalid(session, todo, runs, opts)
+            runs = await retry_transient_invalid(session, todo, runs, opts)
+            if judge_config is not None and (reason := judge_config.daily_cap_reason) is not None:
+                stopped = JudgeStop(reason=reason, unstarted_trials=len(todo) - len(runs))
+                manifest_path.write_text(manifest.model_copy(update={"judge_stop": stopped}).model_dump_json(indent=2))
+                print(
+                    f"Judge stopped: {stopped.reason}; {stopped.unstarted_trials} trial(s) never started",
+                    file=sys.stderr,
+                )
         finally:
             await sweep_run_containers(session.run_id)
             if session.live is not None:
@@ -2298,6 +2306,13 @@ def start_order(plans: Sequence[TrialPlan]) -> list[TrialPlan]:
     return sorted(plans, key=lambda p: (-expected_turns(p.task), first[p.task.id]))
 
 
+def blocked_by_judge(config: JudgeConfig | None, plan: TrialPlan) -> bool:
+    if config is None or config.daily_cap_reason is None:
+        return False
+    policy = extensions.grading_policy(plan.task)
+    return policy is None or policy.uses_shared_judge
+
+
 async def retry_transient_invalid(
     session: Session, plans: Sequence[TrialPlan], runs: dict[str, TrialRun], opts: RunOptions
 ) -> dict[str, TrialRun]:
@@ -2314,7 +2329,7 @@ async def retry_transient_invalid(
         again = [
             replace(p, attempt=runs[p.key].result.attempt + 1)
             for p in plans
-            if p.key in runs and transient_invalid(runs[p.key].result)
+            if p.key in runs and transient_invalid(runs[p.key].result) and not blocked_by_judge(session.judge_config, p)
         ]
         if not again:
             break
@@ -2334,8 +2349,11 @@ async def execute_all(
     results_path = opts.out / RESULTS
     finished: list[TrialRun] = []
 
-    async def one(plan: TrialPlan) -> TrialRun:
+    async def one(plan: TrialPlan) -> TrialRun | None:
         async with gate:
+            # Let admitted trials finish and persist their evidence; block only new judge-dependent work.
+            if blocked_by_judge(session.judge_config, plan):
+                return None
             if session.live is not None:
                 session.live.trial_started(
                     key=plan.key, task=plan.task, label=live_label(plan.harness.name, plan.model),
@@ -2350,7 +2368,7 @@ async def execute_all(
             # is finished before the row is durable: a resume skips a written row, so it never finishes its trace.
             sent = TrialResult.model_validate_json(row)
             # A transient INVALID with attempts left is run again after the retry wait, so it is not done yet.
-            pending = transient_invalid(sent) and retries_left > 0
+            pending = transient_invalid(sent) and retries_left > 0 and not blocked_by_judge(session.judge_config, plan)
             session.live.trial_finished(sent, live_label(sent.harness, sent.model), run.answers, retry_pending=pending)
         with results_path.open("a", encoding="utf-8") as fh:
             fh.write(row + "\n")
@@ -2362,7 +2380,7 @@ async def execute_all(
                   f"{r.verdict.value} {reason}".rstrip(), file=sys.stderr)  # fmt: skip
         return run
 
-    return list(await asyncio.gather(*(one(p) for p in todo)))
+    return [run for run in await asyncio.gather(*(one(p) for p in todo)) if run is not None]
 
 
 def run(tasks: Sequence[Task], harnesses: Sequence[str], models: Sequence[str | None], opts: RunOptions) -> Path:

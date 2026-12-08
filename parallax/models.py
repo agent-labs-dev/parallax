@@ -1164,6 +1164,11 @@ class TrialResult(Model):
     trace_links: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
 
 
+class JudgeStop(Model):
+    reason: str
+    unstarted_trials: int = Field(ge=0)
+
+
 class RunManifest(Model):
     schema_version: Literal["parallax.run/2"] = "parallax.run/2"
     run_id: str
@@ -1181,6 +1186,7 @@ class RunManifest(Model):
     # The live feed's session for this run directory, kept across resumes. Runs in different directories can share
     # a name, so the name alone would merge their feeds. None, and left out, on a run written before the field existed.
     live_session: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    judge_stop: JudgeStop | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="before")
     @classmethod

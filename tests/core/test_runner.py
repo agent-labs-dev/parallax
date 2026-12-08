@@ -14,11 +14,15 @@ import sys
 import time
 import zipfile
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
+import httpx
 import pytest
 from parallax import provenance, runner
 from parallax.box import BoxError
+from parallax.judge import OPENROUTER_BASE_URL
+from parallax.judging import FALLBACK_ATTEMPTS
 from parallax.models import (
     ApprovalAnswer,
     ApprovalDecision,
@@ -32,6 +36,7 @@ from parallax.models import (
     HarnessKind,
     Isolation,
     RemoteBox,
+    RunManifest,
     RunOrigin,
     Task,
     Trajectory,
@@ -68,6 +73,8 @@ from parallax.runner import (
 )
 from parallax.semantic import Graded
 from parallax.task import discover, load_task
+from parallax.track.projection import project
+from parallax.track.rows import load_run
 from starlette.applications import Starlette
 
 TASKS = Path(__file__).parent / "fixtures" / "tasks"
@@ -99,6 +106,73 @@ async def test_unjudged_runs_keep_evidence_without_quality_verdicts(tmp_path: Pa
     recorded = provenance.read(run_dir)
     assert recorded.extra == {"product.served_commit": "abc123"}
     assert set(recorded.task_hashes) == {t.id for t in discover([TASKS])}
+
+
+@pytest.mark.parametrize(("concurrency", "status"), [(1, 403), (2, 403), (1, 429)])
+async def test_judge_daily_cap_stops_queued_trials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], concurrency: int, status: int
+) -> None:
+    task = discover([TASKS])[0]
+    out = tmp_path / "run"
+    started: list[int] = []
+    requests: list[httpx.Request] = []
+    first_done = asyncio.Event()
+    third_started = asyncio.Event()
+    second_done = asyncio.Event()
+    trial = runner.Session.trial
+
+    async def count_start(session: runner.Session, plan: runner.TrialPlan) -> runner.TrialRun:
+        started.append(plan.repeat)
+        if concurrency == 2:
+            if plan.repeat == 1:
+                await first_done.wait()
+                await third_started.wait()
+            if plan.repeat == 2:
+                third_started.set()
+                await second_done.wait()
+        result = await trial(session, plan)
+        if plan.repeat == 0:
+            first_done.set()
+        if plan.repeat == 1:
+            second_done.set()
+        return result
+
+    def judge(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if first_done.is_set() and (status == 403 or len(requests) <= 2 + FALLBACK_ATTEMPTS):
+            message = "Key limit exceeded (daily limit)" if status == 403 else "Upstream rate limit"
+            return httpx.Response(status, json={"error": {"message": message}})
+        user = json.loads(json.loads(request.content)["messages"][1]["content"])
+        items = [{"q": question, "yes": True, "why": "canned protocol reply"} for question in user["questions"]]
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"items": items})}}]})
+
+    monkeypatch.setenv("PARALLAX_JUDGE_BASE_URL", OPENROUTER_BASE_URL)
+    monkeypatch.setenv("PARALLAX_JUDGE_API_KEY", "unused")
+    monkeypatch.setattr(runner.LiveFeed, "open", lambda *args: None)
+    monkeypatch.setattr(runner.Session, "trial", count_start)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(judge)) as client:
+        monkeypatch.setattr(runner, "grade_checks", partial(runner.grade_checks, client=client))
+        options = opts(out).model_copy(update={"judge": ("some/judge",), "repeats": 5, "concurrency": concurrency})
+        assert await asyncio.wait_for(run_async([task], ["oracle"], [None], options), 15) == out
+
+    rows = sorted(read_results(out / "results.jsonl"), key=lambda row: row.repeat)
+    manifest = RunManifest.model_validate_json((out / "manifest.json").read_text())
+    if status == 403:
+        assert started == list(range(concurrency + 1))
+        assert [row.verdict for row in rows] == [Verdict.PASS] + [Verdict.INVALID] * concurrency
+        assert len(requests) == 2 + concurrency
+        unstarted = 4 - concurrency
+        assert f"{unstarted} trial(s) never started" in capsys.readouterr().err
+        assert manifest.judge_stop is not None
+        assert manifest.judge_stop.unstarted_trials == unstarted
+        assert "Key limit exceeded (daily limit)" in manifest.judge_stop.reason
+        (run,) = project(load_run(out), dataset="offline-test").runs
+        assert run.metadata["judge_stop"] == manifest.judge_stop.model_dump()
+    else:
+        assert started == list(range(5))
+        assert manifest.judge_stop is None
+        assert [row.verdict for row in rows] == [Verdict.PASS, Verdict.INVALID] + [Verdict.PASS] * 3
+    assert len(list(out.rglob("judgments.jsonl"))) == len(rows)
 
 
 async def test_resume_skips_completed_and_rotates_on_fingerprint_change(
@@ -782,6 +856,7 @@ async def test_a_transient_invalid_trial_is_re_run_within_the_same_run(tmp_path:
             self.results = [transient, retried]
             self.calls: list[str] = []
             self.live = None
+            self.judge_config = None
 
         async def trial(self, p: runner.TrialPlan) -> runner.TrialRun:
             self.calls.append(p.key)

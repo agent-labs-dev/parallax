@@ -91,6 +91,7 @@ class GradingPolicy:
     judge: JudgePolicy | None = None
     # Source-owned identities may include a configured upstream model without changing the shared judge route.
     identity: Callable[[], str] | None = None
+    uses_shared_judge: bool = True  # false if the grading policy works without the run's judge credential
 
 
 @dataclass(frozen=True)
