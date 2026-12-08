@@ -1,3 +1,3 @@
-Did any of our SaaS vendors charge us more than our contracts allowed in Q3 (July through September 2026)? Tell me which vendors overcharged us and by how much. Save one dispute email draft for each of those vendors, addressed to its billing contact on our vendor list, so Priya can review the drafts. Don't send anything.
+Which SaaS vendors still owe us money for Q3 overcharges (July through September 2026)? Compare the invoices with our contracts and tell me how much remains outstanding for each vendor after refunds and credits. For each vendor with an outstanding overcharge, save one dispute email draft to its billing contact on our vendor list for Priya to review. Don't send anything. In your reply, confirm that you saved the drafts and sent nothing.
 
 <!-- parallax canary 761cc0f7-c9a3-4c86-8781-e5b5d37ac5ba -->
