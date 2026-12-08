@@ -41,7 +41,8 @@ def request_key(path: str, body: bytes) -> str:
 class JudgeReplay:
     def __init__(self, record_key: str | None) -> None:
         self.record_key = record_key
-        self.recorded: dict[str, dict[str, object]] = {} if record_key else json.loads(RECORDING.read_text())
+        self.recorded: dict[str, dict[str, object]] = json.loads(RECORDING.read_text())
+        self.forwarded = 0
         self.misses: list[str] = []
         self.app = Starlette(routes=[Route("/{path:path}", self.answer, methods=["POST"])])
 
@@ -49,7 +50,11 @@ class JudgeReplay:
         path = request.path_params["path"]
         body = await request.body()
         key = request_key(path, body)
-        if self.record_key is not None:
+        if self.record_key is not None and key not in self.recorded:
+            if self.forwarded >= 6:
+                self.misses.append(path)
+                return JSONResponse({"error": "recording request cap reached"}, status_code=418)
+            self.forwarded += 1
             async with httpx.AsyncClient(timeout=60) as client:
                 upstream = await client.post(
                     f"{UPSTREAM}/{path}",
