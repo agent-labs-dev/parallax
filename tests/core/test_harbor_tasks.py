@@ -1,8 +1,10 @@
 import asyncio
 import hashlib
+import io
 import os
 import shutil
 import subprocess
+import tarfile
 import tomllib
 from pathlib import Path
 
@@ -47,6 +49,71 @@ def test_parse_task_dir_reads_the_pinned_harbor_subset():
     assert harbor.tests_digest(FIXTURES / "example-task" / "tests") == spec.tests_digest
 
 
+def test_corrected_harbor_download_checks_archive_and_revalidates_cached_files(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "test.sh").write_bytes(b"#!/bin/sh\nexit 0\n")
+    bundle = io.BytesIO()
+    with tarfile.open(fileobj=bundle, mode="w:gz") as archive:
+        archive.add(source / "test.sh", arcname="test.sh")
+    archive_bytes = bundle.getvalue()
+    pin = harbor.HarborPackagePin(
+        "1.2.3", "a" * 64, hashlib.sha256(archive_bytes).hexdigest(), harbor.tests_digest(source)
+    )
+    storage_url = "https://storage.example.test/revision"
+    downloads = 0
+    manifest_version = "wrong-version"
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        nonlocal downloads
+        if str(request.url) == storage_url:
+            downloads += 1
+            return httpx.Response(200, content=b"wrong archive" if downloads == 1 else archive_bytes)
+        assert request.headers["Harbor-API-Version"] == harbor.HARBOR_API_VERSION
+        if request.url.path.endswith(f"/example-task/versions/sha256:{pin.content_sha256}/manifest"):
+            return httpx.Response(
+                200, json={"id": "version-1", "content_hash": pin.content_sha256, "version": manifest_version}
+            )
+        assert request.url.path.endswith("/versions/version-1/archive")
+        return httpx.Response(200, json={"url": storage_url, "headers": {}})
+
+    cache = tmp_path / "cache"
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        with pytest.raises(harbor.HarborTaskError, match="wrong package version"):
+            harbor._fetch_corrected_task(client, cache, "example-task", pin)
+        manifest_version = pin.version
+        with pytest.raises(harbor.HarborTaskError, match="failed its archive digest"):
+            harbor._fetch_corrected_task(client, cache, "example-task", pin)
+        destination = harbor._fetch_corrected_task(client, cache, "example-task", pin)
+        assert (destination / "test.sh").read_bytes() == (source / "test.sh").read_bytes()
+        assert harbor._fetch_corrected_task(client, cache, "example-task", pin) == destination
+        assert downloads == 2
+        verifier = destination / "test.sh"
+        verifier.unlink()
+        verifier.symlink_to(source / "test.sh")
+        with pytest.raises(harbor.HarborTaskError, match="cached Harbor package failed its tree digest"):
+            harbor._fetch_corrected_task(client, cache, "example-task", pin)
+
+
+def test_corrected_harbor_grades_share_a_judge_identity_and_keep_verifier_revisions():
+    task_dir = FIXTURES / "example-task"
+    spec = harbor.parse_task_dir(task_dir)
+    package_digest = "a" * 64
+    shared = {"source": harbor.TB2_CORRECTED, "policy": harbor.TB2_CORRECTED_POLICY}
+    inherited = harbor._record(spec, task_dir, set(), **shared)
+    revised = harbor._record(spec, task_dir, set(), package_digest=package_digest, **shared)
+    grades = [
+        harbor._graded(task_from_record(harbor.TB2_CORRECTED, record), 1.0, {}) for record in (inherited, revised)
+    ]
+    from parallax.semantic import policy_identity
+
+    identities = {grade.judge_identity for grade in grades}
+    assert identities == {harbor._corrected_policy_identity()}
+    assert harbor._corrected_policy_identity() in policy_identity([task_from_record(harbor.TB2_CORRECTED, inherited)])
+    assert harbor.TERMINAL_BENCH_COMMIT in grades[0].checks[0].detail
+    assert package_digest in grades[1].checks[0].detail
+
+
 def test_tb2_container_argv_uses_the_run_network_for_no_network_tasks():
     spec = harbor.HarborTaskSpec(
         upstream_id="x", instruction="i", docker_image="example/x:1", network_mode="no-network"
@@ -68,7 +135,9 @@ def test_tb2_container_argv_uses_the_run_network_for_no_network_tasks():
 
 
 def test_pinned_tb2_images_resolve_to_registry_digests():
-    assert len(harbor.PINNED_IMAGE_DIGESTS) == harbor.TERMINAL_BENCH_EXPECTED_COUNT
+    assert len(harbor.PINNED_IMAGE_DIGESTS) == harbor.TERMINAL_BENCH_EXPECTED_COUNT + 2
+    for updated_image in ("caffe-cifar-10", "fix-git"):
+        assert harbor.PINNED_IMAGE_DIGESTS[f"alexgshaw/{updated_image}:20260403"].startswith("sha256:")
     digest = harbor.PINNED_IMAGE_DIGESTS["alexgshaw/fix-git:20251031"]
     assert digest.startswith("sha256:")
     spec = harbor.parse_task_dir(FIXTURES / "tiny-task")
