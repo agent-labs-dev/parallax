@@ -8,6 +8,7 @@ All notable changes to Parallax are recorded here. The format follows
 
 ### Fixed
 
+- A seeded trial now records the persona its task was bound to (`binding.json`), and `parallax regrade` grades a seeded run again from its saved world evidence, workspace and that persona instead of refusing it. A trial missing either is refused rather than graded from nothing.
 - The fallback judge request schema limits replies to the question IDs it asks, including on execution-validity checks.
 
 ## [2.0.0.dev70] - 2026-12-05

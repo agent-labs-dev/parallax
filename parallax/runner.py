@@ -124,6 +124,7 @@ from parallax.models import (
 from parallax.protocols import Harness, TrialCosts, TrialDetails, TrialTiming, TrialTraceLinks
 from parallax.semantic import grade_checks, policy_identity, record_grade
 from parallax.task import (
+    BINDING,
     DATE_PLACEHOLDER,
     LITE,
     fill_dates,
@@ -1903,6 +1904,8 @@ class TrialExecution:
             costs = [j.cost() for j in g.judgments]
             unpriced = g.unpriced_calls + sum(n for _, n in costs)
             judge_cost = None if unpriced else sum(known for known, _ in costs)
+        if self.task.seed is not None:
+            self.write(self.dir / BINDING, json.dumps({"persona": self.task.seed.user.email}))
         self.write_evidence(ev)
         finished = self.finish(started, meter, checks, same_family, execution_valid, judged_under, judged_score)
         # From the transcript, not the evidence: a world-less trial has no evidence but did answer. Only the turns

@@ -493,6 +493,42 @@ async def test_an_account_bound_harness_runs_the_world_as_its_own_account(
     assert {tuple(m["to"]) for m in world.seed_state["mail.messages"].values()} == {("px-7@product.test",)}
 
 
+async def test_a_seeded_run_regrades_from_its_saved_evidence_as_the_account_it_ran_as(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from parallax.regrade import RegradeError, regrade
+
+    monkeypatch.setattr(runner, "load_harness", lambda name: Signed())
+    tasks = [t for t in discover([TASKS]) if t.id == "mini-mail"]
+    source = await run_async(tasks, ["signed"], ["m/x"], opts(tmp_path / "r"))
+    (row,) = read_results(source / "results.jsonl")
+    assert row.dir is not None
+    assert json.loads((source / row.dir / "binding.json").read_text()) == {"persona": "px-7@product.test"}
+
+    monkeypatch.setenv("PARALLAX_JUDGE_API_KEY", "t")
+    monkeypatch.setenv("PARALLAX_JUDGE_BASE_URL", "https://fake/v1")
+    sent: list[str] = []
+
+    def judge(request: httpx.Request) -> httpx.Response:
+        sent.append(request.content.decode())
+        questions = json.loads(request.content)["messages"][1]["content"]
+        asked = json.loads(questions if isinstance(questions, str) else questions[0]["text"])["questions"]
+        items = [{"q": q, "why": "seen", "yes": True} for q in asked]
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"items": items})}}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(judge)) as client:
+        done = await regrade(source, tmp_path / "g", tasks, ["m/judge"], client=client)
+    assert (done.regraded, done.kept) == (1, 0)
+    assert sent
+    assert all("px-7@product.test" in body for body in sent)
+    assert not any(tasks[0].seed.user.email in body for body in sent)  # type: ignore[union-attr]
+
+    (source / row.dir / "binding.json").unlink()
+    with pytest.raises(RegradeError, match="binding.json"):
+        await regrade(source, tmp_path / "g2", tasks, ["m/judge"], client=client)
+    assert not (tmp_path / "g2").exists()
+
+
 class Raising(Crashing):
     async def turn(self, t: TurnInput) -> TurnOutput:
         raise RuntimeError("adapter bug")

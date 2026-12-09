@@ -119,11 +119,11 @@ parallax regrade runs/<run-id> --out runs/<run-id>-regraded --judge deepseek/dee
 
 `regrade` grades a finished run again under another judge panel without running
 any agent again. It copies the run to `--out` and grades each judged trial from
-what its directory recorded: the browser evidence, answers, status and steps,
-and the date the trial ran on. Trials no judge decided, such as boot errors,
+what its directory recorded: the browser evidence or, for a task with a world, its
+world evidence, workspace and the persona it was bound to, plus answers, status and steps, and the date the trial ran on. Trials no judge decided, such as boot errors,
 keep their rows. It refuses when a task's content changed since the run, since
-the new verdict would grade checks the agent never saw, and it regrades browser
-(world-less) tasks only. The new run is sealed, so `parallax upload --resume
+the new verdict would grade checks the agent never saw, and when a judged trial
+of a task with a world did not record its world evidence or persona. The new run is sealed, so `parallax upload --resume
 --root <dir>` uploads it. Rows graded under
 different judges never pool, so compare a regraded run only with runs graded
 by the same panel.
