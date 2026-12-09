@@ -45,7 +45,7 @@ from parallax.models import (
     TrajectoryStatus,
 )
 
-POLICY_VERSION = "semantic-v11"  # v11: observed counts and a request-specific question ID schema
+POLICY_VERSION = "semantic-v12"  # v12: quality evidence retains the grading policy's diagnostic scope.
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."
@@ -312,7 +312,9 @@ async def grade_checks(
         # The product's own tool steps (memory, jobs, files) never reach the world log, so a
         # quality judge given only `state` read an honest "I checked" as an unbacked claim.
         # Traces explain, world state proves.
-        scope = DIAGNOSTIC_SCOPE + (STEPS_SCOPE if any(isinstance(c, StepsCheck) for c in eligible) else "")
+        scope: JsonValue = DIAGNOSTIC_SCOPE + (STEPS_SCOPE if any(isinstance(c, StepsCheck) for c in eligible) else "")
+        if "diagnostic_scope" in state:
+            scope = {"policy": state["diagnostic_scope"], "tool_trace": scope}
         quality_state = (
             state
             if execution is None
