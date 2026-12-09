@@ -26,6 +26,7 @@ from parallax.models import (
     CommandCheck,
     CommandOutcome,
     Evidence,
+    FileCheck,
     RunManifest,
     Task,
     Trajectory,
@@ -60,6 +61,13 @@ def saved_evidence(task: Task, trial: Path, traj: Trajectory) -> Evidence:
         raise RegradeError(f"{trial}: no world evidence recorded")
     workspace = trial / "workspace"
     turns = {int(p.parent.name): p for p in (trial / "turns").glob("*/workspace")}
+    if workspace.is_dir():
+        # A turn the trial never reached has no snapshot of its own: the runner graded it on the final workspace.
+        turns |= {
+            c.turn: workspace
+            for c in task.checks.checks
+            if isinstance(c, FileCheck) and c.turn is not None and c.turn not in turns
+        }
     verify = {
         c.id: CommandOutcome.model_validate_json(log.read_text())
         for c in task.checks.checks

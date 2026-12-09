@@ -529,6 +529,27 @@ async def test_a_seeded_run_regrades_from_its_saved_evidence_as_the_account_it_r
     assert not (tmp_path / "g2").exists()
 
 
+async def test_regrade_gives_an_unreached_turn_the_final_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from parallax.models import FailureMode, FileCheck
+    from parallax.regrade import saved_evidence as regrade_evidence
+
+    monkeypatch.setattr(runner, "load_harness", lambda name: Signed())
+    task = [t for t in discover([TASKS]) if t.id == "mini-mail"][0]
+    source = await run_async([task], ["signed"], ["m/x"], opts(tmp_path / "r"))
+    (row,) = read_results(source / "results.jsonl")
+    assert row.dir is not None
+    trial = source / row.dir
+    (trial / "workspace").mkdir(exist_ok=True)
+    (trial / "turns" / "1" / "workspace").mkdir(parents=True)
+    scoped = [FileCheck(kind="file", id=f"t{n}", mode=FailureMode.MISSING_ACTION, path="x", turn=n) for n in (1, 2)]
+    task = task.model_copy(update={"checks": task.checks.model_copy(update={"checks": tuple(scoped)})})
+    traj = Trajectory.model_validate_json((trial / "trajectory.json").read_text())
+    ev = regrade_evidence(task, trial, traj)
+    assert ev.turn_workspaces == {1: trial / "turns" / "1" / "workspace", 2: trial / "workspace"}
+
+
 class Raising(Crashing):
     async def turn(self, t: TurnInput) -> TurnOutput:
         raise RuntimeError("adapter bug")
