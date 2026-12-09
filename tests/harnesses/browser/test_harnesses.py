@@ -37,12 +37,24 @@ from parallax.harnesses.browser.harnesses import (
     _run_v4,
     _usage,
 )
+from parallax.harnesses.browser.toolchain import Toolchain
 from parallax.models import Capability, TurnInput, Usage
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 RUN_ID = UUID("00000000-0000-0000-0000-000000000001")
 SESSION_ID = UUID("00000000-0000-0000-0000-000000000002")
 BROWSER_ID = UUID("00000000-0000-0000-0000-000000000003")
+
+
+@pytest.fixture(autouse=True)
+def _forbid_real_toolchain_provision(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Offline tests must pre-provision `_toolchain` instead of invoking real uv/npm installs."""
+    from parallax.harnesses.browser import harnesses
+
+    async def forbidden(*_args: object, **_kwargs: object) -> object:
+        pytest.fail("offline test attempted to provision real CLI dependencies")
+
+    monkeypatch.setattr(harnesses, "provision", forbidden)
 
 
 def v3_session(*, status: BuAgentSessionStatus = BuAgentSessionStatus.stopped) -> SessionResponse:
@@ -1102,7 +1114,7 @@ def test_a_worker_error_before_ready_names_its_cause() -> None:
     assert "No module named 'browser_use'" in str(error)
 
 
-async def test_a_worker_that_fails_after_its_browser_opened_keeps_the_browser_cost(monkeypatch) -> None:
+async def test_a_worker_that_fails_after_its_browser_opened_keeps_the_browser_cost(monkeypatch, tmp_path) -> None:
     import contextlib
     from pathlib import Path
 
@@ -1128,6 +1140,7 @@ async def test_a_worker_that_fails_after_its_browser_opened_keeps_the_browser_co
     monkeypatch.setattr(harnesses, "cloud_browser", paid_browser)
     monkeypatch.setattr(harnesses, "JsonWorker", Worker)
     harness = BrowserHarnessRunner()
+    harness._toolchain = Toolchain(agent_bin=tmp_path, bin_dir=tmp_path, skill=tmp_path, version="v")
     harness._trial = Trial.model_construct(model="m", home=Path("/home/agent"), env={})
     harness._clock = AttemptClock(bounded=False)
     await harness.turn(TurnInput(index=1, text="find it", new_session=True))
@@ -1135,7 +1148,7 @@ async def test_a_worker_that_fails_after_its_browser_opened_keeps_the_browser_co
     await harness.stop()
 
 
-async def test_a_browser_that_failed_discovery_keeps_its_cost_on_the_attempt(monkeypatch) -> None:
+async def test_a_browser_that_failed_discovery_keeps_its_cost_on_the_attempt(monkeypatch, tmp_path) -> None:
     import contextlib
     from pathlib import Path
 
@@ -1153,6 +1166,7 @@ async def test_a_browser_that_failed_discovery_keeps_its_cost_on_the_attempt(mon
 
     monkeypatch.setattr(harnesses, "cloud_browser", failed_discovery)
     harness = BrowserHarnessRunner()
+    harness._toolchain = Toolchain(agent_bin=tmp_path, bin_dir=tmp_path, skill=tmp_path, version="v")
     harness._trial = Trial.model_construct(model="m", home=Path("/home/agent"), env={})
     harness._clock = AttemptClock(bounded=False)
     await harness.turn(TurnInput(index=1, text="find it", new_session=True))
@@ -1160,7 +1174,9 @@ async def test_a_browser_that_failed_discovery_keeps_its_cost_on_the_attempt(mon
     await harness.stop()
 
 
-async def test_a_site_down_in_the_runners_own_browser_is_an_interruption_before_the_agent(monkeypatch) -> None:
+async def test_a_site_down_in_the_runners_own_browser_is_an_interruption_before_the_agent(
+    monkeypatch, tmp_path
+) -> None:
     import contextlib
     from pathlib import Path
 
@@ -1193,6 +1209,7 @@ async def test_a_site_down_in_the_runners_own_browser_is_an_interruption_before_
     monkeypatch.setattr(harnesses, "browser_site_down", down)
     monkeypatch.setattr(harnesses, "JsonWorker", Worker)
     harness = BrowserHarnessRunner()
+    harness._toolchain = Toolchain(agent_bin=tmp_path, bin_dir=tmp_path, skill=tmp_path, version="v")
     harness._start_url = "https://site.test/start"
     harness._trial = Trial.model_construct(model="m", home=Path("/home/agent"), env={})
     harness._clock = AttemptClock(bounded=False)
@@ -1212,7 +1229,6 @@ async def test_a_browser_harness_trial_costs_its_agent_model_as_well_as_its_brow
 
     from parallax.harnesses.browser import harnesses
     from parallax.harnesses.browser.clock import AttemptClock
-    from parallax.harnesses.browser.toolchain import Toolchain
     from parallax.models import Trial
 
     browser = SimpleNamespace(
