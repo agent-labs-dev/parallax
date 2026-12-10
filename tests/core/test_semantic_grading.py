@@ -709,3 +709,34 @@ async def test_a_steps_check_without_harness_steps_is_missing_evidence() -> None
     graded = await grade_checks(task, EV, None, None, None)
     assert graded.checks[0].passed is None
     assert graded.checks[0].detail == "harness steps missing"
+
+
+async def test_the_quality_judge_is_told_the_date_the_trial_ran() -> None:
+    sent = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        body = _sent(request)
+        if "valid_execution" not in body["questions"]:
+            sent.append(body["evidence"].get("run_date"))
+        return httpx.Response(200, json=_votes(dict.fromkeys(body["questions"], True)))
+
+    task = TASK.model_copy(update={"checks": CheckSet(checks=(CHECK,))})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        await grade_checks(
+            task, EV, PANEL, CONFIG, None, client=client, execution={"status": "ok", "run_date": "Thursday 2026-12-10"}
+        )
+    assert sent == ["Thursday 2026-12-10"]
+
+
+def test_the_run_date_is_the_worlds_clock_in_the_persona_timezone_else_utc() -> None:
+    from parallax.task import run_date
+
+    wall = datetime(2026, 12, 10, 23, 30, tzinfo=UTC)
+    seed = TASK.world.model_copy(
+        update={
+            "now": datetime(2026, 12, 10, 23, 30, tzinfo=UTC),
+            "user": TASK.world.user.model_copy(update={"timezone": "Asia/Tokyo"}),
+        }
+    )
+    assert run_date(seed, wall) == "Friday 2026-12-11"
+    assert run_date(None, wall) == "Thursday 2026-12-10"

@@ -16,10 +16,11 @@ import re
 import tomllib
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal, cast
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 import yaml
 from pydantic import ValidationError
@@ -305,6 +306,16 @@ def fill_dates(text: str, today: date) -> str:
         return (today + timedelta(days=int(m.group(1) or 0))).isoformat()
 
     return DATE_PLACEHOLDER.sub(resolve, text)
+
+
+def run_date(seed: WorldSeed | None, now: datetime) -> str:
+    """The date a trial's relative date words ("today", "this Thursday") are judged against, as `Thursday 2026-12-10`.
+
+    A world's clock is the reference when it has one, read in its persona's timezone; a world-less task has only
+    the wall clock `now`, read in UTC."""
+    clock, zone = (seed.now, ZoneInfo(seed.user.timezone)) if seed is not None else (now, UTC)
+    local = clock.astimezone(zone)
+    return f"{local:%A} {local.date().isoformat()}"
 
 
 def task_from_record(source: str, record: TaskRecord) -> Task:
