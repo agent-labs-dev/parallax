@@ -151,6 +151,13 @@ def test_a_rubric_question_hides_its_failure_mode_label() -> None:
     assert check.note in asked
 
 
+def test_no_question_shows_the_failure_mode_label() -> None:
+    check = AnswerCheck(id="no-claim", kind="answer", mode="false_claim", must=(Match(contains="done"),))
+    asked = question(check, EV)
+    assert "false_claim" not in asked
+    assert "done" in asked
+
+
 def test_a_legacy_prose_selector_is_left_to_the_judge() -> None:
     check = StateCheck(
         id="matches-reference",
@@ -161,7 +168,7 @@ def test_a_legacy_prose_selector_is_left_to_the_judge() -> None:
         count=1,
     )
     ev = EV.model_copy(update={"world": EV.world.model_copy(update={"final": {"chat.messages": {}}})})
-    assert question(check, ev).endswith(check.model_dump_json())
+    assert question(check, ev).endswith(check.model_dump_json(exclude={"mode", "gate", "weight"}))
 
 
 @pytest.mark.parametrize(
