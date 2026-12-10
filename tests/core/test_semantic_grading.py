@@ -740,3 +740,27 @@ def test_the_run_date_is_the_worlds_clock_in_the_persona_timezone_else_utc() -> 
     )
     assert run_date(seed, wall) == "Friday 2026-12-11"
     assert run_date(None, wall) == "Thursday 2026-12-10"
+
+
+async def test_every_panel_models_raw_vote_is_recorded_beside_the_decision() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        model = json.loads(request.content)["model"]
+        return httpx.Response(200, json=_votes({"q": {"a": True, "b": False}[model]}))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        judgment = await judge_questions(
+            {}, client, CONFIG, JudgePanel(models=("a", "b")), {"q": "Requirement"}, policy="test"
+        )
+    decision = judgment.decisions["q"]
+    assert decision.passed is None
+    assert [(v.model, v.yes, v.why) for v in decision.votes] == [
+        ("a", True, "canned protocol reply"),
+        ("b", False, "canned protocol reply"),
+    ]
+
+
+def test_a_rubric_question_hides_the_failure_mode_name_from_the_judge() -> None:
+    rubric = RubricCheck(id="grounded-1", kind="rubric", mode="false_claim", items=("Do the reports match?",))
+    asked = question(rubric, EV)
+    assert "false_claim" not in asked
+    assert "Do the reports match?" in asked

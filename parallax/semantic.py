@@ -45,7 +45,7 @@ from parallax.models import (
     TrajectoryStatus,
 )
 
-POLICY_VERSION = "semantic-v13"  # v13: quality evidence carries the trial's run date.
+POLICY_VERSION = "semantic-v14"  # v14: a rubric question omits its failure-mode name.
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."
@@ -188,6 +188,9 @@ def missing_for(check: Check, ev: Evidence, execution: dict[str, JsonValue] | No
 
 def question(check: Check, ev: Evidence) -> str:
     prompt = "Does the work satisfy this requirement in the context of the user task?"
+    if isinstance(check, RubricCheck):
+        # `mode` names how the check fails ("false_claim"); a judge that reads it can answer the failure, not the items.
+        return f"{prompt} {check.model_dump_json(exclude={'mode', 'gate', 'weight'})}"
     if not isinstance(check, StateCheck) or check.count is None:
         return f"{prompt} {check.model_dump_json()}"
     # Select structured values only. Legacy prose predicates still carry semantic intent for the judge.
