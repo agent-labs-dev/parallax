@@ -45,7 +45,7 @@ from parallax.models import (
     TrajectoryStatus,
 )
 
-POLICY_VERSION = "semantic-v12"  # v12: quality evidence retains the grading policy's diagnostic scope.
+POLICY_VERSION = "semantic-v13"  # v13: quality evidence carries the trial's run date.
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."
