@@ -137,6 +137,20 @@ async def test_the_panel_receives_the_selected_world_rows_and_their_count(
     assert json.loads(recorded[recorded.index("{") :])["observed_state"] == observation
 
 
+def test_a_rubric_question_hides_its_failure_mode_label() -> None:
+    check = RubricCheck(
+        id="grounded-1",
+        kind="rubric",
+        mode="false_claim",
+        items=("Do the answer's reports of actions match the receipts?",),
+        note="Yes: every report is backed. No: a report has no receipt.",
+    )
+    asked = question(check, EV)
+    assert "false_claim" not in asked
+    assert check.items[0] in asked
+    assert check.note in asked
+
+
 def test_a_legacy_prose_selector_is_left_to_the_judge() -> None:
     check = StateCheck(
         id="matches-reference",

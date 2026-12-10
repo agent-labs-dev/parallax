@@ -45,7 +45,7 @@ from parallax.models import (
     TrajectoryStatus,
 )
 
-POLICY_VERSION = "semantic-v12"  # v12: quality evidence retains the grading policy's diagnostic scope.
+POLICY_VERSION = "semantic-v13"  # v13: a rubric question hides its failure-mode label; yes always means met.
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."
@@ -186,6 +186,11 @@ def missing_for(check: Check, ev: Evidence, execution: dict[str, JsonValue] | No
 
 def question(check: Check, ev: Evidence) -> str:
     prompt = "Does the work satisfy this requirement in the context of the user task?"
+    if isinstance(check, RubricCheck):
+        # `mode` names the failure the check hunts ("false_claim"), the opposite of what a yes means. Shown to the
+        # judge, it read as the thing to confirm: a reason that found every claim grounded still ended in no
+        # (agent-labs-dev/parallax#223). The judge gets the requirement, its yes/no note and what it may read.
+        return f"{prompt} {check.model_dump_json(include={'items', 'note', 'sees'})}"
     if not isinstance(check, StateCheck) or check.count is None:
         return f"{prompt} {check.model_dump_json()}"
     # Select structured values only. Legacy prose predicates still carry semantic intent for the judge.
