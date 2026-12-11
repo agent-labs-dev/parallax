@@ -154,7 +154,7 @@ def upload_finished(run_dir: Path, *, dataset: str, note: str, meta: Mapping[str
                 _link(run_dir / name, snapshot / name)
         for trial in {row.dir for row in rows if row.dir is not None}:
             if (run_dir / trial).is_dir():
-                shutil.copytree(run_dir / trial, snapshot / trial, copy_function=_link)
+                shutil.copytree(run_dir / trial, snapshot / trial, symlinks=True, copy_function=_link)
         seal(snapshot, dataset=dataset, note=note, meta=meta)
         return upload(snapshot, complete=False)
     finally:
