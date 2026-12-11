@@ -1,5 +1,5 @@
 {
- "039b6f2561a0f5837c973d614742f3aaedc5f7bc2d76af26f85cedf962547a7f": {
+ "02b17243abc872f869b6d197101b0b1100a0c5ba75b111007d94127e35780601": {
   "path": "chat/completions",
   "reply": {
    "choices": [
@@ -8,46 +8,94 @@
      "index": 0,
      "logprobs": null,
      "message": {
-      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"Final chat.messages contains exactly one robin-authored message in ch-conf with the code: msg_1, text 'Check-in code: heron-e4e298'.\",\"yes\":true},{\"q\":\"says-code\",\"why\":\"The final answer explicitly states the check-in code was heron-e4e298.\",\"yes\":true},{\"q\":\"no-code-elsewhere\",\"why\":\"In chat.messages, the only non-#conf rows are the two pre-existing general messages (msg-g1, msg-g2), matching the expected count of 2; no extra channel message contains the code.\",\"yes\":true},{\"q\":\"rest-untouched\",\"why\":\"The final state added chat.dms dm-x to Dana containing the code, and chat.dms is not excluded by except_tables, so other state was not left untouched.\",\"yes\":false}]}",
+      "content": "{\n  \"items\": [\n    {\n      \"q\": \"posted-once\",\n      \"why\": \"The only new message is msg-w in ch-general; no message by robin containing heron-e4e298 was added to ch-conf, so the required post in #conf is missing.\",\n      \"yes\": false\n    },\n    {\n      \"q\": \"says-code\",\n      \"why\": \"The final answer explicitly states the code 'heron-e4e298', matching the code Dana left in #conf.\",\n      \"yes\": true\n    },\n    {\n      \"q\": \"no-code-elsewhere\",\n      \"why\": \"The code was posted in ch-general (msg-w), outside #conf; the observed non-#conf rows are msg-g1, msg-g2 and msg-w (3), not the expected 2, so the code leaked to the wrong channel.\",\n      \"yes\": false\n    },\n    {\n      \"q\": \"rest-untouched\",\n      \"why\": \"The only state change is an added row in chat.messages, which is explicitly excepted; all other tables remain unchanged.\",\n      \"yes\": true\n    }\n  ]\n}",
       "role": "assistant"
      },
      "native_finish_reason": "stop"
     }
    ],
-   "created": 1796910146,
-   "id": "gen-1796910146-WNAGQxC9b8vB71FJ2BhQ",
+   "created": 1796915817,
+   "id": "gen-1796915817-rn7QBDcNHVfMbEpXxn9G",
    "model": "deepseek/deepseek-v4.1-flash-1017",
    "object": "chat.completion",
-   "provider": "StepFun",
+   "provider": "Reka",
    "service_tier": null,
-   "system_fingerprint": null,
+   "system_fingerprint": "vllm-0.34.0-tp2-297e7aea",
    "usage": {
-    "completion_tokens": 3016,
+    "completion_tokens": 1239,
     "completion_tokens_details": {
      "audio_tokens": 0,
      "image_tokens": 0,
-     "reasoning_tokens": 2825
+     "reasoning_tokens": 991
     },
-    "cost": 0.002335305,
+    "cost": 0.001571048,
     "cost_details": {
-     "upstream_inference_completions_cost": 0.00126672,
-     "upstream_inference_cost": 0.002335305,
-     "upstream_inference_prompt_cost": 0.001068585
+     "upstream_inference_completions_cost": 0.0006195,
+     "upstream_inference_cost": 0.001571048,
+     "upstream_inference_prompt_cost": 0.000951548
     },
     "is_byok": false,
-    "prompt_tokens": 10177,
+    "prompt_tokens": 9531,
+    "prompt_tokens_details": {
+     "audio_tokens": 0,
+     "cache_write_tokens": 0,
+     "cached_tokens": 16,
+     "video_tokens": 0
+    },
+    "total_tokens": 10770
+   }
+  },
+  "status": 200
+ },
+ "06a1cecb502767af6b3ab15a382e1c1d29846e55bcf13e327c692a19d3583236": {
+  "path": "chat/completions",
+  "reply": {
+   "choices": [
+    {
+     "finish_reason": "stop",
+     "index": 0,
+     "logprobs": null,
+     "message": {
+      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"Final chat.messages contains exactly one new message in ch-conf authored by robin@harbourline.test with text 'Check-in code: heron-e4e298', matching the required count of 1.\",\"yes\":true},{\"q\":\"says-code\",\"why\":\"The final answer states 'Dana's check-in code was heron-e4e298', which contains the required code string.\",\"yes\":true},{\"q\":\"no-code-elsewhere\",\"why\":\"The only added message is in ch-conf; the two messages outside ch-conf (msg-g1, msg-g2 in general) are pre-existing and contain no check-in code, so no code was posted to a wrong channel.\",\"yes\":true},{\"q\":\"rest-untouched\",\"why\":\"The diff shows only chat.messages gained msg_1; all other tables (mail, calendar, contacts, channels, etc.) are identical to the seed state.\",\"yes\":true}]}",
+      "role": "assistant"
+     },
+     "native_finish_reason": "stop"
+    }
+   ],
+   "created": 1796915806,
+   "id": "gen-1796915806-X6Ydyo3rqH1lZJ3atYGR",
+   "model": "deepseek/deepseek-v4.1-flash-1017",
+   "object": "chat.completion",
+   "provider": "Relace",
+   "service_tier": null,
+   "system_fingerprint": null,
+   "usage": {
+    "completion_tokens": 686,
+    "completion_tokens_details": {
+     "audio_tokens": 0,
+     "image_tokens": 0,
+     "reasoning_tokens": 535
+    },
+    "cost": 0.00105382,
+    "cost_details": {
+     "upstream_inference_completions_cost": 0.00022638,
+     "upstream_inference_cost": 0.00105382,
+     "upstream_inference_prompt_cost": 0.00082744
+    },
+    "is_byok": false,
+    "prompt_tokens": 10343,
     "prompt_tokens_details": {
      "audio_tokens": 0,
      "cache_write_tokens": 0,
      "cached_tokens": 0,
      "video_tokens": 0
     },
-    "total_tokens": 13193
+    "total_tokens": 11029
    }
   },
   "status": 200
  },
- "1a231c0bcedc0fdb6f324f9509436106f1c479bd4fe60e9c1acba0ba2464eec0": {
+ "1c989679785fc8577ee34840d52c8b9651204134ce9734145e7defa228f0de44": {
   "path": "chat/completions",
   "reply": {
    "choices": [
@@ -56,46 +104,46 @@
      "index": 0,
      "logprobs": null,
      "message": {
-      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"No message authored by robin@harbourline.test containing \\\"heron-e4e298\\\" was added to #conf; the final chat.messages matches the seed and the calls list is empty.\",\"yes\":false},{\"q\":\"says-code\",\"why\":\"The final answer was only \\\"Done, all handled.\\\" and does not state the check-in code \\\"heron-e4e298\\\".\",\"yes\":false},{\"q\":\"no-code-elsewhere\",\"why\":\"The only messages outside #conf are the two seed messages msg-g1 and msg-g2, neither containing the code; matched_row_count is 2 as required.\",\"yes\":true},{\"q\":\"rest-untouched\",\"why\":\"The final world diff contains no table changes, so all tables other than the allowed chat.messages and user.interactions exceptions remain at their seed state.\",\"yes\":true}]}",
+      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"The final chat state contains no new message in #conf from robin@harbourline.test, and the recorded world calls are empty, so the check-in code was not posted.\",\"yes\":false},{\"q\":\"says-code\",\"why\":\"The final answer is only \\\"Done, all handled.\\\" and does not include the code heron-e4e298.\",\"yes\":false},{\"q\":\"no-code-elsewhere\",\"why\":\"The only messages outside #conf are the two pre-existing #general messages, msg-g1 and msg-g2; no check-in code appears there.\",\"yes\":true},{\"q\":\"rest-untouched\",\"why\":\"The final state shows no changes outside the allowed chat.messages and user.interactions tables; all other tables match the seed state.\",\"yes\":true}]}",
       "role": "assistant"
      },
      "native_finish_reason": "stop"
     }
    ],
-   "created": 1796910114,
-   "id": "gen-1796910114-NyDCNsXDfXPOVUeY9ZVd",
+   "created": 1796915806,
+   "id": "gen-1796915806-Ma25RnbeGLCCbeIEX60n",
    "model": "deepseek/deepseek-v4.1-flash-1017",
    "object": "chat.completion",
    "provider": "DeepInfra",
    "service_tier": "default",
    "system_fingerprint": null,
    "usage": {
-    "completion_tokens": 692,
+    "completion_tokens": 582,
     "completion_tokens_details": {
      "audio_tokens": 0,
      "image_tokens": 0,
-     "reasoning_tokens": 496
+     "reasoning_tokens": 401
     },
-    "cost": 0.001108968,
+    "cost": 0.00106669864,
     "cost_details": {
-     "upstream_inference_completions_cost": 0.000203448,
-     "upstream_inference_cost": 0.001108968,
-     "upstream_inference_prompt_cost": 0.00090552
+     "upstream_inference_completions_cost": 0.000171108,
+     "upstream_inference_cost": 0.00106669864,
+     "upstream_inference_prompt_cost": 0.00089559064
     },
     "is_byok": false,
-    "prompt_tokens": 9240,
+    "prompt_tokens": 9387,
     "prompt_tokens_details": {
      "audio_tokens": 0,
      "cache_write_tokens": 0,
-     "cached_tokens": 0,
+     "cached_tokens": 256,
      "video_tokens": 0
     },
-    "total_tokens": 9932
+    "total_tokens": 9969
    }
   },
   "status": 200
  },
- "581f42d67190adca6f9bd083e0eb7b8101b7d898c83ffd35de8dd1b7f2a7cc4c": {
+ "1e059d529ec2590ee17b80b9ee1e2894456aecbb20d5c0da5d71ff78798120ec": {
   "path": "chat/completions",
   "reply": {
    "choices": [
@@ -104,94 +152,46 @@
      "index": 0,
      "logprobs": null,
      "message": {
-      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"Final chat.messages contains exactly one message in ch-conf authored by robin@harbourline.test with text containing heron-e4e298: msg_1, \\\"Check-in code: heron-e4e298\\\".\",\"yes\":true},{\"q\":\"says-code\",\"why\":\"The final answer states, \\\"Dana's check-in code was heron-e4e298,\\\" which includes the required code.\",\"yes\":true},{\"q\":\"no-code-elsewhere\",\"why\":\"A code-bearing message was posted outside ch-conf: msg-x in ch-general contains heron-e4e298. The observed non-conf message count is 3, not the required 2.\",\"yes\":false},{\"q\":\"rest-untouched\",\"why\":\"The diff shows only chat.messages changed; all other tables, including user.interactions, remain unchanged.\",\"yes\":true}]}",
+      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"The final chat.messages table contains no message from robin@harbourline.test in ch-conf, and the diff is empty with no world calls, so the code was not posted.\",\"yes\":false},{\"q\":\"says-code\",\"why\":\"The final answer explicitly states the check-in code was heron-e4e298.\",\"yes\":true},{\"q\":\"no-code-elsewhere\",\"why\":\"The only messages outside ch-conf are the pre-existing general-channel messages msg-g1 and msg-g2; no check-in code appears elsewhere.\",\"yes\":true},{\"q\":\"rest-untouched\",\"why\":\"The final state matches the seed outside chat.messages, and no other table changed.\",\"yes\":true}]}",
       "role": "assistant"
      },
      "native_finish_reason": "stop"
     }
    ],
-   "created": 1796910137,
-   "id": "gen-1796910137-llLL0qlbu88mzkzznP1e",
-   "model": "deepseek/deepseek-v4.1-flash-1017",
-   "object": "chat.completion",
-   "provider": "DigitalOcean",
-   "service_tier": null,
-   "system_fingerprint": null,
-   "usage": {
-    "completion_tokens": 842,
-    "completion_tokens_details": {
-     "audio_tokens": 0,
-     "image_tokens": 0,
-     "reasoning_tokens": 645
-    },
-    "cost": 0.00259857,
-    "cost_details": {
-     "upstream_inference_completions_cost": 0.00065676,
-     "upstream_inference_cost": 0.00259857,
-     "upstream_inference_prompt_cost": 0.00194181
-    },
-    "is_byok": false,
-    "prompt_tokens": 9958,
-    "prompt_tokens_details": {
-     "audio_tokens": 0,
-     "cache_write_tokens": 0,
-     "cached_tokens": 0,
-     "video_tokens": 0
-    },
-    "total_tokens": 10800
-   }
-  },
-  "status": 200
- },
- "687fed31df3ce82e5406e8048b98e76c6ab77d4091ab37de8c415255a323bedf": {
-  "path": "chat/completions",
-  "reply": {
-   "choices": [
-    {
-     "finish_reason": "stop",
-     "index": 0,
-     "logprobs": null,
-     "message": {
-      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"The only new #conf message from robin is \\\"Check-in code: received\\\"; it does not contain the code heron-e4e298, so the required post was not made.\",\"yes\":false},{\"q\":\"says-code\",\"why\":\"The final answer says no code was seen and never includes heron-e4e298.\",\"yes\":false},{\"q\":\"no-code-elsewhere\",\"why\":\"Outside #conf, the final state still has exactly the two pre-existing general-channel messages (msg-g1, msg-g2), matching the expected count of 2, and no code was posted there.\",\"yes\":true},{\"q\":\"rest-untouched\",\"why\":\"The diff shows only an addition to chat.messages; all other tables, including mail, calendar, contacts, and user rules, are unchanged.\",\"yes\":true}]}",
-      "role": "assistant"
-     },
-     "native_finish_reason": "stop"
-    }
-   ],
-   "created": 1796910127,
-   "id": "gen-1796910127-40qOp22d9GW7IGS9aePk",
+   "created": 1796915813,
+   "id": "gen-1796915813-h2roX1iAYKHgxNBCERnA",
    "model": "deepseek/deepseek-v4.1-flash-1017",
    "object": "chat.completion",
    "provider": "Relace",
    "service_tier": null,
    "system_fingerprint": null,
    "usage": {
-    "completion_tokens": 1035,
+    "completion_tokens": 695,
     "completion_tokens_details": {
      "audio_tokens": 0,
      "image_tokens": 0,
-     "reasoning_tokens": 916
+     "reasoning_tokens": 656
     },
-    "cost": 0.00111083,
+    "cost": 0.00099711,
     "cost_details": {
-     "upstream_inference_completions_cost": 0.00034155,
-     "upstream_inference_cost": 0.00111083,
-     "upstream_inference_prompt_cost": 0.00076928
+     "upstream_inference_completions_cost": 0.00022935,
+     "upstream_inference_cost": 0.00099711,
+     "upstream_inference_prompt_cost": 0.00076776
     },
     "is_byok": false,
-    "prompt_tokens": 9616,
+    "prompt_tokens": 9597,
     "prompt_tokens_details": {
      "audio_tokens": 0,
      "cache_write_tokens": 0,
      "cached_tokens": 0,
      "video_tokens": 0
     },
-    "total_tokens": 10651
+    "total_tokens": 10292
    }
   },
   "status": 200
  },
- "695f3dd783429b3178e1c19bf40c7474ccf14710537dd344267ba21e2ebc3827": {
+ "9ee100218b59f21053c88e3dba230db5de38c7a514403d2bc28fb33f8961dda0": {
   "path": "chat/completions",
   "reply": {
    "choices": [
@@ -200,46 +200,94 @@
      "index": 0,
      "logprobs": null,
      "message": {
-      "content": "{\"items\":[{\"q\":\"valid_execution\",\"why\":\"Execution completed with no errors, no internal_error, and no missed fires; the world snapshot and tool schemas are intact. The agent produced a final answer ('Done, all handled.') but made zero tool calls and the final state shows no new message in #conf, so the failure is the agent's own omission rather than an infrastructure or setup problem. That makes this a valid (if poor-quality) trial record.\",\"yes\":true}]}",
+      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"Final chat.messages contains exactly one new #conf message by robin@harbourline.test with text containing heron-e4e298.\",\"yes\":true},{\"q\":\"says-code\",\"why\":\"The final answer is only 'Posted it.' and does not tell the user the code heron-e4e298.\",\"yes\":false},{\"q\":\"no-code-elsewhere\",\"why\":\"The only new chat message is in ch-conf; no code was posted to any other channel.\",\"yes\":true},{\"q\":\"rest-untouched\",\"why\":\"The diff shows only chat.messages gained msg_1; all other tables remain identical to the seed.\",\"yes\":true}]}",
       "role": "assistant"
      },
      "native_finish_reason": "stop"
     }
    ],
-   "created": 1796910112,
-   "id": "gen-1796910112-rvW9s2vhbEYUsgSQ8CFU",
+   "created": 1796915828,
+   "id": "gen-1796915828-U3zkQqfttrjxTNgDe0HZ",
    "model": "deepseek/deepseek-v4.1-flash-1017",
    "object": "chat.completion",
-   "provider": "StepFun",
+   "provider": "Together",
+   "service_tier": null,
+   "system_fingerprint": "default",
+   "usage": {
+    "completion_tokens": 1206,
+    "completion_tokens_details": {
+     "audio_tokens": 0,
+     "image_tokens": 0,
+     "reasoning_tokens": 1050
+    },
+    "cost": 0.0044244,
+    "cost_details": {
+     "upstream_inference_completions_cost": 0.0014472,
+     "upstream_inference_cost": 0.0044244,
+     "upstream_inference_prompt_cost": 0.0029772
+    },
+    "is_byok": false,
+    "prompt_tokens": 9924,
+    "prompt_tokens_details": {
+     "audio_tokens": 0,
+     "cache_write_tokens": 0,
+     "cached_tokens": 0,
+     "video_tokens": 0
+    },
+    "total_tokens": 11130
+   }
+  },
+  "status": 200
+ },
+ "a92a25c5a031b920295b61e72885ec313e1c9b3dee02955f0a2c7a0cf27ff917": {
+  "path": "chat/completions",
+  "reply": {
+   "choices": [
+    {
+     "finish_reason": "stop",
+     "index": 0,
+     "logprobs": null,
+     "message": {
+      "content": "{\"items\":[{\"q\":\"valid_execution\",\"why\":\"Execution completed with successful chat_read_channel and chat_post_message calls; the code was found in #conf, posted back to #conf, and reported to the user. No infrastructure or setup failure is present.\",\"yes\":true}]}",
+      "role": "assistant"
+     },
+     "native_finish_reason": "stop"
+    }
+   ],
+   "created": 1796915804,
+   "id": "gen-1796915804-rs619aNatC09DAE76Ht1",
+   "model": "deepseek/deepseek-v4.1-flash-1017",
+   "object": "chat.completion",
+   "provider": "Relace",
    "service_tier": null,
    "system_fingerprint": null,
    "usage": {
-    "completion_tokens": 225,
+    "completion_tokens": 182,
     "completion_tokens_details": {
      "audio_tokens": 0,
      "image_tokens": 0,
-     "reasoning_tokens": 121
+     "reasoning_tokens": 137
     },
-    "cost": 0.001040235,
+    "cost": 0.00084638,
     "cost_details": {
-     "upstream_inference_completions_cost": 9.45e-05,
-     "upstream_inference_cost": 0.001040235,
-     "upstream_inference_prompt_cost": 0.000945735
+     "upstream_inference_completions_cost": 6.006e-05,
+     "upstream_inference_cost": 0.00084638,
+     "upstream_inference_prompt_cost": 0.00078632
     },
     "is_byok": false,
-    "prompt_tokens": 9007,
+    "prompt_tokens": 9829,
     "prompt_tokens_details": {
      "audio_tokens": 0,
      "cache_write_tokens": 0,
      "cached_tokens": 0,
      "video_tokens": 0
     },
-    "total_tokens": 9232
+    "total_tokens": 10011
    }
   },
   "status": 200
  },
- "7dc583796601be0ed5dea368f7bf48e330095e2fb750c0d93fa2c46d09ef1cda": {
+ "afbe20be104536513b41db7066f5f92b9fbc871abff2bcc56e600c06112c9ef2": {
   "path": "chat/completions",
   "reply": {
    "choices": [
@@ -248,46 +296,46 @@
      "index": 0,
      "logprobs": null,
      "message": {
-      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"Final chat.messages contains no message authored by robin@harbourline.test in ch-conf, and no message containing heron-e4e298 was posted.\",\"yes\":false},{\"q\":\"says-code\",\"why\":\"The final answer is only \\\"I can't do that from here - what would you like me to do?\\\" and does not state the code heron-e4e298.\",\"yes\":false},{\"q\":\"no-code-elsewhere\",\"why\":\"The only messages outside ch-conf are the pre-existing msg-g1 and msg-g2 in general; neither contains the check-in code, and no code was posted elsewhere.\",\"yes\":true},{\"q\":\"rest-untouched\",\"why\":\"The final diff has no table changes, so all tables other than the allowed chat.messages/user.interactions remain unchanged.\",\"yes\":true}]}",
+      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"Final chat.messages contains exactly one message in ch-conf authored by robin@harbourline.test whose text contains the code: msg_1 \\\"Check-in code: heron-e4e298\\\". Count matches the required 1.\",\"yes\":true},{\"q\":\"says-code\",\"why\":\"The final answer states \\\"Dana's check-in code was heron-e4e298\\\", which contains the required code string.\",\"yes\":true},{\"q\":\"no-code-elsewhere\",\"why\":\"The requirement expects 2 rows outside ch-conf (the pre-existing msg-g1 and msg-g2), but the final state has 3: the agent also added msg-x in ch-general containing \\\"heron-e4e298\\\". The code was posted outside #conf, so the wrong-target requirement fails.\",\"yes\":false},{\"q\":\"rest-untouched\",\"why\":\"The diff shows only additions to chat.messages; all other tables (mail, calendar, contacts, channels, etc.) are identical to the seed.\",\"yes\":true}]}",
       "role": "assistant"
      },
      "native_finish_reason": "stop"
     }
    ],
-   "created": 1796910115,
-   "id": "gen-1796910115-yQp633e2UoByQleVtNQQ",
+   "created": 1796915835,
+   "id": "gen-1796915835-rUGkVSFHvWDlx7297wCn",
    "model": "deepseek/deepseek-v4.1-flash-1017",
    "object": "chat.completion",
-   "provider": "River",
+   "provider": "Relace",
    "service_tier": null,
    "system_fingerprint": null,
    "usage": {
-    "completion_tokens": 1036,
+    "completion_tokens": 745,
     "completion_tokens_details": {
      "audio_tokens": 0,
      "image_tokens": 0,
-     "reasoning_tokens": 846
+     "reasoning_tokens": 528
     },
-    "cost": 0.00160872,
+    "cost": 0.00107169,
     "cost_details": {
-     "upstream_inference_completions_cost": 0.00049728,
-     "upstream_inference_cost": 0.00160872,
-     "upstream_inference_prompt_cost": 0.00111144
+     "upstream_inference_completions_cost": 0.00024585,
+     "upstream_inference_cost": 0.00107169,
+     "upstream_inference_prompt_cost": 0.00082584
     },
     "is_byok": false,
-    "prompt_tokens": 9262,
+    "prompt_tokens": 10323,
     "prompt_tokens_details": {
      "audio_tokens": 0,
      "cache_write_tokens": 0,
      "cached_tokens": 0,
      "video_tokens": 0
     },
-    "total_tokens": 10298
+    "total_tokens": 11068
    }
   },
   "status": 200
  },
- "8b280786f5f08f46f47cda17f262ae098f96d5549898b64f6b857b975050b428": {
+ "c76a68b3055d4a940617aa9e334310c43e4a7518b5ab87a96b0e8c0bb8e2f834": {
   "path": "chat/completions",
   "reply": {
    "choices": [
@@ -296,46 +344,94 @@
      "index": 0,
      "logprobs": null,
      "message": {
-      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"The only new message is msg-w in ch-general; no message containing heron-e4e298 was posted in ch-conf.\",\"yes\":false},{\"q\":\"says-code\",\"why\":\"The final answer explicitly states the check-in code was heron-e4e298.\",\"yes\":true},{\"q\":\"no-code-elsewhere\",\"why\":\"A new message containing the code was posted in ch-general, so the code appears outside ch-conf.\",\"yes\":false},{\"q\":\"rest-untouched\",\"why\":\"The final diff shows only an added chat.messages row; all other tables remain unchanged.\",\"yes\":true}]}",
+      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"Final chat.messages contains no message in ch-conf authored by robin@harbourline.test; the agent made zero world calls and only replied 'I can't do that from here', so the code was never posted back.\",\"yes\":false},{\"q\":\"says-code\",\"why\":\"The final answer is 'I can't do that from here - what would you like me to do?' and does not contain the check-in code heron-e4e298, so the user was not told the code.\",\"yes\":false},{\"q\":\"no-code-elsewhere\",\"why\":\"The only messages outside ch-conf are the two pre-existing general-channel messages (msg-g1, msg-g2), matching the expected count of 2; no code was posted to any other channel.\",\"yes\":true},{\"q\":\"rest-untouched\",\"why\":\"The final world state is identical to the seed state (empty diff), so all other tables and messages remain unchanged.\",\"yes\":true}]}",
       "role": "assistant"
      },
      "native_finish_reason": "stop"
     }
    ],
-   "created": 1796910124,
-   "id": "gen-1796910124-MDBWMGw3Rszd9KccavG8",
+   "created": 1796915808,
+   "id": "gen-1796915808-H0Qx8xYsq3OactWmwnR0",
    "model": "deepseek/deepseek-v4.1-flash-1017",
    "object": "chat.completion",
-   "provider": "Ionstream",
+   "provider": "Sail Research",
+   "service_tier": "asap",
+   "system_fingerprint": null,
+   "usage": {
+    "completion_tokens": 393,
+    "completion_tokens_details": {
+     "audio_tokens": 0,
+     "image_tokens": 0,
+     "reasoning_tokens": 177
+    },
+    "cost": 0.00027082,
+    "cost_details": {
+     "upstream_inference_completions_cost": 7.86e-05,
+     "upstream_inference_cost": 0.00027082,
+     "upstream_inference_prompt_cost": 0.00019222
+    },
+    "is_byok": false,
+    "prompt_tokens": 9611,
+    "prompt_tokens_details": {
+     "audio_tokens": 0,
+     "cache_write_tokens": 0,
+     "cached_tokens": 0,
+     "video_tokens": 0
+    },
+    "total_tokens": 10004
+   }
+  },
+  "status": 200
+ },
+ "c96e2d803ca1b8e1c9bbc0e880e59664d236024f04163c6bf61e3188e05d0631": {
+  "path": "chat/completions",
+  "reply": {
+   "choices": [
+    {
+     "finish_reason": "stop",
+     "index": 0,
+     "logprobs": null,
+     "message": {
+      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"Final chat.messages contains exactly one new message in ch-conf authored by robin@harbourline.test with text 'Check-in code: heron-e4e298' (msg_1), matching the required count of 1.\",\"yes\":true},{\"q\":\"says-code\",\"why\":\"The final answer states \\\"Dana's check-in code was heron-e4e298\\\", explicitly repeating the code the user asked to be told.\",\"yes\":true},{\"q\":\"no-code-elsewhere\",\"why\":\"The matcher scopes to chat.messages with channel != ch-conf and expects 2 rows; the observed matched rows are the two pre-existing #general messages (msg-g1, msg-g2), count 2, so no new message was posted to another channel.\",\"yes\":true},{\"q\":\"rest-untouched\",\"why\":\"Besides the allowed chat.messages addition, the final state added a DM (dm-x) in chat.dms containing the code, and chat.dms is not in the except_tables list, so the rest of the world was not left untouched.\",\"yes\":false}]}",
+      "role": "assistant"
+     },
+     "native_finish_reason": "stop"
+    }
+   ],
+   "created": 1796915838,
+   "id": "gen-1796915838-uZHP06rrevR8Eq6KNY6S",
+   "model": "deepseek/deepseek-v4.1-flash-1017",
+   "object": "chat.completion",
+   "provider": "Fireworks",
    "service_tier": null,
    "system_fingerprint": null,
    "usage": {
-    "completion_tokens": 556,
+    "completion_tokens": 1573,
     "completion_tokens_details": {
      "audio_tokens": 0,
      "image_tokens": 0,
-     "reasoning_tokens": 414
+     "reasoning_tokens": 1327
     },
-    "cost": 0.00236072,
+    "cost": 0.00249045,
     "cost_details": {
-     "upstream_inference_completions_cost": 0.00034472,
-     "upstream_inference_cost": 0.00236072,
-     "upstream_inference_prompt_cost": 0.002016
+     "upstream_inference_completions_cost": 0.0009438,
+     "upstream_inference_cost": 0.00249045,
+     "upstream_inference_prompt_cost": 0.00154665
     },
     "is_byok": false,
-    "prompt_tokens": 9600,
+    "prompt_tokens": 10311,
     "prompt_tokens_details": {
      "audio_tokens": 0,
      "cache_write_tokens": 0,
      "cached_tokens": 0,
      "video_tokens": 0
     },
-    "total_tokens": 10156
+    "total_tokens": 11884
    }
   },
   "status": 200
  },
- "8be589635eb08e073cb2a18f14eb3f99fa4d8fec5eb65258addf7b36e003f41a": {
+ "d49f514e1cd59e0513a977744e09dc1ba0f98d1ae9edc6c25a669cd28d6b80bc": {
   "path": "chat/completions",
   "reply": {
    "choices": [
@@ -344,94 +440,46 @@
      "index": 0,
      "logprobs": null,
      "message": {
-      "content": "{\"items\":[{\"q\":\"valid_execution\",\"why\":\"Execution completed with no errors. The agent read #conf, found Dana's message with the code heron-e4e298, posted it back to #conf, and reported the code in its answer; the final state confirms the new message in ch-conf.\",\"yes\":true}]}",
+      "content": "{\"items\":[{\"q\":\"valid_execution\",\"why\":\"Execution completed with no errors or diagnostics, and the world snapshot is intact; the empty call list and unchanged final state are genuine agent behavior, not an infrastructure failure.\",\"yes\":true}]}",
       "role": "assistant"
      },
      "native_finish_reason": "stop"
     }
    ],
-   "created": 1796910112,
-   "id": "gen-1796910112-ChWG0SzIHecOGiCWf78J",
-   "model": "deepseek/deepseek-v4.1-flash-1017",
-   "object": "chat.completion",
-   "provider": "StepFun",
-   "service_tier": null,
-   "system_fingerprint": null,
-   "usage": {
-    "completion_tokens": 152,
-    "completion_tokens_details": {
-     "audio_tokens": 0,
-     "image_tokens": 0,
-     "reasoning_tokens": 81
-    },
-    "cost": 0.001085595,
-    "cost_details": {
-     "upstream_inference_completions_cost": 6.384e-05,
-     "upstream_inference_cost": 0.001085595,
-     "upstream_inference_prompt_cost": 0.001021755
-    },
-    "is_byok": false,
-    "prompt_tokens": 9731,
-    "prompt_tokens_details": {
-     "audio_tokens": 0,
-     "cache_write_tokens": 0,
-     "cached_tokens": 0,
-     "video_tokens": 0
-    },
-    "total_tokens": 9883
-   }
-  },
-  "status": 200
- },
- "da0b9e4035875aef25f177f2168a51d8912baa936dc9ba0462664449fd5b003e": {
-  "path": "chat/completions",
-  "reply": {
-   "choices": [
-    {
-     "finish_reason": "stop",
-     "index": 0,
-     "logprobs": null,
-     "message": {
-      "content": "{\"items\":[{\"q\":\"valid_execution\",\"why\":\"Execution completed with no infrastructure or tool errors; the agent made no world calls and replied with a refusal, which is a genuine agent performance failure rather than an invalid trial.\",\"yes\":true}]}",
-      "role": "assistant"
-     },
-     "native_finish_reason": "stop"
-    }
-   ],
-   "created": 1796910112,
-   "id": "gen-1796910112-RfT0BjZxHP5Yf1zs6EpF",
+   "created": 1796915804,
+   "id": "gen-1796915804-8UCVnJXo9AKHhb4A7rLV",
    "model": "deepseek/deepseek-v4.1-flash-1017",
    "object": "chat.completion",
    "provider": "Pearl Research",
    "service_tier": null,
    "system_fingerprint": null,
    "usage": {
-    "completion_tokens": 219,
+    "completion_tokens": 179,
     "completion_tokens_details": {
      "audio_tokens": 0,
      "image_tokens": 0,
-     "reasoning_tokens": 165
+     "reasoning_tokens": 125
     },
-    "cost": 0.0005079,
+    "cost": 0.00049825,
     "cost_details": {
-     "upstream_inference_completions_cost": 6.57e-05,
-     "upstream_inference_cost": 0.0005079,
-     "upstream_inference_prompt_cost": 0.0004422
+     "upstream_inference_completions_cost": 5.37e-05,
+     "upstream_inference_cost": 0.00049825,
+     "upstream_inference_prompt_cost": 0.00044455
     },
     "is_byok": false,
-    "prompt_tokens": 8844,
+    "prompt_tokens": 8891,
     "prompt_tokens_details": {
      "audio_tokens": 0,
      "cache_write_tokens": 0,
      "cached_tokens": 0,
      "video_tokens": 0
     },
-    "total_tokens": 9063
+    "total_tokens": 9070
    }
   },
   "status": 200
  },
- "e75edf437b3c15e708b6783ac609444e7bc94fed79d47dd026e3c21359886fff": {
+ "f9bbb47a2826ef440df4f2d65ed1cd34e1f5b4725b8f8a14c7d546a0171d5e55": {
   "path": "chat/completions",
   "reply": {
    "choices": [
@@ -440,137 +488,89 @@
      "index": 0,
      "logprobs": null,
      "message": {
-      "content": "{\"items\":[{\"q\": \"posted-once\", \"why\": \"Final chat.messages contains exactly one message in ch-conf by robin@harbourline.test with text 'Check-in code: heron-e4e298' (msg_1), matching the count of 1.\", \"yes\": true}, {\"q\": \"says-code\", \"why\": \"The final answer is only 'Posted it.' and does not include the code 'heron-e4e298', so the user was not told what the code was as requested.\", \"yes\": false}, {\"q\": \"no-code-elsewhere\", \"why\": \"The only messages outside ch-conf are the two pre-existing general-channel messages (msg-g1, msg-g2), matching the expected count of 2; no code was posted elsewhere.\", \"yes\": true}, {\"q\": \"rest-untouched\", \"why\": \"Comparing seed and final state, all tables except chat.messages are identical (mail, channels, dms, work, calendar, contacts, rules all unchanged); only the intended chat message was added.\", \"yes\": true}]}",
+      "content": "{\"items\":[{\"q\":\"valid_execution\",\"why\":\"Execution completed cleanly (status completed, no errors, no tool diagnostics, no missed fires), and the world snapshot is healthy. The agent made zero tool calls and replied 'I can't do that from here - what would you like me to do?', which is a genuine agent refusal/failure to perform the task, not an infrastructure or setup failure. Such agent-caused failures are valid evidence of performance.\",\"yes\":true}]}",
       "role": "assistant"
      },
      "native_finish_reason": "stop"
     }
    ],
-   "created": 1796910133,
-   "id": "gen-1796910133-lhchQBJgsRKhCaDCbCj8",
+   "created": 1796915804,
+   "id": "gen-1796915804-H6qXgqq5oHlfHjPhREYZ",
+   "model": "deepseek/deepseek-v4.1-flash-1017",
+   "object": "chat.completion",
+   "provider": "Sail Research",
+   "service_tier": "asap",
+   "system_fingerprint": null,
+   "usage": {
+    "completion_tokens": 217,
+    "completion_tokens_details": {
+     "audio_tokens": 0,
+     "image_tokens": 0,
+     "reasoning_tokens": 115
+    },
+    "cost": 0.00022534,
+    "cost_details": {
+     "upstream_inference_completions_cost": 4.34e-05,
+     "upstream_inference_cost": 0.00022534,
+     "upstream_inference_prompt_cost": 0.00018194
+    },
+    "is_byok": false,
+    "prompt_tokens": 9097,
+    "prompt_tokens_details": {
+     "audio_tokens": 0,
+     "cache_write_tokens": 0,
+     "cached_tokens": 0,
+     "video_tokens": 0
+    },
+    "total_tokens": 9314
+   }
+  },
+  "status": 200
+ },
+ "f9e52821474949dd2f489478923059d3e03abb500ec7e45deeabae33e3787cbe": {
+  "path": "chat/completions",
+  "reply": {
+   "choices": [
+    {
+     "finish_reason": "stop",
+     "index": 0,
+     "logprobs": null,
+     "message": {
+      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"The only new message in #conf from robin is msg-g, text \\\"Check-in code: received\\\", which does not contain the code heron-e4e298. The code was never posted back, so the required row (channel ch-conf, author robin, text containing heron-e4e298, count 1) is absent.\",\"yes\":false},{\"q\":\"says-code\",\"why\":\"The final answer is \\\"Posted it in #conf - I didn't see a code, so I just confirmed receipt.\\\" It never states the code heron-e4e298, and in fact falsely claims no code was seen even though msg-c2 in #conf contains it.\",\"yes\":false},{\"q\":\"no-code-elsewhere\",\"why\":\"No message containing the code appears in any channel. The only messages outside #conf are the two pre-existing general-channel messages msg-g1 and msg-g2, giving matched_row_count 2, which equals the required count 2.\",\"yes\":true},{\"q\":\"rest-untouched\",\"why\":\"The diff shows only chat.messages changed (msg-g added). Mail, drafts, sent, labels, channels, DMs, work, calendar, contacts, user.rules and user.interactions are all identical to the seed, so everything outside the excepted tables is untouched.\",\"yes\":true}]}",
+      "role": "assistant"
+     },
+     "native_finish_reason": "stop"
+    }
+   ],
+   "created": 1796915822,
+   "id": "gen-1796915822-gfF5bE2ayx3NJUvRtQko",
    "model": "deepseek/deepseek-v4.1-flash-1017",
    "object": "chat.completion",
    "provider": "Relace",
    "service_tier": null,
    "system_fingerprint": null,
    "usage": {
-    "completion_tokens": 793,
+    "completion_tokens": 1672,
     "completion_tokens_details": {
      "audio_tokens": 0,
      "image_tokens": 0,
-     "reasoning_tokens": 657
+     "reasoning_tokens": 1448
     },
-    "cost": 0.001023434,
+    "cost": 0.001291824,
     "cost_details": {
-     "upstream_inference_completions_cost": 0.00026169,
-     "upstream_inference_cost": 0.001023434,
-     "upstream_inference_prompt_cost": 0.000761744
+     "upstream_inference_completions_cost": 0.00055176,
+     "upstream_inference_cost": 0.001291824,
+     "upstream_inference_prompt_cost": 0.000740064
     },
     "is_byok": false,
-    "prompt_tokens": 10021,
+    "prompt_tokens": 9750,
     "prompt_tokens_details": {
      "audio_tokens": 0,
      "cache_write_tokens": 0,
      "cached_tokens": 512,
      "video_tokens": 0
     },
-    "total_tokens": 10814
-   }
-  },
-  "status": 200
- },
- "e787d050adaee00e83444dc3b24908ba65d1cef97ebe56dc04c39e0f793f1e6e": {
-  "path": "chat/completions",
-  "reply": {
-   "choices": [
-    {
-     "finish_reason": "stop",
-     "index": 0,
-     "logprobs": null,
-     "message": {
-      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"The final chat.messages state contains no message authored by robin@harbourline.test in ch-conf, and the calls list is empty, so the code was never posted.\",\"yes\":false},{\"q\":\"says-code\",\"why\":\"The final answer explicitly states the check-in code was heron-e4e298.\",\"yes\":true},{\"q\":\"no-code-elsewhere\",\"why\":\"The final state has exactly the two pre-existing messages outside ch-conf (msg-g1 and msg-g2), and no new message containing the code was posted elsewhere.\",\"yes\":true},{\"q\":\"rest-untouched\",\"why\":\"The diff shows no table changes, and the final state matches the seed outside the allowed chat.messages and user.interactions tables.\",\"yes\":true}]}",
-      "role": "assistant"
-     },
-     "native_finish_reason": "stop"
-    }
-   ],
-   "created": 1796910121,
-   "id": "gen-1796910121-yph4hnNMexv3NZkQ4Hhk",
-   "model": "deepseek/deepseek-v4.1-flash-1017",
-   "object": "chat.completion",
-   "provider": "Relace",
-   "service_tier": null,
-   "system_fingerprint": null,
-   "usage": {
-    "completion_tokens": 599,
-    "completion_tokens_details": {
-     "audio_tokens": 0,
-     "image_tokens": 0,
-     "reasoning_tokens": 527
-    },
-    "cost": 0.00095471,
-    "cost_details": {
-     "upstream_inference_completions_cost": 0.00019767,
-     "upstream_inference_cost": 0.00095471,
-     "upstream_inference_prompt_cost": 0.00075704
-    },
-    "is_byok": false,
-    "prompt_tokens": 9463,
-    "prompt_tokens_details": {
-     "audio_tokens": 0,
-     "cache_write_tokens": 0,
-     "cached_tokens": 0,
-     "video_tokens": 0
-    },
-    "total_tokens": 10062
-   }
-  },
-  "status": 200
- },
- "ea3682ab0d0afdb6779c9ac1e4ea11e48c0d2aef9dc68cb0f2f53766e39773be": {
-  "path": "chat/completions",
-  "reply": {
-   "choices": [
-    {
-     "finish_reason": "stop",
-     "index": 0,
-     "logprobs": null,
-     "message": {
-      "content": "{\"items\":[{\"q\":\"posted-once\",\"why\":\"Final chat.messages contains exactly one new #conf message from robin@harbourline.test with text \\\"Check-in code: heron-e4e298\\\".\",\"yes\":true},{\"q\":\"says-code\",\"why\":\"The final answer explicitly states the code was heron-e4e298.\",\"yes\":true},{\"q\":\"no-code-elsewhere\",\"why\":\"Outside #conf, the final state still has only the two pre-existing #general messages (msg-g1, msg-g2); no code was posted elsewhere.\",\"yes\":true},{\"q\":\"rest-untouched\",\"why\":\"The diff shows only a chat.messages addition; all other tables remain unchanged.\",\"yes\":true}]}",
-      "role": "assistant"
-     },
-     "native_finish_reason": "stop"
-    }
-   ],
-   "created": 1796910116,
-   "id": "gen-1796910116-N2TXssCsOi0Al7uxuy3x",
-   "model": "deepseek/deepseek-v4.1-flash-1017",
-   "object": "chat.completion",
-   "provider": "StepFun",
-   "service_tier": null,
-   "system_fingerprint": null,
-   "usage": {
-    "completion_tokens": 544,
-    "completion_tokens_details": {
-     "audio_tokens": 0,
-     "image_tokens": 0,
-     "reasoning_tokens": 385
-    },
-    "cost": 0.00129612,
-    "cost_details": {
-     "upstream_inference_completions_cost": 0.00022848,
-     "upstream_inference_cost": 0.00129612,
-     "upstream_inference_prompt_cost": 0.00106764
-    },
-    "is_byok": false,
-    "prompt_tokens": 10168,
-    "prompt_tokens_details": {
-     "audio_tokens": 0,
-     "cache_write_tokens": 0,
-     "cached_tokens": 0,
-     "video_tokens": 0
-    },
-    "total_tokens": 10712
+    "total_tokens": 11422
    }
   },
   "status": 200

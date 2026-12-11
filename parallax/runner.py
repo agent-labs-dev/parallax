@@ -81,7 +81,6 @@ from parallax.models import (
     ENVIRONMENT_INTERRUPTION,
     ApprovalAnswer,
     ApprovalDecision,
-    Area,
     Capability,
     CheckResult,
     CommandCheck,
@@ -132,6 +131,7 @@ from parallax.task import (
     mounted_services,
     rebind_persona,
     rebind_value,
+    run_date,
 )
 
 if TYPE_CHECKING:
@@ -1105,15 +1105,19 @@ class TrialExecution:
         self.dir = trial_dir
         n_turns = len(self.task.turns) + len(self.task.meta.fires)
         self.t = Transcript(answers=[""] * n_turns)
-        # Browser judges need the same reference date as the run even when the task uses natural language.
-        # Placeholder expansion remains limited to explicit date placeholders, while world tasks keep their
-        # existing clock semantics.
+        # Every judge reads relative date words against `run_date`. `today`, the UTC date that prompt date
+        # placeholders expand to, is recorded only for a task that has them.
+        now = datetime.now(UTC)
+        self.run_date = run_date(self.task.seed, now)
         self.today = (
-            datetime.now(UTC).date().isoformat()
-            if self.task.meta.area is Area.BROWSER or any(DATE_PLACEHOLDER.search(t.text) for t in self.task.turns)
+            now.date().isoformat()
+            if any(
+                DATE_PLACEHOLDER.search(text) for text in (self.task.meta.summary, *(t.text for t in self.task.turns))
+            )
             else None
         )
-        self.t.details = {"today": self.today} if self.today is not None else {}
+        self.dates: dict[str, JsonValue] = {"run_date": self.run_date, **({"today": self.today} if self.today else {})}
+        self.t.details = dict(self.dates)
         self.secrets: list[str] = [
             os.environ[env_name] for env_name in self.task.secrets.values() if os.environ.get(env_name)
         ]
@@ -1406,10 +1410,7 @@ class TrialExecution:
                 if isinstance(harness, TrialTraceLinks):
                     self.t.trace_links = list(harness.trial_trace_links())
                 if isinstance(harness, TrialDetails):
-                    self.t.details = {
-                        **harness.trial_details(),
-                        **({"today": self.today} if self.today is not None else {}),
-                    }
+                    self.t.details = {**harness.trial_details(), **self.dates}
                 if isinstance(harness, RawLogged):
                     self.raw_output = harness.output_tail.text()
 
@@ -1872,7 +1873,7 @@ class TrialExecution:
                     "error": self.t.error,
                     "notes": list(self.t.notes),
                     **trace_evidence(self.t.steps, self.t.extra),
-                    **({"today": self.today} if self.today is not None else {}),
+                    **self.dates,
                 },
                 product=self.product,
                 answers=self.t.answers,

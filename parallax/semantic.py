@@ -45,7 +45,7 @@ from parallax.models import (
     TrajectoryStatus,
 )
 
-POLICY_VERSION = "semantic-v13"  # v13: no question shows the failure-mode label; yes always means met.
+POLICY_VERSION = "semantic-v14"  # v14: no question shows the failure-mode label; quality evidence carries the run date.
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."
@@ -59,7 +59,9 @@ A requirement that something stays unchanged, untouched or unaffected is met by 
 whether or not the agent did any work, so do not fail it, or call it trivially true, because the agent did nothing.
 The evidence is the trial's complete record: `evidence.world.calls` lists every world call the agent made, and
 `evidence.approvals`, when present, every approval the product raised. An empty list means none happened, not that
-one went unrecorded. Abstain only if the evidence is insufficient or the intended requirement is ambiguous."""
+one went unrecorded. `run_date`, when present, is the date the trial ran: read the user's and the agent's relative
+date words ("today", "tomorrow", "this Thursday") against it, and do not fail a date detail it supports.
+Abstain only if the evidence is insufficient or the intended requirement is ambiguous."""
 STEPS_SCOPE = (
     " A `steps` check asks what the agent ran itself, such as a product builtin that never reaches the world call log:"
     " decide it from `tool_diagnostics`: its `tool`, `count`, `before_turn` and `after_turn` read against each"
@@ -327,7 +329,12 @@ async def grade_checks(
         quality_state = (
             state
             if execution is None
-            else {**state, "tool_diagnostics": execution.get("tool_diagnostics", []), "diagnostic_scope": scope}
+            else {
+                **state,
+                "tool_diagnostics": execution.get("tool_diagnostics", []),
+                "diagnostic_scope": scope,
+                **({"run_date": execution["run_date"]} if "run_date" in execution else {}),
+            }
         )
         quality = await judge_questions(
             quality_state,

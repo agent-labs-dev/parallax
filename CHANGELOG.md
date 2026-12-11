@@ -6,8 +6,11 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev71] - 2026-12-10
+
 ### Fixed
 
+- Every rubric judge is told the date the trial ran, so a claim about the current date is graded against the run, not the judge model's training date.
 - The fallback judge request schema limits replies to the question IDs it asks, including on execution-validity checks.
 
 ## [2.0.0.dev70] - 2026-12-05
