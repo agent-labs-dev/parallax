@@ -10,6 +10,7 @@ All notable changes to Parallax are recorded here. The format follows
 
 - Each judge generation in Langfuse carries the prompt the judge was sent and its raw reply, and each live event carries its whole payload as the event output, where metadata is cut for display (#229).
 - A run stopped by a deadline or a cancelled job uploads the trials that finished instead of losing them (#229). The run stays unsealed and resumable, and its upload is not marked verified, so it never counts as a `compare --baseline` run.
+- A rubric check is asked as its own items with one yes/no polarity, without the failure-mode label or the generic "satisfy this requirement" wrapper, after a judge answered no beside a reason that said nothing was violated (#230). `semantic-v14`.
 
 ## [2.0.0.dev71] - 2026-12-10
 
