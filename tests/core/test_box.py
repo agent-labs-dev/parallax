@@ -284,15 +284,18 @@ async def test_box_network_reaches_only_the_sidecar() -> None:
     assert status["http://sidecar:7802/_health"] == "200"
 
 
-def test_sidecar_allowlist_composes_harness_hosts_with_model_hosts() -> None:
+def test_sidecar_allowlist_keeps_harness_hosts_behind_their_credential() -> None:
     sidecar = Sidecar(
-        secrets.token_urlsafe(16), secrets.token_urlsafe(16), egress_hosts=("api.product.example", "registry.npmjs.org")
-    )
+        secrets.token_urlsafe(16), secrets.token_urlsafe(16), egress_hosts=("API.anthropic.com.",),
+        egress_scopes={"cred": ("api.product.example", "registry.npmjs.org")},
+    )  # fmt: skip
 
-    assert sidecar.allowed_hosts == ("api.product.example", "openrouter.ai", "registry.npmjs.org")
-    assert egress.allowed("api.product.example", 443, sidecar.allowed_hosts)
-    assert egress.allowed("registry.npmjs.org", 443, sidecar.allowed_hosts)
-    assert not egress.allowed("example.com", 443, sidecar.allowed_hosts)
+    assert sidecar.allowed_hosts == ("api.anthropic.com", "openrouter.ai")
+    assert sidecar.egress_scopes == {"cred": ("api.product.example", "registry.npmjs.org")}
+    allowlist = egress.Allowlist(sidecar.allowed_hosts, sidecar.egress_scopes)
+    assert egress.allowed("api.product.example", 443, allowlist.for_credential("cred"))
+    assert not egress.allowed("api.product.example", 443, allowlist.for_credential(None))
+    assert not egress.allowed("example.com", 443, allowlist.for_credential("cred"))
 
 
 async def test_sidecar_trial_network_is_private_and_removed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -316,16 +319,22 @@ async def test_sidecar_trial_network_is_private_and_removed(monkeypatch: pytest.
     ]
 
 
-async def test_orphan_trial_network_sweep_keeps_live_sidecar_networks(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_orphan_network_sweep_removes_a_dead_runs_sidecar_first_and_keeps_live_ones(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     calls: list[tuple[str, ...]] = []
+    owners = {"orphan": ("100", True), "orphan-run": ("100", False), "live": ("101", True)}
 
     async def fake_docker(*args: str, **kwargs: object) -> str:
         calls.append(args)
         if args[:3] == ("network", "ls", "--filter"):
-            return "orphan\nlive\n"
+            return "orphan\nlive\norphan-run\n"
         if args[:2] == ("network", "inspect"):
-            owner = "100" if args[-1] == "orphan" else "101"
-            return json.dumps({"Labels": {"parallax.owner-pid": owner}, "Containers": {}})
+            owner, trial = owners[args[-1]]
+            labels = {"parallax.owner-pid": owner, **({"parallax.trial": "t"} if trial else {})}
+            return json.dumps({"Labels": labels, "Containers": {}})
+        if args[:2] == ("ps", "-aq") and args[-1] == "label=parallax.net=orphan-run":
+            return "sidecar-id\n"
         return ""
 
     monkeypatch.setattr(boxes, "docker", fake_docker)
@@ -335,9 +344,10 @@ async def test_orphan_trial_network_sweep_keeps_live_sidecar_networks(monkeypatc
             raise ProcessLookupError(pid)
 
     monkeypatch.setattr(boxes.os, "kill", fake_kill)
-    await boxes.sweep_orphan_trial_networks()
-    assert ("network", "rm", "orphan") in calls
-    assert ("network", "rm", "live") not in calls
+    await boxes.sweep_orphan_networks()
+    removed = [c[-1] for c in calls if c[:2] == ("network", "rm")]
+    assert removed == ["orphan-run", "orphan"]  # the run network, and its sidecar, before its trial networks
+    assert ("rm", "-f", "sidecar-id") in calls
 
 
 def remote_info(remote_box: RemoteBox) -> HarnessInfo:

@@ -38,7 +38,6 @@ from parallax import __version__, extensions, interrupts, provenance
 from parallax.assets import TrialAssets
 from parallax.box import (
     Box,
-    BoxEgress,
     BoxError,
     BoxKind,
     DockerBox,
@@ -51,7 +50,7 @@ from parallax.box import (
     trusted_verify,
     web_isolation_for,
 )
-from parallax.egress import NO_PROXY
+from parallax.egress import proxy_env, scoped_proxy
 from parallax.harnesses.base import (
     RAW_OUTPUT_CHARS,
     HarnessError,
@@ -539,7 +538,8 @@ class Services:
     public_url: str | None
     need_meter: bool
     run_id: str
-    egress_hosts: tuple[str, ...] = ()
+    egress_hosts: tuple[str, ...] = ()  # what every box's proxy reaches: the model endpoints
+    harness_egress: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # harness: its own egress_hosts
     world_port: int | None = None
     world_admin: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     meter_admin: str = field(default_factory=lambda: secrets.token_urlsafe(32))
@@ -551,13 +551,19 @@ class Services:
     network: str | None = None
     _server: WorldServer | None = None
     _sidecar: Sidecar | None = None
-    _sidecar_start: asyncio.Lock = field(default_factory=asyncio.Lock)
+    _egress_credentials: dict[str, str] = field(default_factory=dict)  # harness: its proxy credential
     _embedded: list[_Embedded] = field(default_factory=list)
 
     async def start(self) -> None:
         match self.isolation:
             case Isolation.DOCKER:
-                self._sidecar = Sidecar(self.world_admin, self.meter_admin, self.egress_hosts)
+                self._egress_credentials = {
+                    harness: secrets.token_urlsafe(24) for harness, hosts in self.harness_egress.items() if hosts
+                }
+                self._sidecar = Sidecar(
+                    self.world_admin, self.meter_admin, self.egress_hosts,
+                    {self._egress_credentials[harness]: self.harness_egress[harness] for harness in self._egress_credentials},
+                )  # fmt: skip
                 urls = await self._sidecar.up(self.run_id)
                 self.network = self._sidecar.network
                 self.world_local = urls.world_host.removesuffix("/mcp")
@@ -637,18 +643,21 @@ class Services:
             case _:
                 assert_never(box_isolation)
 
-    def egress_env(self, task: Task, box_isolation: Isolation) -> dict[str, str]:
+    def egress_env(self, task: Task, box_isolation: Isolation, harness: str) -> dict[str, str]:
         """A harness-launched desktop task's harness calls its model provider itself, so a docker box gets the
         sidecar's allowlisting proxy to the model endpoints, the only way out of its internal network."""
         desktop = task.meta.desktop
         if desktop is None or desktop.launch_by != "harness" or box_isolation is not Isolation.DOCKER:
             return {}
+        return proxy_env(self.egress_proxy(harness))
+
+    def egress_proxy(self, harness: str) -> str:
+        """The sidecar's proxy as `harness`'s containers use it: the model endpoints, plus, under that harness's own
+        credential, its declared `egress_hosts`, never another harness's."""
         if self.egress_internal is None:
-            raise BoxError("a harness-launched desktop task needs the sidecar's egress proxy, which this run lacks")
-        return {
-            "HTTPS_PROXY": self.egress_internal, "https_proxy": self.egress_internal,
-            "NO_PROXY": NO_PROXY, "no_proxy": NO_PROXY,
-        }  # fmt: skip
+            raise BoxError("this trial needs the sidecar's egress proxy, which only a docker isolation run starts")
+        credential = self._egress_credentials.get(harness)
+        return self.egress_internal if credential is None else scoped_proxy(self.egress_internal, credential)
 
     def meter_for_box(self, box_isolation: Isolation) -> str:
         url = self.meter_internal if box_isolation is Isolation.DOCKER else self.meter_local
@@ -662,17 +671,8 @@ class Services:
         return MeterClient(self.meter_local, self.meter_admin)
 
     async def trial_network(self, trial_id: str) -> str:
-        """A fresh internal network for one trial whose only way out is the sidecar's proxy. A remote run has no
-        sidecar until its first such trial, which starts it with the run's allowlist."""
-        async with self._sidecar_start:
-            if self._sidecar is None:
-                sidecar = Sidecar(self.world_admin, self.meter_admin, self.egress_hosts)
-                try:
-                    self.egress_internal = (await sidecar.up(self.run_id)).egress_internal
-                except BaseException:
-                    await finish_uncancelled(sidecar.down())
-                    raise
-                self._sidecar = sidecar
+        if self._sidecar is None:
+            raise BoxError("no-network TB2 tasks need the Docker sidecar network")
         return await self._sidecar.trial_network(trial_id)
 
     async def remove_trial_network(self, network: str) -> None:
@@ -725,7 +725,9 @@ async def services(
     run_id: str,
     world_port: int | None = None,
     egress_hosts: Sequence[str] = (),
+    harness_egress: Mapping[str, Sequence[str]] | None = None,
 ) -> AsyncGenerator[Services]:
+    """`run_id` names the run's sidecar and network: unique per run, so two runs never tear down each other's."""
     svc = Services(
         isolation=isolation,
         public_url=public_url,
@@ -733,6 +735,7 @@ async def services(
         run_id=run_id,
         world_port=world_port,
         egress_hosts=tuple(egress_hosts),
+        harness_egress={harness: tuple(hosts) for harness, hosts in (harness_egress or {}).items()},
     )
     try:
         await svc.start()
@@ -892,6 +895,10 @@ def trial_web_isolation(info: HarnessInfo, isolation: Isolation) -> WebIsolation
     return web
 
 
+# Only a docker box confines the agent itself. A host agent has the machine's network, and a remote product's agent
+# runs in its own cloud with its server-side web tools, so confining its device box would not make the trial no-network.
+NO_NETWORK_NA = "network = no-network needs the agent in a docker box (docker isolation)"
+
 TAU2_DOCKER_BOX = (
     "a docker box cannot reach the tau2 tool server the runner serves on loopback; run with --isolation host"
 )
@@ -983,8 +990,8 @@ class Session:
         if missing:
             na = f"requires {', '.join(sorted(c.value for c in missing))}"
             return TrialRun(self.unrun(plan, na=na), None)
-        if task.network == "no-network" and not desktop_box(hp.info, harness_isolation(hp.info, self.svc.isolation)):
-            return TrialRun(self.unrun(plan, na="network = no-network needs a docker box"), None)
+        if task.network == "no-network" and harness_isolation(hp.info, self.svc.isolation) is not Isolation.DOCKER:
+            return TrialRun(self.unrun(plan, na=NO_NETWORK_NA), None)
         missing_secrets = missing_task_secret_env(task)
         if missing_secrets:
             alias, env_name = missing_secrets[0]
@@ -1162,7 +1169,6 @@ class TrialExecution:
         self._tau2_backend_control: str | None = None
         self.task_container: str | None = None  # parallax-owned task container, removed after grading
         self.task_network: str | None = None  # per-trial network for no-network TB2 tasks
-        self.box_network: str | None = None  # per-trial network of a no-network task's device box
         self.assets = TrialAssets(self.dir)
 
     async def run(self) -> TrialRun:
@@ -1184,7 +1190,7 @@ class TrialExecution:
             self.secrets += [token, control_token]
             async with self.s.svc.control(control_token) as control:
                 try:
-                    box = await self.open_trial_box()
+                    box = await open_box(self.task, self.plan.harness.info, self.box_iso, self.s.svc.network)
                 except (BoxError, HarnessError, OSError) as exc:
                     self.t.status, self.t.error = TrajectoryStatus.BOOT_ERROR, f"box: {exc}"
                     await self.stop_unstarted(harness)
@@ -1212,25 +1218,11 @@ class TrialExecution:
             return await self.graded(started, evidence, meter)
         finally:
             await finish_uncancelled(self.revoke_meter())
-            if self.box_network is not None:
-                await finish_uncancelled(self.s.svc.remove_trial_network(self.box_network))
-
-    async def open_trial_box(self) -> Box:
-        """The trial's box. A docker box is always on the run's internal network; a `no-network` task confines a device
-        box to a network of its own whose only way out is the sidecar's proxy."""
-        info = self.plan.harness.info
-        egress: BoxEgress | None = None
-        if self.task.network == "no-network" and self.box_iso is not Isolation.DOCKER:
-            self.box_network = await self.s.svc.trial_network(self.trial_id())
-            if self.s.svc.egress_internal is None:
-                raise BoxError("the run sidecar's egress proxy is not running")
-            egress = BoxEgress(self.box_network, self.s.svc.egress_internal)
-        return await open_box(self.task, info, self.box_iso, self.s.svc.network, egress)
 
     async def run_worldless(self, started: float, harness: Harness) -> TrialRun:
         """A task with no world: no world is registered or mounted, and its policy grades what the harness reported."""
         try:
-            box = await self.open_trial_box()
+            box = await open_box(self.task, self.plan.harness.info, self.box_iso, self.s.svc.network)
         except (BoxError, HarnessError, OSError) as exc:
             self.t.status, self.t.error = TrajectoryStatus.BOOT_ERROR, f"box: {exc}"
             await self.stop_unstarted(harness)
@@ -1248,17 +1240,19 @@ class TrialExecution:
                 try:
                     from parallax.harbor_tasks import task_network_mode
 
+                    proxy = None
                     if task_network_mode(self.task.data) == "no-network":
                         self.task_network = await self.s.svc.trial_network(self.trial_id())
+                        proxy = self.s.svc.egress_proxy(self.plan.harness.name)
                     await start_task_container(
                         self.task.data,
                         name=self.task_container,
                         trial_id=self.trial_id(),
                         run_id=self.s.run_id,
                         network=self.task_network or self.s.svc.network,
-                        egress_proxy=self.s.svc.egress_internal,
+                        egress_proxy=proxy,
                     )
-                except (HarborTaskError, OSError) as exc:
+                except (HarborTaskError, BoxError, OSError) as exc:
                     # The same cleanup as every other early return: stop the unstarted
                     # harness and close the box; the finally removes the container.
                     self.t.status, self.t.error = TrajectoryStatus.BOOT_ERROR, f"task container: {exc}"
@@ -1461,7 +1455,7 @@ class TrialExecution:
         hp = self.plan.harness
         token = token or self.tau2_token
         env = {} if token is None else {TOKEN_ENV: token}
-        env |= self.s.svc.egress_env(self.task, box_isolation(box))
+        env |= self.s.svc.egress_env(self.task, box_isolation(box), hp.name)
         # Only harnesses the meter cannot route declare these; the rows are flagged unmetered.
         credentials = native_credentials(hp.info, os.environ)
         self.secrets += credentials.values()
@@ -2267,17 +2261,22 @@ async def run_async(
     opts = opts.model_copy(update={"judge": panel.models if panel else ()})
     infos = [load_harness(h).info for h in harnesses]
     need_meter = any(i.cost_source is CostSource.METERED for i in infos)
-    egress_hosts = (*model_egress_hosts(os.environ), *(host for info in infos for host in info.egress_hosts))
+    # A fresh uuid per run (never the output basename, which two runs can share): it names the run's sidecar and
+    # network, labels every task container this run starts, is manifest.json's run_id unless the caller chose one or a
+    # resume keeps its own, and cleanup sweeps only what carries it, so a same-named run's are untouched.
+    run_uuid = uuid.uuid4().hex
     async with services(
-        opts.isolation, opts.world_public_url, need_meter, opts.out.name, opts.world_port, egress_hosts
+        opts.isolation,
+        opts.world_public_url,
+        need_meter,
+        run_uuid,
+        opts.world_port,
+        model_egress_hosts(os.environ),
+        {harness: info.egress_hosts for harness, info in zip(harnesses, infos, strict=True)},
     ) as svc:
         plans_h = [await plan_harness(h, chosen, opts.isolation, svc.network) for h in harnesses]
         plans = only_pairs(plan_trials(chosen, plans_h, models, opts), opts.pairs)
         opts.out.mkdir(parents=True, exist_ok=True)  # only now: a run interrupted in setup leaves no husk
-        # A fresh uuid per run (never the output basename, which two runs can share): it labels every task container
-        # this run starts, is manifest.json's run_id unless the caller chose one or a resume keeps its own, and cleanup
-        # sweeps only containers carrying this uuid, so a same-named run's containers are untouched.
-        run_uuid = uuid.uuid4().hex
         feed_session = live_session(opts.out)
         tracked = tracked_run_id(opts.out, opts.run_id, run_uuid)
         manifest_path = opts.out / "manifest.json"

@@ -37,7 +37,7 @@ from typing import Any, Literal, cast
 import httpx
 from pydantic import BaseModel, JsonValue
 
-from parallax.egress import NO_PROXY
+from parallax.egress import proxy_env
 from parallax.extensions import GradeRequest, GradingPolicy, TaskExtension
 from parallax.judging import JudgePolicy
 from parallax.models import (
@@ -766,10 +766,8 @@ def task_container_argv(
             raise HarborTaskError("no-network TB2 tasks require the run network and its egress proxy")
         argv += ["--label", f"parallax.net={network}"]
         argv += ["--network", network]
-        for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
-            argv += ["--env", f"{name}={egress_proxy}"]
-        for name in ("NO_PROXY", "no_proxy"):
-            argv += ["--env", f"{name}={NO_PROXY}"]
+        for name, value in proxy_env(egress_proxy).items():
+            argv += ["--env", f"{name}={value}"]
     elif network is not None:
         # `public` keeps Docker's default bridge for the internet; the start also joins it to the run
         # network, where `sidecar` (the meter its CLI calls) resolves. The label lets the run's sweep find it.

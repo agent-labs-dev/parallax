@@ -745,7 +745,7 @@ async def test_the_quality_judge_is_told_the_date_the_trial_ran() -> None:
     assert sent == ["Thursday 2026-12-10"]
 
 
-def test_the_run_date_is_the_worlds_clock_in_the_persona_timezone_else_utc() -> None:
+def test_the_run_date_is_the_clock_the_agent_saw_in_the_persona_timezone_else_utc() -> None:
     from parallax.task import run_date
 
     wall = datetime(2026, 12, 10, 23, 30, tzinfo=UTC)

@@ -160,8 +160,8 @@ The task environment's network policy is an egress contract. A `network_mode = "
 uses Docker's default public bridge. A `network_mode = "no-network"` task joins the run's
 internal Docker network instead of Docker's `none` network, receives the run sidecar's
 `HTTP_PROXY` and `HTTPS_PROXY`, and can leave only through that proxy. The proxy allowlist starts
-with the configured model endpoints and adds each selected harness's typed `HarnessInfo.egress_hosts`
-declaration. Manifest harnesses set this in their `[info]` table. Plugins set the same field for
+with the configured model endpoints and adds the trial's own harness's typed `HarnessInfo.egress_hosts`
+declaration, under a proxy credential only that harness's containers hold, so no harness reaches another's hosts. Manifest harnesses set this in their `[info]` table. Plugins set the same field for
 their product API and any HTTPS hosts needed to install or run their CLI. Hosts not in that
 allowlist and non-HTTPS proxy requests are refused. A no-network task requires Docker isolation,
 because that is where the run sidecar and its internal network exist.

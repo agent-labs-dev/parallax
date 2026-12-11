@@ -301,7 +301,7 @@ async def test_trial_registration_uses_manifest_wire_model_name(tmp_path: Path, 
     svc = SimpleNamespace(
         meter_client=lambda: meter,
         meter_for_box=lambda _isolation: "http://meter",
-        egress_env=lambda _task, _isolation: {},
+        egress_env=lambda _task, _isolation, _harness: {},
     )
     execution = object.__new__(runner.TrialExecution)
     execution.s = SimpleNamespace(svc=svc, budget=SimpleNamespace(reservation=0.1), trace_session="s")
@@ -673,48 +673,84 @@ async def test_missing_desktop_capability_is_na_even_when_harness_unavailable(
     assert row.na_reason == "requires desktop"
 
 
-async def test_a_no_network_task_needs_a_docker_box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from parallax.task import load_task
+@pytest.mark.parametrize(
+    "info",
+    [
+        INFO.model_copy(update={"isolation": Isolation.HOST}),  # a host agent has the machine's network
+        # A remote product's agent keeps its own cloud's web tools, whatever its box.
+        INFO.model_copy(update={"isolation": Isolation.REMOTE, "remote_box": RemoteBox.HOST}),
+    ],
+)
+async def test_a_no_network_task_is_na_unless_the_agent_is_in_a_docker_box(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, info: HarnessInfo
+) -> None:
+    harness = Crashing("")
+    harness.info = info
+    monkeypatch.setattr(runner, "load_harness", lambda _: harness)
+    task = load_task(Path("tasks/core/schedule-one-off-reminder")).model_copy(update={"network": "no-network"})
+    out = await run_async([task], ["h"], ["m/x"], opts(tmp_path / "run"))
+    [row] = read_results(out / "results.jsonl")
+    assert row.verdict is Verdict.NA
+    assert row.na_reason == runner.NO_NETWORK_NA
+
+
+def test_task_toml_network_reaches_the_task_and_the_trial_details(tmp_path: Path) -> None:
+    root = tmp_path / "schedule-one-off-reminder"
+    shutil.copytree(Path("tasks/core/schedule-one-off-reminder"), root)
+    toml = root / "task.toml"
+    toml.write_text(toml.read_text() + '\n[environment]\nnetwork = "no-network"\n')
+    task = load_task(root)
+    assert task.network == "no-network"
+    execution = trial_execution(task, DOCKER_INFO, Isolation.DOCKER, tmp_path / "trial")
+    assert execution.t.details["network"] == "no-network"
+    public = trial_execution(
+        load_task(Path("tasks/core/schedule-one-off-reminder")), DOCKER_INFO, Isolation.DOCKER, tmp_path / "public"
+    )
+    assert "network" not in public.t.details
+
+
+def trial_execution(task: Task, info: HarnessInfo, isolation: Isolation, trial_dir: Path) -> runner.TrialExecution:
+    plan = runner.TrialPlan(task=task, harness=HarnessPlan("h", info, "1", "config"), model="m/x", repeat=0, key="k")
+    session = SimpleNamespace(svc=SimpleNamespace(isolation=isolation))
+    return runner.TrialExecution(session, plan, trial_dir)  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_a_remote_harness_run_date_is_the_world_clock_only_when_it_declares_world_clock(
+    tmp_path: Path, declared: bool
+) -> None:
+    from zoneinfo import ZoneInfo
+
+    caps = INFO.capabilities if declared else INFO.capabilities - {Capability.WORLD_CLOCK}
+    remote = INFO.model_copy(update={"isolation": Isolation.REMOTE, "capabilities": caps})
+    task = load_task(Path("tasks/core/schedule-one-off-reminder"))
+    assert task.seed is not None
+    zone = ZoneInfo(task.seed.user.timezone)
+    seed_local, wall_local = task.seed.now.astimezone(zone), datetime.now(UTC).astimezone(zone)
+    assert seed_local.date() != wall_local.date()  # the test tells the two clocks apart
+    local = seed_local if declared else wall_local
+    execution = trial_execution(task, remote, Isolation.DOCKER, tmp_path / "trial")
+    assert execution.run_date == f"{local:%A} {local.date().isoformat()}"
+
+
+async def test_each_run_names_its_sidecar_by_a_fresh_id_not_its_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    named: list[str] = []
+    real = runner.services
+
+    def spy(isolation: Isolation, public_url: str | None, need_meter: bool, run_id: str, *args: object):
+        named.append(run_id)
+        return real(isolation, public_url, need_meter, run_id, *args)  # ty: ignore[invalid-argument-type]
 
     harness = Crashing("")
     harness.info = INFO.model_copy(update={"isolation": Isolation.HOST})
     monkeypatch.setattr(runner, "load_harness", lambda _: harness)
-    base = load_task(Path("tasks/core/schedule-one-off-reminder"))
-    task = base.model_copy(update={"network": "no-network"})
-    out = await run_async([task], ["h"], ["m/x"], opts(tmp_path / "run"))
-    [row] = read_results(out / "results.jsonl")
-    assert row.verdict is Verdict.NA
-    assert row.na_reason == "network = no-network needs a docker box"
-
-
-async def test_a_no_network_trial_network_starts_the_remote_runs_sidecar_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    started: list[str] = []
-
-    class FakeSidecar:
-        def __init__(self, world: str, meter: str, hosts: tuple[str, ...]) -> None:
-            self.hosts = hosts
-
-        async def up(self, run_id: str):
-            started.append(run_id)
-            return SimpleNamespace(egress_internal="http://sidecar:7803")
-
-        async def trial_network(self, trial_id: str) -> str:
-            return f"net-{trial_id}"
-
-    monkeypatch.setattr(runner, "Sidecar", FakeSidecar)
-    svc = runner.Services(Isolation.REMOTE, None, False, "run", egress_hosts=("api.example",))
-    assert await asyncio.gather(svc.trial_network("a"), svc.trial_network("b")) == ["net-a", "net-b"]
-    assert started == ["run"]
-    assert svc.egress_internal == "http://sidecar:7803"
-
-
-def test_a_confined_device_box_gets_only_the_proxy() -> None:
-    from parallax.box import BoxEgress
-
-    args = BoxEgress("px-trial-1", "http://sidecar:7803").run_args()
-    pairs = [args[i + 1] for i in range(0, len(args), 2) if args[i] == "--env"]
-    assert "HTTPS_PROXY=http://sidecar:7803" in pairs
-    assert any(p.startswith("NO_PROXY=") and "sidecar" in p for p in pairs)
+    monkeypatch.setattr(runner, "services", spy)
+    task = load_task(Path("tasks/core/schedule-one-off-reminder")).model_copy(update={"network": "no-network"})
+    for parent in ("a", "b"):
+        await run_async([task], ["h"], ["m/x"], opts(tmp_path / parent / "run"))
+    assert len(set(named)) == 2 and "run" not in named
 
 
 class Approving(Crashing):

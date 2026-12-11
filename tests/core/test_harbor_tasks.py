@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -500,6 +501,27 @@ def _tiny_task(tmp_path: Path, **data_overrides):
     if data_overrides:
         record = record.model_copy(update={"data": {**record.data, **data_overrides}})
     return task_from_record(harbor.TERMINAL_BENCH, record)
+
+
+async def test_a_no_network_tb2_trial_without_the_sidecar_is_a_boot_error(tmp_path, monkeypatch):
+    # No sidecar (host isolation): the trial network cannot be made, and the trial records it rather than crashing.
+    from parallax.models import Isolation, TrajectoryStatus, Verdict
+    from parallax.runner import RunOptions, read_results, run_async
+
+    async def no_docker(_run_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(harbor, "sweep_run_containers", no_docker)
+    task = _tiny_task(tmp_path / "tb2")
+    assert harbor.task_network_mode(task.data) == "no-network"
+    out = tmp_path / "run"
+    await run_async(
+        [task], ["null-claim"], [None], RunOptions(out=out, isolation=Isolation.HOST, quiet=True, retry_invalid=0)
+    )
+    (row,) = read_results(out / "results.jsonl")
+    assert row.verdict is Verdict.INVALID and row.status is TrajectoryStatus.BOOT_ERROR
+    trajectory = json.loads(next(out.rglob("trajectory.json")).read_text())
+    assert "Docker sidecar network" in trajectory["error"]
 
 
 @pytest.mark.docker

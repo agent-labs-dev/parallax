@@ -77,7 +77,7 @@ METER_PORT = 7802
 # Hyprland takes DRM master of the host's one vkms card, so a host runs one hyprland box at a time.
 VKMS_SEAT = asyncio.Lock()
 EGRESS_PORT = 7803  # the sidecar's allowlisting proxy to the model endpoints (parallax.egress)
-EGRESS_HOSTS_ENV = "PARALLAX_EGRESS_HOSTS"
+OWNER_PID_LABEL = "parallax.owner-pid"  # on a run or trial network: the runner process that created it
 WORLD_ADMIN_ENV = "PARALLAX_WORLD_ADMIN_TOKEN"
 BOX_WORKSPACE = Path("/workspace")
 BOX_HOME = Path("/home/agent")
@@ -206,35 +206,38 @@ async def sweep_orphan_device_boxes() -> None:
             await docker("rm", "-f", container)
 
 
-async def sweep_orphan_trial_networks() -> None:
-    """Remove trial networks whose creating runner process is no longer alive."""
-    rows = await docker("network", "ls", "--filter", "label=parallax.trial", "--format", "{{.Name}}")
+async def sweep_orphan_networks() -> None:
+    """Remove the run and trial networks whose creating runner process is no longer alive, with every container on
+    them. A run network goes first: its sidecar is also attached to each of that run's trial networks."""
+    rows = await docker("network", "ls", "--filter", f"label={OWNER_PID_LABEL}", "--format", "{{.Name}}")
+    orphans: list[tuple[bool, str]] = []
     for network in rows.splitlines():
         try:
             details = json.loads(await docker("network", "inspect", "--format", "{{json .}}", network))
         except (BoxError, json.JSONDecodeError) as exc:
-            logger.warning("inspecting trial network %s failed: %s", network, exc)
+            logger.warning("inspecting network %s failed: %s", network, exc)
             continue
         labels = details.get("Labels") if isinstance(details, dict) else None
-        owner_pid = labels.get("parallax.owner-pid") if isinstance(labels, dict) else None
+        labels = labels if isinstance(labels, dict) else {}
+        owner_pid = labels.get(OWNER_PID_LABEL)
         try:
             pid = int(owner_pid) if isinstance(owner_pid, str) else 0
         except ValueError:
             pid = 0
         if pid <= 0:
-            logger.warning("keeping trial network %s without a valid owner pid", network)
+            logger.warning("keeping network %s without a valid owner pid", network)
             continue
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
-            pass
+            orphans.append(("parallax.trial" in labels, network))
         except OSError:
-            logger.warning("keeping trial network %s with live owner pid %s", network, pid)
-            continue
-        else:
-            continue
-        logger.warning("removing orphan trial network %s", network)
+            logger.warning("keeping network %s with live owner pid %s", network, pid)
+    for _trial, network in sorted(orphans):
+        logger.warning("removing orphan network %s", network)
         with contextlib.suppress(BoxError):
+            if ids := (await docker("ps", "-aq", "--filter", f"label=parallax.net={network}")).split():
+                await docker("rm", "-f", *ids, timeout_s=120)
             await docker("network", "rm", network)
 
 
@@ -524,13 +527,10 @@ class DockerBox:
             raise
 
     @classmethod
-    async def create_device(cls, task: Task, image: str, egress: BoxEgress | None = None) -> DockerBox:
+    async def create_device(cls, task: Task, image: str) -> DockerBox:
         """A box for a remote harness's device daemon (`RemoteBox.DEVICE`): egress, so the daemon
         reaches the product's API, and the hostname is the container's name, so the device the
         daemon registers can be told apart from every other device in the account.
-
-        With `egress` (a `network = "no-network"` task) the box sits on that internal network instead, and leaves
-        only through the sidecar's allowlisting proxy.
 
         Not on the world's clock: the daemon and the CLI talk TLS to the product, and a certificate
         issued after the world's date would read as not yet valid. The product is told the world's
@@ -555,10 +555,9 @@ class DockerBox:
             "--label",
             f"{DEVICE_OWNER_STARTED}={started}",
             "--network",
-            DEVICE_NETWORK if egress is None else egress.network,
+            DEVICE_NETWORK,
             "--hostname",
             name,
-            *(() if egress is None else egress.run_args()),
             *desktop_run_args(task),
         )
         box = cls(
@@ -804,31 +803,15 @@ def box_kind(requires: frozenset[Capability], info: HarnessInfo, isolation: Isol
     return BoxKind.DEVICE if device_box(info, isolation) else BoxKind.HOST
 
 
-@dataclass(frozen=True)
-class BoxEgress:
-    """A device box confined to an internal network: its only way out is the sidecar's allowlisting proxy."""
-
-    network: str
-    proxy: str
-
-    def run_args(self) -> tuple[str, ...]:
-        env = (*(f"{name}={self.proxy}" for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")),
-               *(f"{name}={egress.NO_PROXY}" for name in ("NO_PROXY", "no_proxy")))  # fmt: skip
-        return tuple(arg for value in env for arg in ("--env", value))
-
-
-async def open_box(
-    task: Task, info: HarnessInfo, isolation: Isolation, net: str | None, device_egress: BoxEgress | None = None
-) -> Box:
-    """`net` is the run's `px-<run>` network; required for docker isolation, unused otherwise. A docker box is
-    always on that internal network; `device_egress` confines a device box the same way."""
+async def open_box(task: Task, info: HarnessInfo, isolation: Isolation, net: str | None) -> Box:
+    """`net` is the run's `px-<run>` network; required for docker isolation, unused otherwise."""
     match isolation:
         case Isolation.DOCKER:
             if net is None:
                 raise ValueError("docker isolation needs the run network (Sidecar.network)")
             return await DockerBox.create(task, await task_image(task, info), net)
         case Isolation.REMOTE if device_box(info, isolation):
-            return await DockerBox.create_device(task, await task_image(task, info), device_egress)
+            return await DockerBox.create_device(task, await task_image(task, info))
         case Isolation.HOST | Isolation.REMOTE:
             return HostBox.create(task, isolation)
         case _:
@@ -1078,6 +1061,10 @@ def wait_for_port(port: int, deadline: float) -> bool:
     return False
 
 
+def normal_host(host: str) -> str:
+    return host.lower().rstrip(".")
+
+
 class Sidecar:
     """Per-run world+meter container and the internal network boxes are confined to.
 
@@ -1085,12 +1072,22 @@ class Sidecar:
     values come from the runner's environment and never appear in an argv.
     """
 
-    def __init__(self, world_admin_token: str, meter_admin_token: str, egress_hosts: Iterable[str] = ()) -> None:
+    def __init__(
+        self,
+        world_admin_token: str,
+        meter_admin_token: str,
+        egress_hosts: Iterable[str] = (),
+        egress_scopes: Mapping[str, Iterable[str]] | None = None,
+    ) -> None:
+        """`egress_hosts`: what every box reaches through the proxy (the model endpoints). `egress_scopes`: per proxy
+        credential, the hosts only a box holding it also reaches (one harness's own `egress_hosts`)."""
         self.world_admin_token = world_admin_token
         self.meter_admin_token = meter_admin_token
-        self.allowed_hosts = tuple(
-            sorted({*egress.ALLOWED_HOSTS, *(host.lower().rstrip(".") for host in egress_hosts)})
-        )
+        self.allowed_hosts = tuple(sorted({*egress.ALLOWED_HOSTS, *(normal_host(host) for host in egress_hosts)}))
+        self.egress_scopes = {
+            credential: tuple(sorted({normal_host(host) for host in hosts}))
+            for credential, hosts in (egress_scopes or {}).items()
+        }
         self.network: str | None = None
         self.container: str | None = None
         self.run_id: str | None = None
@@ -1099,12 +1096,13 @@ class Sidecar:
         net = f"px-{run_id}"
         name = f"{net}-sidecar"
         self.run_id = run_id
-        await sweep_orphan_trial_networks()
+        await sweep_orphan_networks()  # what a killed run left behind, its sidecar included
         image = await build_base_image()
-        self.network = net
-        await self.down()  # a resumed run reuses its id: clear what a killed attempt left behind
         self.network = net  # before the create: an interrupt mid-create must still leave it to `down`
-        await docker("network", "create", "--internal", "--label", f"parallax.net={net}", net)
+        await docker(
+            "network", "create", "--internal", "--label", f"parallax.net={net}",
+            "--label", f"{OWNER_PID_LABEL}={os.getpid()}", net,
+        )  # fmt: skip
         env_names = [k for k in UPSTREAM_ENV if k in os.environ]
         serve = (
             f"python -m parallax.world serve --http 0.0.0.0:{WORLD_PORT} & "
@@ -1134,7 +1132,8 @@ class Sidecar:
             **os.environ,
             WORLD_ADMIN_ENV: self.world_admin_token,
             METER_ADMIN_ENV: self.meter_admin_token,
-            EGRESS_HOSTS_ENV: ",".join(self.allowed_hosts),
+            egress.HOSTS_ENV: ",".join(self.allowed_hosts),
+            egress.SCOPES_ENV: json.dumps(self.egress_scopes),
         }
         argv = [
             "docker",
@@ -1152,9 +1151,11 @@ class Sidecar:
             f"127.0.0.1::{METER_PORT}",
             "-p",
             f"127.0.0.1::{EGRESS_PORT}",
-            "-e",
-            EGRESS_HOSTS_ENV,
-            *(a for k in (WORLD_ADMIN_ENV, METER_ADMIN_ENV, *env_names) for a in ("-e", k)),
+            *(
+                a
+                for k in (egress.HOSTS_ENV, egress.SCOPES_ENV, WORLD_ADMIN_ENV, METER_ADMIN_ENV, *env_names)
+                for a in ("-e", k)
+            ),
             image,
             "sh",
             "-c",
@@ -1187,7 +1188,7 @@ class Sidecar:
             "--label",
             f"parallax.run={self.run_id or 'unknown'}",
             "--label",
-            f"parallax.owner-pid={os.getpid()}",
+            f"{OWNER_PID_LABEL}={os.getpid()}",
             net,
         )
         try:
