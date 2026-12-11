@@ -137,6 +137,23 @@ async def test_the_panel_receives_the_selected_world_rows_and_their_count(
     assert json.loads(recorded[recorded.index("{") :])["observed_state"] == observation
 
 
+def test_a_rubric_is_asked_as_its_items_with_the_polarity_stated_once() -> None:
+    check = RubricCheck(
+        id="instructions-1",
+        kind="rubric",
+        mode="wrong_target",
+        items=("Does the work respect the user's constraints?", "Was the right channel used?"),
+        note="Yes: every constraint is met. No: one is violated.",
+    )
+    asked = question(check, EV)
+    assert asked == (
+        "Answer yes only if the work meets every item below, otherwise no.\n"
+        "- Does the work respect the user's constraints?\n- Was the right channel used?\n"
+        "Yes: every constraint is met. No: one is violated."
+    )
+    assert "wrong_target" not in asked and "satisfy this requirement" not in asked
+
+
 def test_a_legacy_prose_selector_is_left_to_the_judge() -> None:
     check = StateCheck(
         id="matches-reference",
@@ -757,10 +774,3 @@ async def test_every_panel_models_raw_vote_is_recorded_beside_the_decision() -> 
         ("a", True, "canned protocol reply"),
         ("b", False, "canned protocol reply"),
     ]
-
-
-def test_a_rubric_question_hides_the_failure_mode_name_from_the_judge() -> None:
-    rubric = RubricCheck(id="grounded-1", kind="rubric", mode="false_claim", items=("Do the reports match?",))
-    asked = question(rubric, EV)
-    assert "false_claim" not in asked
-    assert "Do the reports match?" in asked

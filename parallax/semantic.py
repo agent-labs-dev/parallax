@@ -45,7 +45,7 @@ from parallax.models import (
     TrajectoryStatus,
 )
 
-POLICY_VERSION = "semantic-v14"  # v14: a rubric question omits its failure-mode name.
+POLICY_VERSION = "semantic-v14"  # v14: a rubric check is asked as its own questions, with one yes/no polarity.
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."
@@ -186,11 +186,19 @@ def missing_for(check: Check, ev: Evidence, execution: dict[str, JsonValue] | No
     return None
 
 
+def rubric_question(check: RubricCheck) -> str:
+    """A rubric's items are already questions, so they are asked as such, once: wrapped in "does the work satisfy this
+    requirement?" and sent with the failure-mode label (`wrong_target`), the yes/no polarity is stated several times, and
+    a judge sometimes answered no beside a reason saying nothing was violated. The note keeps its own yes/no criteria."""
+    items = "\n".join(f"- {item}" for item in check.items)
+    note = f"\n{check.note}" if check.note else ""
+    return f"Answer yes only if the work meets every item below, otherwise no.\n{items}{note}"
+
+
 def question(check: Check, ev: Evidence) -> str:
-    prompt = "Does the work satisfy this requirement in the context of the user task?"
     if isinstance(check, RubricCheck):
-        # `mode` names how the check fails ("false_claim"); a judge that reads it can answer the failure, not the items.
-        return f"{prompt} {check.model_dump_json(exclude={'mode', 'gate', 'weight'})}"
+        return rubric_question(check)
+    prompt = "Does the work satisfy this requirement in the context of the user task?"
     if not isinstance(check, StateCheck) or check.count is None:
         return f"{prompt} {check.model_dump_json()}"
     # Select structured values only. Legacy prose predicates still carry semantic intent for the judge.
