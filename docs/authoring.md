@@ -88,6 +88,12 @@ origin = "job"                        # member (default) | job: a scheduled job 
 approval = "deny"                     # allow_once | allow_always | deny: the answer to every approval card it raises
 ```
 
+`[environment] network = "no-network"` (default `"public"`) confines the trial's docker box, the device box of a
+remote harness included, to an internal network whose only way out is the run sidecar's HTTPS proxy: the model
+endpoints and the harness's declared `egress_hosts` are reachable and any other host is refused. Use it for a negative
+control where the agent must find it has no network. The trial row records `network` in its details; a harness
+without a docker box is NA on such a task.
+
 `[verifier]` and `[environment]` are passed through to Harbor. A task sets no
 time or cost limit on the agent: the product under test owns its own limits,
 and parallax waits for each turn to end and meters spend without refusing it.

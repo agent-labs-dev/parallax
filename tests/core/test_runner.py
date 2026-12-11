@@ -16,6 +16,7 @@ import zipfile
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -670,6 +671,50 @@ async def test_missing_desktop_capability_is_na_even_when_harness_unavailable(
     [row] = read_results(out / "results.jsonl")
     assert row.verdict is Verdict.NA
     assert row.na_reason == "requires desktop"
+
+
+async def test_a_no_network_task_needs_a_docker_box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from parallax.task import load_task
+
+    harness = Crashing("")
+    harness.info = INFO.model_copy(update={"isolation": Isolation.HOST})
+    monkeypatch.setattr(runner, "load_harness", lambda _: harness)
+    base = load_task(Path("tasks/core/schedule-one-off-reminder"))
+    task = base.model_copy(update={"network": "no-network"})
+    out = await run_async([task], ["h"], ["m/x"], opts(tmp_path / "run"))
+    [row] = read_results(out / "results.jsonl")
+    assert row.verdict is Verdict.NA
+    assert row.na_reason == "network = no-network needs a docker box"
+
+
+async def test_a_no_network_trial_network_starts_the_remote_runs_sidecar_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[str] = []
+
+    class FakeSidecar:
+        def __init__(self, world: str, meter: str, hosts: tuple[str, ...]) -> None:
+            self.hosts = hosts
+
+        async def up(self, run_id: str):
+            started.append(run_id)
+            return SimpleNamespace(egress_internal="http://sidecar:7803")
+
+        async def trial_network(self, trial_id: str) -> str:
+            return f"net-{trial_id}"
+
+    monkeypatch.setattr(runner, "Sidecar", FakeSidecar)
+    svc = runner.Services(Isolation.REMOTE, None, False, "run", egress_hosts=("api.example",))
+    assert await asyncio.gather(svc.trial_network("a"), svc.trial_network("b")) == ["net-a", "net-b"]
+    assert started == ["run"]
+    assert svc.egress_internal == "http://sidecar:7803"
+
+
+def test_a_confined_device_box_gets_only_the_proxy() -> None:
+    from parallax.box import BoxEgress
+
+    args = BoxEgress("px-trial-1", "http://sidecar:7803").run_args()
+    pairs = [args[i + 1] for i in range(0, len(args), 2) if args[i] == "--env"]
+    assert "HTTPS_PROXY=http://sidecar:7803" in pairs
+    assert any(p.startswith("NO_PROXY=") and "sidecar" in p for p in pairs)
 
 
 class Approving(Crashing):

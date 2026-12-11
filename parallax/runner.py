@@ -38,6 +38,7 @@ from parallax import __version__, extensions, interrupts, provenance
 from parallax.assets import TrialAssets
 from parallax.box import (
     Box,
+    BoxEgress,
     BoxError,
     BoxKind,
     DockerBox,
@@ -550,6 +551,7 @@ class Services:
     network: str | None = None
     _server: WorldServer | None = None
     _sidecar: Sidecar | None = None
+    _sidecar_start: asyncio.Lock = field(default_factory=asyncio.Lock)
     _embedded: list[_Embedded] = field(default_factory=list)
 
     async def start(self) -> None:
@@ -660,8 +662,17 @@ class Services:
         return MeterClient(self.meter_local, self.meter_admin)
 
     async def trial_network(self, trial_id: str) -> str:
-        if self._sidecar is None:
-            raise BoxError("no-network TB2 tasks need the Docker sidecar network")
+        """A fresh internal network for one trial whose only way out is the sidecar's proxy. A remote run has no
+        sidecar until its first such trial, which starts it with the run's allowlist."""
+        async with self._sidecar_start:
+            if self._sidecar is None:
+                sidecar = Sidecar(self.world_admin, self.meter_admin, self.egress_hosts)
+                try:
+                    self.egress_internal = (await sidecar.up(self.run_id)).egress_internal
+                except BaseException:
+                    await finish_uncancelled(sidecar.down())
+                    raise
+                self._sidecar = sidecar
         return await self._sidecar.trial_network(trial_id)
 
     async def remove_trial_network(self, network: str) -> None:
@@ -972,6 +983,8 @@ class Session:
         if missing:
             na = f"requires {', '.join(sorted(c.value for c in missing))}"
             return TrialRun(self.unrun(plan, na=na), None)
+        if task.network == "no-network" and not desktop_box(hp.info, harness_isolation(hp.info, self.svc.isolation)):
+            return TrialRun(self.unrun(plan, na="network = no-network needs a docker box"), None)
         missing_secrets = missing_task_secret_env(task)
         if missing_secrets:
             alias, env_name = missing_secrets[0]
@@ -1108,7 +1121,11 @@ class TrialExecution:
         # Every judge reads relative date words against `run_date`. `today`, the UTC date that prompt date
         # placeholders expand to, is recorded only for a task that has them.
         now = datetime.now(UTC)
-        self.run_date = run_date(self.task.seed, now)
+        self.run_date = run_date(
+            self.task.seed,
+            now,
+            world_clock=Capability.WORLD_CLOCK in trial_capabilities(plan.harness.info, session.svc.isolation),
+        )
         self.today = (
             now.date().isoformat()
             if any(
@@ -1116,8 +1133,14 @@ class TrialExecution:
             )
             else None
         )
-        self.dates: dict[str, JsonValue] = {"run_date": self.run_date, **({"today": self.today} if self.today else {})}
-        self.t.details = dict(self.dates)
+        # What every trial row records of its own run beside the harness's details: the dates its judges read, and
+        # the network policy a task declared.
+        self.recorded: dict[str, JsonValue] = {
+            "run_date": self.run_date,
+            **({"today": self.today} if self.today else {}),
+            **({"network": self.task.network} if self.task.network != "public" else {}),
+        }
+        self.t.details = dict(self.recorded)
         self.secrets: list[str] = [
             os.environ[env_name] for env_name in self.task.secrets.values() if os.environ.get(env_name)
         ]
@@ -1139,6 +1162,7 @@ class TrialExecution:
         self._tau2_backend_control: str | None = None
         self.task_container: str | None = None  # parallax-owned task container, removed after grading
         self.task_network: str | None = None  # per-trial network for no-network TB2 tasks
+        self.box_network: str | None = None  # per-trial network of a no-network task's device box
         self.assets = TrialAssets(self.dir)
 
     async def run(self) -> TrialRun:
@@ -1160,7 +1184,7 @@ class TrialExecution:
             self.secrets += [token, control_token]
             async with self.s.svc.control(control_token) as control:
                 try:
-                    box = await open_box(self.task, self.plan.harness.info, self.box_iso, self.s.svc.network)
+                    box = await self.open_trial_box()
                 except (BoxError, HarnessError, OSError) as exc:
                     self.t.status, self.t.error = TrajectoryStatus.BOOT_ERROR, f"box: {exc}"
                     await self.stop_unstarted(harness)
@@ -1188,11 +1212,25 @@ class TrialExecution:
             return await self.graded(started, evidence, meter)
         finally:
             await finish_uncancelled(self.revoke_meter())
+            if self.box_network is not None:
+                await finish_uncancelled(self.s.svc.remove_trial_network(self.box_network))
+
+    async def open_trial_box(self) -> Box:
+        """The trial's box. A docker box is always on the run's internal network; a `no-network` task confines a device
+        box to a network of its own whose only way out is the sidecar's proxy."""
+        info = self.plan.harness.info
+        egress: BoxEgress | None = None
+        if self.task.network == "no-network" and self.box_iso is not Isolation.DOCKER:
+            self.box_network = await self.s.svc.trial_network(self.trial_id())
+            if self.s.svc.egress_internal is None:
+                raise BoxError("the run sidecar's egress proxy is not running")
+            egress = BoxEgress(self.box_network, self.s.svc.egress_internal)
+        return await open_box(self.task, info, self.box_iso, self.s.svc.network, egress)
 
     async def run_worldless(self, started: float, harness: Harness) -> TrialRun:
         """A task with no world: no world is registered or mounted, and its policy grades what the harness reported."""
         try:
-            box = await open_box(self.task, self.plan.harness.info, self.box_iso, self.s.svc.network)
+            box = await self.open_trial_box()
         except (BoxError, HarnessError, OSError) as exc:
             self.t.status, self.t.error = TrajectoryStatus.BOOT_ERROR, f"box: {exc}"
             await self.stop_unstarted(harness)
@@ -1410,7 +1448,7 @@ class TrialExecution:
                 if isinstance(harness, TrialTraceLinks):
                     self.t.trace_links = list(harness.trial_trace_links())
                 if isinstance(harness, TrialDetails):
-                    self.t.details = {**harness.trial_details(), **self.dates}
+                    self.t.details = {**harness.trial_details(), **self.recorded}
                 if isinstance(harness, RawLogged):
                     self.raw_output = harness.output_tail.text()
 
@@ -1873,7 +1911,7 @@ class TrialExecution:
                     "error": self.t.error,
                     "notes": list(self.t.notes),
                     **trace_evidence(self.t.steps, self.t.extra),
-                    **self.dates,
+                    **self.recorded,
                 },
                 product=self.product,
                 answers=self.t.answers,

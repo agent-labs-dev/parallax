@@ -524,10 +524,13 @@ class DockerBox:
             raise
 
     @classmethod
-    async def create_device(cls, task: Task, image: str) -> DockerBox:
+    async def create_device(cls, task: Task, image: str, egress: BoxEgress | None = None) -> DockerBox:
         """A box for a remote harness's device daemon (`RemoteBox.DEVICE`): egress, so the daemon
         reaches the product's API, and the hostname is the container's name, so the device the
         daemon registers can be told apart from every other device in the account.
+
+        With `egress` (a `network = "no-network"` task) the box sits on that internal network instead, and leaves
+        only through the sidecar's allowlisting proxy.
 
         Not on the world's clock: the daemon and the CLI talk TLS to the product, and a certificate
         issued after the world's date would read as not yet valid. The product is told the world's
@@ -552,9 +555,10 @@ class DockerBox:
             "--label",
             f"{DEVICE_OWNER_STARTED}={started}",
             "--network",
-            DEVICE_NETWORK,
+            DEVICE_NETWORK if egress is None else egress.network,
             "--hostname",
             name,
+            *(() if egress is None else egress.run_args()),
             *desktop_run_args(task),
         )
         box = cls(
@@ -800,15 +804,31 @@ def box_kind(requires: frozenset[Capability], info: HarnessInfo, isolation: Isol
     return BoxKind.DEVICE if device_box(info, isolation) else BoxKind.HOST
 
 
-async def open_box(task: Task, info: HarnessInfo, isolation: Isolation, net: str | None) -> Box:
-    """`net` is the run's `px-<run>` network; required for docker isolation, unused otherwise."""
+@dataclass(frozen=True)
+class BoxEgress:
+    """A device box confined to an internal network: its only way out is the sidecar's allowlisting proxy."""
+
+    network: str
+    proxy: str
+
+    def run_args(self) -> tuple[str, ...]:
+        env = (*(f"{name}={self.proxy}" for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")),
+               *(f"{name}={egress.NO_PROXY}" for name in ("NO_PROXY", "no_proxy")))  # fmt: skip
+        return tuple(arg for value in env for arg in ("--env", value))
+
+
+async def open_box(
+    task: Task, info: HarnessInfo, isolation: Isolation, net: str | None, device_egress: BoxEgress | None = None
+) -> Box:
+    """`net` is the run's `px-<run>` network; required for docker isolation, unused otherwise. A docker box is
+    always on that internal network; `device_egress` confines a device box the same way."""
     match isolation:
         case Isolation.DOCKER:
             if net is None:
                 raise ValueError("docker isolation needs the run network (Sidecar.network)")
             return await DockerBox.create(task, await task_image(task, info), net)
         case Isolation.REMOTE if device_box(info, isolation):
-            return await DockerBox.create_device(task, await task_image(task, info))
+            return await DockerBox.create_device(task, await task_image(task, info), device_egress)
         case Isolation.HOST | Isolation.REMOTE:
             return HostBox.create(task, isolation)
         case _:
