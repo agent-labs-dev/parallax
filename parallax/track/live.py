@@ -130,7 +130,11 @@ class LiveFeed:
                 tags=[self.run_tag, *tags],
             ):
                 self.client.create_event(
-                    trace_context=trial, name=name, metadata={PAYLOAD: json.dumps(payload, default=str)}
+                    trace_context=trial,
+                    name=name,
+                    # Metadata values are cut for display in Langfuse; the output is shown whole.
+                    output=json.loads(json.dumps(payload, default=str)),
+                    metadata={PAYLOAD: json.dumps(payload, default=str)},
                 )
         except Exception as error:  # noqa: BLE001 - the feed is optional
             self._failed = True
@@ -299,6 +303,8 @@ class LiveFeed:
                             "latency_ms": call.latency_ms,
                             "error": call.error,
                         },
+                        input=call.prompt,
+                        output=call.reply,
                         usage_details={k: v for k, v in usage.items() if v is not None},
                         cost_details={"total": call.cost_usd} if call.cost_usd is not None else None,
                         level="ERROR" if call.error is not None else None,

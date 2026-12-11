@@ -17,7 +17,7 @@ import pytest
 from parallax import browser_evidence, extensions, runner, semantic
 from parallax.browser_evidence import BrowserEvidence, BrowserPage, BrowserStep, parts
 from parallax.judge import JudgeConfig, JudgePanel
-from parallax.judging import Decision, JudgePolicy, combined, identity
+from parallax.judging import Decision, FallbackCall, JudgePolicy, Judgment, combined, identity
 from parallax.models import (
     ENVIRONMENT_INTERRUPTION,
     Area,
@@ -329,6 +329,32 @@ async def test_a_trials_own_secret_never_reaches_its_row_or_the_live_feed(
     [root] = client.roots
     assert root.updates["output"]["answers"] == ["logged in with [REDACTED]"]
     assert "kettle-pw-5521" not in json.dumps([root.updates, [p for _, p in client.sent]], default=str)
+
+
+async def test_a_judges_prompt_and_reply_are_scrubbed_of_the_trials_secret_in_its_journal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The judge's prompt carries the agent's answers and trace, so judgments.jsonl is scrubbed like the row."""
+    monkeypatch.setenv("PARALLAX_TEST_SHOP_PASSWORD", "kettle-pw-5521")
+    task = task_from_record(
+        "shop", RECORD.model_copy(update={"secrets": {"shop_password": "PARALLAX_TEST_SHOP_PASSWORD"}})
+    )
+    call = FallbackCall(
+        model="judge", attempt=1, latency_ms=1, prompt="the agent said kettle-pw-5521", reply="kettle-pw-5521"
+    )
+    judged = Judgment(policy="p", state_sha256="x", questions={}, fallback_calls=(call,))
+    grade_checks = runner.grade_checks
+
+    async def with_a_judgment(*args: object, **kwargs: object) -> semantic.Graded:
+        return (await grade_checks(*args, **kwargs)).model_copy(update={"judgments": (judged,)})  # type: ignore[arg-type]
+
+    monkeypatch.setattr(runner, "grade_checks", with_a_judgment)
+    harness = Browsing([TurnOutput(status=TurnStatus.COMPLETED, answer="done", session_id=None)])
+    run_dir = await run_browsing(tmp_path, monkeypatch, harness, task=task)
+    journals = list(run_dir.rglob("judgments.jsonl"))
+    assert journals
+    text = "".join(p.read_text() for p in journals)
+    assert "kettle-pw-5521" not in text and "the agent said [REDACTED]" in text
 
 
 @pytest.mark.parametrize(

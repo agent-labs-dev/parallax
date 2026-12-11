@@ -15,6 +15,7 @@ import io
 import json
 import logging
 import math
+import os
 import shutil
 import time
 import zipfile
@@ -134,6 +135,37 @@ def seal(run_dir: Path, *, dataset: str, note: str, meta: Mapping[str, str]) -> 
     tmp.write_text(sealed.model_dump_json(indent=2))
     tmp.replace(run_dir / SEAL)
     return sealed
+
+
+def upload_finished(run_dir: Path, *, dataset: str, note: str, meta: Mapping[str, str]) -> Uploaded:
+    """Upload the trials of an interrupted run that wrote a result row, leaving the run itself unsealed and resumable.
+
+    They go from a hard-linked copy that holds only those trials (a trial cancelled mid-flight has a directory but no
+    row), and the experiment is not marked verified: the run is partial, so it is no baseline."""
+    rows = [
+        TrialResult.model_validate_json(line) for line in (run_dir / RESULTS).read_text().splitlines() if line.strip()
+    ]
+    snapshot = run_dir.with_name(f".{run_dir.name}.finished")
+    shutil.rmtree(snapshot, ignore_errors=True)
+    try:
+        snapshot.mkdir()
+        for name in (*RUN_FILES, RESULTS):
+            if (run_dir / name).is_file():
+                _link(run_dir / name, snapshot / name)
+        for trial in {row.dir for row in rows if row.dir is not None}:
+            if (run_dir / trial).is_dir():
+                shutil.copytree(run_dir / trial, snapshot / trial, symlinks=True, copy_function=_link)
+        seal(snapshot, dataset=dataset, note=note, meta=meta)
+        return upload(snapshot, complete=False)
+    finally:
+        shutil.rmtree(snapshot, ignore_errors=True)
+
+
+def _link(src: str | Path, dst: str | Path) -> None:
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
 
 
 def pending(root: Path) -> list[Path]:
@@ -280,8 +312,10 @@ def mismatches(
     return out
 
 
-def upload(run_dir: Path, *, timeout_s: float = VISIBLE_WITHIN_S) -> Uploaded:
-    """Push one sealed run, prove Langfuse holds all of it, then delete it. Raises, keeping the run, otherwise."""
+def upload(run_dir: Path, *, timeout_s: float = VISIBLE_WITHIN_S, complete: bool = True) -> Uploaded:
+    """Push one sealed run, prove Langfuse holds all of it, then delete it. Raises, keeping the run, otherwise.
+
+    Only a `complete` run is marked verified (what `compare --baseline` accepts) and leaves a receipt."""
     with owned(run_dir):
         sealed = Seal.model_validate_json((run_dir / SEAL).read_text())
         if (now := _inventory(run_dir)) != sealed.files:
@@ -305,21 +339,22 @@ def upload(run_dir: Path, *, timeout_s: float = VISIBLE_WITHIN_S) -> Uploaded:
                 raise TrackError(f"{run_dir}: Langfuse does not hold the run yet ({shown}); kept for --resume")
             logger.info("track.verify run=%s waiting on %d difference(s)", sealed.run_id, len(problems))
             time.sleep(POLL_S)
-        mark_verified(client, tracked, experiments)
-        logger.info("track.verified run=%s experiments=%d", sealed.run_id, len(experiments))
-        # The CLI may still fail the run's quality check after this upload succeeded and removed its source.
-        receipt = run_dir.with_name(f"{run_dir.name}.verified.json")
-        temporary = receipt.with_suffix(".json.tmp")
-        temporary.write_text(
-            VerificationReceipt(
-                run_id=sealed.run_id,
-                project_id=project_.id,
-                dataset=sealed.dataset,
-                files=sealed.files,
-                experiments=experiments,
-            ).model_dump_json(indent=2)
-        )
-        temporary.replace(receipt)
+        if complete:
+            mark_verified(client, tracked, experiments)
+            logger.info("track.verified run=%s experiments=%d", sealed.run_id, len(experiments))
+            # The CLI may still fail the run's quality check after this upload succeeded and removed its source.
+            receipt = run_dir.with_name(f"{run_dir.name}.verified.json")
+            temporary = receipt.with_suffix(".json.tmp")
+            temporary.write_text(
+                VerificationReceipt(
+                    run_id=sealed.run_id,
+                    project_id=project_.id,
+                    dataset=sealed.dataset,
+                    files=sealed.files,
+                    experiments=experiments,
+                ).model_dump_json(indent=2)
+            )
+            temporary.replace(receipt)
         # Still under the lock, and out of `pending` in one atomic step before anything is deleted.
         gone = run_dir.with_name(f".{run_dir.name}.uploaded")
         shutil.rmtree(gone, ignore_errors=True)

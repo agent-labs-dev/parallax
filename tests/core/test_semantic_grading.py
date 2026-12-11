@@ -450,6 +450,11 @@ async def test_a_malformed_fallback_reply_is_sent_back_with_why() -> None:
     assert retry[:2] == first and retry[2] == {"role": "assistant", "content": invented}
     assert retry[3]["role"] == "user" and "Extra inputs are not permitted" in retry[3]["content"]
     assert retry[3]["content"].startswith(REPLY_CORRECTION.split("{error}")[0])
+    # Each call records the messages its attempt sent: the retry's includes the refused reply and the correction.
+    sent = [json.loads(call.prompt or "") for call in result.fallback_calls]
+    assert [m["role"] for m in sent[0]] == ["system", "user"]
+    assert [m["role"] for m in sent[1]] == ["system", "user", "assistant", "user"]
+    assert sent[1][2]["content"] == invented
 
 
 # Recorded 2026-10-16 from OpenRouter for an over-window browser state; request, user and generation ids replaced.

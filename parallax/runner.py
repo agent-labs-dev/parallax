@@ -63,7 +63,6 @@ from parallax.harnesses.base import (
 from parallax.harnesses.manifest import wire_model_name
 from parallax.harnesses.parsers import turn_answer
 from parallax.judge import JudgeConfig, JudgePanel, config_from_env, panel_from_env
-from parallax.judging import FallbackCall
 from parallax.meter import (
     DEFAULT_UPSTREAM,
     BudgetRefused,
@@ -121,7 +120,7 @@ from parallax.models import (
     fingerprint,
 )
 from parallax.protocols import Harness, TrialCosts, TrialDetails, TrialTiming, TrialTraceLinks
-from parallax.semantic import grade_checks, policy_identity, record_grade
+from parallax.semantic import Graded, grade_checks, policy_identity, record_grade
 from parallax.task import (
     DATE_PLACEHOLDER,
     LITE,
@@ -1880,14 +1879,12 @@ class TrialExecution:
                 task_container=self.task_container,
                 runner_recorded=self.tau2_recorded,
             )
-            record_grade(self.dir / "judgments.jsonl", self.task, g)
+            # Through the same secret scrubbing as the trial's own files: a judge's prompt carries the agent's answers
+            # and trace, and a gateway error can echo a request.
+            scrubbed = Graded.model_validate_json(redact(g.model_dump_json(), secret_values(self.secrets)))
+            record_grade(self.dir / "judgments.jsonl", self.task, scrubbed)
             if self.s.live is not None:
-                # Through the same secret scrubbing as the trial's own files: a gateway error can echo a request.
-                calls = [
-                    FallbackCall.model_validate_json(redact(c.model_dump_json(), secret_values(self.secrets)))
-                    for j in g.judgments
-                    for c in j.fallback_calls
-                ]
+                calls = [c for j in scrubbed.judgments for c in j.fallback_calls]
                 self.s.live.judge_calls(key=self.plan.key, attempt=self.plan.attempt, calls=calls)
             execution_valid = g.execution_valid
             if (
