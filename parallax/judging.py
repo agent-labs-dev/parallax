@@ -168,11 +168,21 @@ def fallback_rejection(content: bytes) -> str | None:
     return upstream.message if upstream.type == "invalid_request_error" else None
 
 
+class Vote(Model):
+    """One panel model's raw answer to a question: its reason and its yes/no/null, before any agreement is applied."""
+
+    model: str
+    yes: bool | None
+    why: str
+
+
 class Decision(Model):
     passed: bool | None
     source: Literal["llm", "harness"]
     """`harness` marks a decision the policy makes without a judge, such as a site's bot check blocking the run."""
     reason: str
+    votes: tuple[Vote, ...] = Field(default=(), exclude_if=lambda v: not v)
+    """Every panel model's raw vote, so a check's result can be read back to what each judge answered."""
 
 
 class FallbackCall(Model):
@@ -454,6 +464,7 @@ async def judge_questions(
                 passed=next(iter(values)) if agreed else None,
                 source="llm",
                 reason=("; ".join(errors) if errors else detail) or "panel abstained or disagreed",
+                votes=tuple(Vote(model=m, yes=v[key].passed, why=v[key].reason) for m, v in votes),
             )
     return Judgment(
         policy=policy,
