@@ -73,6 +73,36 @@ def test_run_passes_the_submitted_run_id_to_the_runner(tmp_path: Path, monkeypat
     assert chosen == ["cm-main-2045"]
 
 
+def test_a_run_stopped_at_its_deadline_seals_and_uploads_its_finished_trials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def deadline(*args: object) -> Path:
+        write_manifest(tmp_path)
+        (tmp_path / "results.jsonl").write_text('{"key": "k"}\n')
+        raise KeyboardInterrupt
+
+    sealed: list[Path] = []
+    uploaded: list[Path] = []
+    monkeypatch.setattr(sink, "connect", lambda write: (None, None))
+    monkeypatch.setattr(runner, "run", deadline)
+    monkeypatch.setattr(upload, "seal", lambda run_dir, *, dataset, note, meta: sealed.append(run_dir))
+    monkeypatch.setattr(cli, "upload_one", lambda run_dir: uploaded.append(run_dir) or OK)
+    assert main([*RUN, "--out", str(tmp_path)]) == 130
+    assert sealed == uploaded == [tmp_path]
+
+
+def test_a_run_stopped_before_any_trial_finished_uploads_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def deadline(*args: object) -> Path:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sink, "connect", lambda write: (None, None))
+    monkeypatch.setattr(runner, "run", deadline)
+    monkeypatch.setattr(upload, "seal", lambda *args, **kw: pytest.fail("sealed an empty run"))
+    assert main([*RUN, "--out", str(tmp_path)]) == 130
+
+
 def test_baseline_rejects_a_reference_to_no_tracked_run() -> None:
     with pytest.raises(cli.UsageError, match="matched no run"):
         cli.baseline_args(["gh-missing"], [])

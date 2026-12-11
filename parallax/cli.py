@@ -95,7 +95,7 @@ def summary(results: Sequence[TrialResult]) -> str:
 def cmd_run(a: argparse.Namespace) -> int:
     from parallax.models import RunManifest
     from parallax.provenance import check_caller_keys
-    from parallax.runner import INVALID_EXIT_SHARE, RunOptions, default_out, invalid_share, latest_results, run
+    from parallax.runner import INVALID_EXIT_SHARE, RESULTS, RunOptions, default_out, invalid_share, latest_results, run
     from parallax.track.projection import META_VALUE_MAX, check_meta
     from parallax.track.sink import connect
     from parallax.track.upload import SEAL, seal
@@ -137,7 +137,14 @@ def cmd_run(a: argparse.Namespace) -> int:
         budget_usd=a.budget, reserve_usd=a.reserve, budget_journal=a.budget_journal, videos=a.videos,
         run_id=a.run_id,
     )  # fmt: skip
-    run_dir = run(tasks, harnesses, models, opts)
+    try:
+        run_dir = run(tasks, harnesses, models, opts)
+    except KeyboardInterrupt:
+        # A deadline or a cancelled job ends the run after its teardown: the trials that finished are evidence too.
+        if (out / RESULTS).is_file() and (out / RESULTS).stat().st_size and (out / "manifest.json").is_file():
+            seal(out, dataset=a.dataset, note=a.note, meta=meta)
+            upload_one(out)
+        raise
     # Latest row per key: a transient-invalid trial's failed attempt is evidence, not a second trial.
     results = latest_results(run_dir / "results.jsonl")
     share = invalid_share(results)

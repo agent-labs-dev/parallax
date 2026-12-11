@@ -46,9 +46,12 @@ class FakeClient:
     def create_score(self, **score: Any) -> None:
         self.scores.append(score)
 
-    def create_event(self, *, trace_context: dict[str, str] | None, name: str, metadata: dict[str, str]) -> None:
+    def create_event(
+        self, *, trace_context: dict[str, str] | None, name: str, metadata: dict[str, str], output: Any = None
+    ) -> None:
         if self.fail:
             raise RuntimeError("langfuse down")
+        assert output == json.loads(metadata[live.PAYLOAD])  # the whole payload, readable where metadata is cut
         self.sent.append((name, json.loads(metadata[live.PAYLOAD])))
         self.contexts.append(trace_context)
 
@@ -161,10 +164,10 @@ def test_a_feed_that_cannot_send_goes_quiet_after_one_warning(caplog: pytest.Log
 class StartlessClient(FakeClient):
     """Opens a trial's trace, then cannot send its started event: the feed stops with that root open."""
 
-    def create_event(self, *, trace_context: dict[str, str] | None, name: str, metadata: dict[str, str]) -> None:
+    def create_event(self, *, name: str, **fields: Any) -> None:
         if name == STARTED_EVENT:
             raise RuntimeError("langfuse down")
-        super().create_event(trace_context=trace_context, name=name, metadata=metadata)
+        super().create_event(name=name, **fields)
 
 
 async def test_a_feed_that_stops_mid_trial_still_ends_the_open_trace(
@@ -561,7 +564,10 @@ def test_each_judge_call_is_a_generation_naming_its_host_and_why_it_stopped() ->
         attempt=1, input_tokens=1000, output_tokens=32768, cost_usd=0.01, latency_ms=90_000,
         error="no reply: finish_reason length",
     )  # fmt: skip
-    answered = FallbackCall(model="judge-a", provider="GoodHost", finish_reason="stop", attempt=2, latency_ms=900)
+    answered = FallbackCall(
+        model="judge-a", provider="GoodHost", finish_reason="stop", attempt=2, latency_ms=900,
+        prompt='{"questions": {"q": "Answer yes only if ..."}}', reply='{"items": [{"q": "q", "why": "met", "yes": true}]}',
+    )  # fmt: skip
 
     feed.judge_calls(key="t1", attempt=0, calls=[stopped, answered])
     feed.judge_calls(key="t2", attempt=0, calls=[])  # nothing judged: no trace
@@ -583,6 +589,8 @@ def test_each_judge_call_is_a_generation_naming_its_host_and_why_it_stopped() ->
     # An answered call carries no error level, and unknown usage is left out rather than sent as zero.
     assert (second["level"], second["usage_details"], second["cost_details"]) == (None, {}, None)
     assert second["metadata"]["provider"] == "GoodHost"
+    assert (second["input"], second["output"]) == (answered.prompt, answered.reply)
+    assert (first["input"], first["output"]) == (None, None)
     assert trace.ended == 2
 
 

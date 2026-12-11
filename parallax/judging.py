@@ -189,6 +189,8 @@ class FallbackCall(Model):
     cost_usd: float | None = None
     latency_ms: int
     error: str | None = None
+    prompt: str | None = None  # the user message sent: evidence and questions, images as references only
+    reply: str | None = None  # the raw reply content, kept even when it was refused
 
 
 class FallbackError(MissingEvidence):
@@ -292,6 +294,7 @@ async def fallback(
         generation_id: str | None = None
         host: str | None = None
         finish: str | None = None
+        reply_text: str | None = None
         response: httpx.Response | None = None
         try:
             response = await client.post(
@@ -321,6 +324,7 @@ async def fallback(
             finish = choice.finish_reason
             if choice.finish_reason == "length" and host is not None:
                 stalled.append(host)
+            reply_text = choice.message.content
             if choice.message.content is None:
                 raise ValueError(
                     f"no reply: finish_reason {choice.finish_reason}, refusal {choice.message.refusal}, "
@@ -352,6 +356,8 @@ async def fallback(
                     output_tokens=usage.completion_tokens if usage else None,
                     cost_usd=usage.cost if usage else None,
                     latency_ms=round((time.monotonic() - started) * 1000),
+                    prompt=content,
+                    reply=reply_text,
                 )
             )
             return {
@@ -386,6 +392,8 @@ async def fallback(
                     cost_usd=0.0 if unbilled else usage.cost if usage else None,
                     latency_ms=round((time.monotonic() - started) * 1000),
                     error=error,
+                    prompt=content,
+                    reply=reply_text,
                 )
             )
             if unbilled or terminal:  # the same request is refused the same way again
