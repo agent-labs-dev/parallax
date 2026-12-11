@@ -9,6 +9,7 @@ All notable changes to Parallax are recorded here. The format follows
 ### Fixed
 
 - A seeded trial now records the persona its task was bound to (`binding.json`), and `parallax regrade` grades a seeded run again from its saved world evidence, workspace and that persona instead of refusing it. A trial missing either is refused rather than graded from nothing.
+- A rubric check is asked as its own items with one yes/no polarity, without the failure-mode label or the generic "satisfy this requirement" wrapper, after a judge answered no beside a reason that said nothing was violated (#230). `semantic-v14`.
 
 ## [2.0.0.dev71] - 2026-12-10
 
