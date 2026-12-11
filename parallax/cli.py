@@ -98,7 +98,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     from parallax.runner import INVALID_EXIT_SHARE, RESULTS, RunOptions, default_out, invalid_share, latest_results, run
     from parallax.track.projection import META_VALUE_MAX, check_meta
     from parallax.track.sink import connect
-    from parallax.track.upload import SEAL, seal
+    from parallax.track.upload import SEAL, seal, upload_finished
 
     # Resolved so resuming via a symlink keeps the real run id (and docker network name).
     out: Path = a.resume.resolve() if a.resume else a.out or default_out()
@@ -141,9 +141,12 @@ def cmd_run(a: argparse.Namespace) -> int:
         run_dir = run(tasks, harnesses, models, opts)
     except KeyboardInterrupt:
         # A deadline or a cancelled job ends the run after its teardown: the trials that finished are evidence too.
+        # The run itself stays unsealed so `--resume` can finish it, and nothing here may replace the interrupt.
         if (out / RESULTS).is_file() and (out / RESULTS).stat().st_size and (out / "manifest.json").is_file():
-            seal(out, dataset=a.dataset, note=a.note, meta=meta)
-            upload_one(out)
+            try:
+                upload_finished(out, dataset=a.dataset, note=a.note, meta=meta)
+            except Exception as exc:  # noqa: BLE001 - the interrupt is the outcome; this is a best-effort extra
+                print(f"parallax: the finished trials were not uploaded: {exc}", file=sys.stderr)
         raise
     # Latest row per key: a transient-invalid trial's failed attempt is evidence, not a second trial.
     results = latest_results(run_dir / "results.jsonl")

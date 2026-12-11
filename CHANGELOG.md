@@ -9,7 +9,7 @@ All notable changes to Parallax are recorded here. The format follows
 ### Fixed
 
 - Each judge generation in Langfuse carries the prompt the judge was sent and its raw reply, and each live event carries its whole payload as the event output, where metadata is cut for display (#229).
-- A run stopped by a deadline or a cancelled job seals and uploads the trials that finished instead of losing them (#229).
+- A run stopped by a deadline or a cancelled job uploads the trials that finished instead of losing them (#229). The run stays unsealed and resumable, and its upload is not marked verified, so it never counts as a `compare --baseline` run.
 
 ## [2.0.0.dev71] - 2026-12-10
 

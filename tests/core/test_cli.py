@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import subprocess
 import zipfile
 from datetime import UTC, datetime
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from parallax import cli, runner
+from parallax import cli, provenance, runner
 from parallax.cli import ENVIRONMENT, FAILED, OK, USAGE, main
 from parallax.track import sink, upload
 from parallax.track.compare import RunRecord
@@ -73,22 +74,66 @@ def test_run_passes_the_submitted_run_id_to_the_runner(tmp_path: Path, monkeypat
     assert chosen == ["cm-main-2045"]
 
 
-def test_a_run_stopped_at_its_deadline_seals_and_uploads_its_finished_trials(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def interrupted_run(run: Path) -> None:
+    """r1's finished trials plus the directory of one trial cancelled before it wrote a row."""
+    shutil.copytree(Path(__file__).parent / "fixtures" / "runs" / "r1", run, dirs_exist_ok=True)
+    (run / "provenance.json").write_text(
+        provenance.Provenance(parallax_head="head", task_hashes={}, judge_policy="test").model_dump_json()
+    )
+    (run / "trials" / "cancelled").mkdir(parents=True)
+    (run / "trials" / "cancelled" / "trajectory.json").write_text("{}")
+
+
+def stop_at_deadline(run: Path, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Interrupt the run, with Langfuse faked at its push; returns what the upload held."""
+    held: list[Path] = []
+    project = sink.Project("project", "test", "https://example.test")
+
+    def push(
+        client: object, project_: object, tracked: object, evidence: upload.Evidence
+    ) -> tuple[tuple[str, str, str], ...]:
+        held.extend(Path(n) for z in evidence.zips.values() for n in zipfile.ZipFile(io.BytesIO(z)).namelist())
+        return (("experiment", "id", "https://example.test/run"),)
+
     def deadline(*args: object) -> Path:
-        write_manifest(tmp_path)
-        (tmp_path / "results.jsonl").write_text('{"key": "k"}\n')
+        interrupted_run(run)
         raise KeyboardInterrupt
 
-    sealed: list[Path] = []
-    uploaded: list[Path] = []
     monkeypatch.setattr(sink, "connect", lambda write: (None, None))
     monkeypatch.setattr(runner, "run", deadline)
-    monkeypatch.setattr(upload, "seal", lambda run_dir, *, dataset, note, meta: sealed.append(run_dir))
-    monkeypatch.setattr(cli, "upload_one", lambda run_dir: uploaded.append(run_dir) or OK)
-    assert main([*RUN, "--out", str(tmp_path)]) == 130
-    assert sealed == uploaded == [tmp_path]
+    monkeypatch.setattr(upload, "connect", lambda write: (None, project))
+    monkeypatch.setattr(upload, "push", push)
+    monkeypatch.setattr(upload, "mismatches", lambda *args: [])
+    monkeypatch.setattr(upload, "mark_verified", lambda *args: pytest.fail("a partial run was marked verified"))
+    return held
+
+
+def test_a_run_stopped_at_its_deadline_uploads_its_finished_trials_and_stays_resumable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    held = stop_at_deadline(run, monkeypatch)
+    assert main([*RUN, "--out", str(run)]) == 130
+    assert any(p.parts[0] == "trials" for p in held) and not any("cancelled" in p.parts for p in held)
+    assert not (run / upload.SEAL).exists() and not (tmp_path / "run.verified.json").exists()
+    assert (run / "trials" / "cancelled").is_dir() and not list(tmp_path.glob(".run.*"))
+
+
+@pytest.mark.parametrize("failure", [upload.TrackError("changed"), ValueError("bad manifest"), OSError("disk")])
+def test_an_upload_that_fails_at_the_deadline_never_replaces_the_interrupt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    stop_at_deadline(run, monkeypatch)
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(upload, "upload_finished", refuse)
+    assert main([*RUN, "--out", str(run)]) == 130
+    assert not (run / upload.SEAL).exists()
 
 
 def test_a_run_stopped_before_any_trial_finished_uploads_nothing(

@@ -189,7 +189,7 @@ class FallbackCall(Model):
     cost_usd: float | None = None
     latency_ms: int
     error: str | None = None
-    prompt: str | None = None  # the user message sent: evidence and questions, images as references only
+    prompt: str | None = None  # this attempt's messages as JSON: the evidence, and a refused reply with its correction
     reply: str | None = None  # the raw reply content, kept even when it was refused
 
 
@@ -237,6 +237,17 @@ class _Completion(_UsageEnvelope):
 
 def _reasoning(usage: _Usage | None) -> int | None:
     return usage.completion_tokens_details.reasoning_tokens if usage and usage.completion_tokens_details else None
+
+
+def transcript(messages: Sequence[JsonObject]) -> str:
+    """The messages of one attempt as sent; an image travels as the reference text beside it, not its bytes."""
+    shown: list[JsonValue] = []
+    for message in messages:
+        content = message["content"]
+        if isinstance(content, list):
+            content = "\n".join(str(p["text"]) for p in content if isinstance(p, dict) and p["type"] == "text")
+        shown.append({"role": message["role"], "content": content})
+    return json.dumps(shown, ensure_ascii=False)
 
 
 def _reply_schema(questions: Mapping[str, str]) -> JsonObject:
@@ -296,6 +307,7 @@ async def fallback(
         finish: str | None = None
         reply_text: str | None = None
         response: httpx.Response | None = None
+        sent = transcript(messages)
         try:
             response = await client.post(
                 f"{config.base_url.rstrip('/')}/chat/completions",
@@ -356,7 +368,7 @@ async def fallback(
                     output_tokens=usage.completion_tokens if usage else None,
                     cost_usd=usage.cost if usage else None,
                     latency_ms=round((time.monotonic() - started) * 1000),
-                    prompt=content,
+                    prompt=sent,
                     reply=reply_text,
                 )
             )
@@ -392,7 +404,7 @@ async def fallback(
                     cost_usd=0.0 if unbilled else usage.cost if usage else None,
                     latency_ms=round((time.monotonic() - started) * 1000),
                     error=error,
-                    prompt=content,
+                    prompt=sent,
                     reply=reply_text,
                 )
             )
