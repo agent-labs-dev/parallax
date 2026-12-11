@@ -12,6 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 from parallax import harbor_tasks as harbor
+from parallax.egress import proxy_env
 from parallax.extensions import GradeRequest
 from parallax.judge import JudgeConfig, JudgePanel
 from parallax.models import Capability
@@ -126,9 +127,9 @@ def test_tb2_container_argv_uses_the_run_network_for_no_network_tasks():
     assert restricted[restricted.index("--network") + 1] == "px-run"
     assert "none" not in restricted
     assert "parallax.net=px-run" in restricted
-    assert "HTTPS_PROXY=http://sidecar:7803" in restricted
-    # The metered CLIs call http://sidecar:7802 directly; the proxy refuses plain HTTP.
-    assert "NO_PROXY=sidecar,localhost,127.0.0.1" in restricted
+    # By name only: the proxy URL carries the harness's credential, which no argv (ps, docker inspect) may show.
+    assert ("--env", "HTTPS_PROXY") in zip(restricted, restricted[1:], strict=False)
+    assert not any("sidecar:7803" in value for value in restricted)
 
     public = harbor.task_container_argv(spec.model_copy(update={"network_mode": "public"}), "example/x:1", "container")
     assert "--network" not in public
@@ -702,6 +703,30 @@ async def test_tb2_agent_timeout_still_verifies_and_scores_the_reward(tmp_path, 
     assert row.verdict is Verdict.PASS  # the verifier ran on what the agent left, and it passed
     assert row.score == 1.0
     assert _labelled_containers(_run_label(out)) == []
+
+
+async def test_a_no_network_task_container_gets_the_proxy_from_the_environment_not_the_argv(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spec = harbor.HarborTaskSpec(
+        upstream_id="restricted", instruction="Solve it", docker_image="example/task:1", network_mode="no-network"
+    )
+    proxy = "http://px:credential@sidecar:7803"
+    runs: list[tuple[tuple[str, ...], dict[str, str] | None]] = []
+
+    async def docker(*argv: str, env: dict[str, str] | None = None, **kwargs: object) -> tuple[int, str, str]:
+        runs.append((argv, env))
+        return 0, "", ""
+
+    monkeypatch.setattr(harbor, "_spec_from_data", lambda _data: spec)
+    monkeypatch.setattr(harbor, "_docker", docker)
+    await harbor.start_task_container({}, name="task-container", network="px-trial", egress_proxy=proxy)
+
+    argv, env = next(r for r in runs if r[0][0] == "run")
+    assert not any("credential" in value for value in argv)
+    assert env == proxy_env(proxy)
+    # The metered CLIs call http://sidecar:7802 directly; the proxy refuses plain HTTP.
+    assert env["NO_PROXY"] == "sidecar,localhost,127.0.0.1"
 
 
 async def test_public_task_container_joins_the_run_network_for_the_meter(monkeypatch: pytest.MonkeyPatch) -> None:

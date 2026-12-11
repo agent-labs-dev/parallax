@@ -46,19 +46,15 @@ async def test_a_refused_target_gets_403_and_a_plain_request_is_not_proxied() ->
         server.close()
 
 
-def test_a_harness_launched_desktop_box_gets_the_proxy_and_no_other_task_does() -> None:
-    svc = Services(isolation=Isolation.DOCKER, public_url=None, need_meter=False, run_id="t")
-    svc.egress_internal = "http://sidecar:7803"
+def test_a_docker_box_gets_the_proxy_for_a_no_network_or_harness_launched_desktop_task_only() -> None:
     plain = load_task(TASKS / "files-desktop-fill-expense-form")
-    assert svc.egress_env(plain, Isolation.DOCKER, "h") == {}
     assert plain.meta.desktop is not None
+    assert not runner.box_egress(plain, Isolation.DOCKER)  # public: the internal network reaches only the sidecar
+    assert runner.box_egress(plain.model_copy(update={"network": "no-network"}), Isolation.DOCKER)
     desktop = plain.meta.desktop.model_copy(update={"session": "hyprland", "launch_by": "harness"})
     harness = plain.model_copy(update={"meta": plain.meta.model_copy(update={"desktop": desktop})})
-    env = svc.egress_env(harness, Isolation.DOCKER, "h")
-    assert env["HTTPS_PROXY"] == "http://sidecar:7803"
-    assert "sidecar" in env["NO_PROXY"].split(",")  # the meter and the world stay direct
-    assert env == egress.proxy_env("http://sidecar:7803")
-    assert svc.egress_env(harness, Isolation.HOST, "h") == {}
+    assert runner.box_egress(harness, Isolation.DOCKER)
+    assert not runner.box_egress(harness, Isolation.HOST)
 
 
 def connect(host: str, credential: str | None = None) -> bytes:
@@ -116,10 +112,18 @@ async def test_each_harness_proxy_reaches_its_own_hosts_and_no_other(monkeypatch
     monkeypatch.setattr(runner, "Sidecar", FakeSidecar)
     svc = Services(
         isolation=Isolation.DOCKER, public_url=None, need_meter=False, run_id="t",
-        egress_hosts=("openrouter.ai",), harness_egress={"a": ("api.a.example",), "b": ()},
+        egress_hosts=("openrouter.ai",),
+        harness_egress={"a": ("api.a.example",), "b": ("api.b.example",), "c": ()},
     )  # fmt: skip
     await svc.start()
-    proxy_a = urlsplit(svc.egress_proxy("a"))
+    proxy_a, proxy_b = urlsplit(svc.egress_proxy("a")), urlsplit(svc.egress_proxy("b"))
     assert (proxy_a.hostname, proxy_a.port, proxy_a.username) == ("sidecar", 7803, egress.PROXY_USER)
-    assert proxy_a.password is not None and scopes == {proxy_a.password: ("api.a.example",)}
-    assert svc.egress_proxy("b") == "http://sidecar:7803"  # declares none: the model endpoints only
+    assert proxy_a.password is not None and proxy_b.password is not None and proxy_a.password != proxy_b.password
+    # Only a harness that declares hosts gets a credential, and it opens that harness's hosts alone.
+    assert scopes == {proxy_a.password: ("api.a.example",), proxy_b.password: ("api.b.example",)}
+    assert svc.egress_proxy("c") == "http://sidecar:7803"  # declares none: the model endpoints only
+    allowlist = egress.Allowlist(svc.egress_hosts, scopes)
+    for own, other, credential in (("api.a.example", "api.b.example", proxy_a.password),
+                                   ("api.b.example", "api.a.example", proxy_b.password)):  # fmt: skip
+        assert egress.allowed(own, 443, allowlist.for_credential(credential))
+        assert not egress.allowed(other, 443, allowlist.for_credential(credential))

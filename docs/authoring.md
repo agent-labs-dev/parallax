@@ -90,10 +90,13 @@ approval = "deny"                     # allow_once | allow_always | deny: the an
 
 `[environment] network = "no-network"` (default `"public"`) declares a negative control where the agent must find it
 has no network. It runs only where the agent itself is confined: a harness whose agent runs in a docker box under
-docker isolation, which sits on the run's internal network and leaves only through the run sidecar's HTTPS proxy, to
-the model endpoints and that harness's own declared `egress_hosts`. Any other harness is NA on such a task: a host
-agent has the machine's network, and a remote product's agent runs in the product's cloud with its own server-side web
-tools, even when its device box could be confined. The trial row records `network` in its details.
+docker isolation. Every such box sits on the run's internal network, whose only other member is the run sidecar (the
+world and the meter). A no-network task's box also gets the sidecar's HTTPS proxy in `HTTP_PROXY` and `HTTPS_PROXY`,
+under that harness's own proxy credential, so it reaches exactly the model endpoints and that harness's declared
+`egress_hosts`, never another harness's. A public task's box keeps the internal network alone, with the proxy only when
+it is a `launch_by = "harness"` desktop task. Any other harness is NA on a no-network task: a host agent has the
+machine's network, and a remote product's agent runs in the product's cloud with its own server-side web tools, even
+when its device box could be confined. The trial row records `network` in its details.
 
 This is a native task's setting. An imported Harbor or Terminal-Bench task keeps its own `[environment]`
 `network_mode` (or `allow_internet = false`), which confines the runner-owned task container rather than the agent's

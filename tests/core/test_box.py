@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import os
 import secrets
 import signal
@@ -305,12 +304,23 @@ async def test_sidecar_trial_network_is_private_and_removed(monkeypatch: pytest.
         calls.append(args)
         return ""
 
+    async def stamp(_pid: int) -> str:
+        return "stamp"
+
     monkeypatch.setattr(boxes, "docker", fake_docker)
+    monkeypatch.setattr(boxes, "process_start_stamp", stamp)
     sidecar = Sidecar("world", "meter")
     sidecar.container = "run-sidecar"
     network = await sidecar.trial_network("trial-1")
     assert network.startswith("px-trial-")
     assert calls[0][:3] == ("network", "create", "--internal")
+    # What the orphan sweep checks: this host, the runner's pid, and that process's start stamp.
+    for label in (
+        f"{boxes.OWNER_HOST_LABEL}={socket.gethostname()}",
+        f"{boxes.OWNER_PID_LABEL}={os.getpid()}",
+        f"{boxes.OWNER_STARTED_LABEL}=stamp",
+    ):
+        assert label in calls[0]
     assert calls[1] == ("network", "connect", "--alias", "sidecar", network, "run-sidecar")
     await sidecar.remove_trial_network(network)
     assert calls[-2:] == [
@@ -319,34 +329,37 @@ async def test_sidecar_trial_network_is_private_and_removed(monkeypatch: pytest.
     ]
 
 
-async def test_orphan_network_sweep_removes_a_dead_runs_sidecar_first_and_keeps_live_ones(
+async def test_orphan_network_sweep_removes_a_dead_runs_sidecar_first_and_keeps_live_or_unverifiable_ones(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[tuple[str, ...]] = []
-    owners = {"orphan": ("100", True), "orphan-run": ("100", False), "live": ("101", True)}
+    rows = [
+        ("orphan", "100", "original", "t"),
+        ("live", "101", "original", "t"),
+        ("orphan-run", "100", "original", ""),
+        ("reused-run", "102", "original", ""),
+        ("unstamped", "103", "", ""),  # an owner without a start stamp cannot be checked: kept
+    ]
 
     async def fake_docker(*args: str, **kwargs: object) -> str:
         calls.append(args)
-        if args[:3] == ("network", "ls", "--filter"):
-            return "orphan\nlive\norphan-run\n"
-        if args[:2] == ("network", "inspect"):
-            owner, trial = owners[args[-1]]
-            labels = {"parallax.owner-pid": owner, **({"parallax.trial": "t"} if trial else {})}
-            return json.dumps({"Labels": labels, "Containers": {}})
+        if args[:2] == ("network", "ls"):
+            return "".join("\t".join(row) + "\n" for row in rows)
         if args[:2] == ("ps", "-aq") and args[-1] == "label=parallax.net=orphan-run":
             return "sidecar-id\n"
         return ""
 
+    async def stamp(pid: int) -> str | None:
+        # 100 exited; 101 is alive; 102 is a live process that reused a dead runner's pid.
+        return {100: None, 101: "original", 102: "new-owner", 103: "original"}[pid]
+
     monkeypatch.setattr(boxes, "docker", fake_docker)
-
-    def fake_kill(pid: int, _signal: int) -> None:
-        if pid == 100:
-            raise ProcessLookupError(pid)
-
-    monkeypatch.setattr(boxes.os, "kill", fake_kill)
+    monkeypatch.setattr(boxes, "process_start_stamp", stamp)
     await boxes.sweep_orphan_networks()
+    # Only this host's networks are listed: one another host (or pid namespace) labelled is never judged here.
+    assert f"label={boxes.OWNER_HOST_LABEL}={socket.gethostname()}" in calls[0]
     removed = [c[-1] for c in calls if c[:2] == ("network", "rm")]
-    assert removed == ["orphan-run", "orphan"]  # the run network, and its sidecar, before its trial networks
+    assert removed == ["orphan-run", "reused-run", "orphan"]  # run networks, and their sidecars, before trial ones
     assert ("rm", "-f", "sidecar-id") in calls
 
 
@@ -467,7 +480,7 @@ async def test_device_sweep_keeps_live_owners_and_removes_exited_or_reused_pids(
     monkeypatch.setattr(boxes, "process_start_stamp", stamp)
     await boxes.sweep_orphan_device_boxes()
     assert calls[1:] == [("rm", "-f", "dead"), ("rm", "-f", "reused")]
-    assert f"label={boxes.DEVICE_OWNER_HOST}={socket.gethostname()}" in calls[0]
+    assert f"label={boxes.OWNER_HOST_LABEL}={socket.gethostname()}" in calls[0]
 
 
 @pytest.mark.parametrize("fails", [False, True])

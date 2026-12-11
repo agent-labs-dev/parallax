@@ -301,7 +301,6 @@ async def test_trial_registration_uses_manifest_wire_model_name(tmp_path: Path, 
     svc = SimpleNamespace(
         meter_client=lambda: meter,
         meter_for_box=lambda _isolation: "http://meter",
-        egress_env=lambda _task, _isolation, _harness: {},
     )
     execution = object.__new__(runner.TrialExecution)
     execution.s = SimpleNamespace(svc=svc, budget=SimpleNamespace(reservation=0.1), trace_session="s")
@@ -707,6 +706,37 @@ def test_task_toml_network_reaches_the_task_and_the_trial_details(tmp_path: Path
         load_task(Path("tasks/core/schedule-one-off-reminder")), DOCKER_INFO, Isolation.DOCKER, tmp_path / "public"
     )
     assert "network" not in public.t.details
+
+
+@pytest.mark.parametrize("network", ["public", "no-network"])
+async def test_a_no_network_docker_box_gets_its_harness_scoped_proxy_and_a_public_one_none(
+    tmp_path: Path, network: str
+) -> None:
+    from parallax.egress import proxy_env, scoped_proxy
+
+    task = load_task(Path("tasks/core/schedule-one-off-reminder")).model_copy(update={"network": network})
+    info = DOCKER_INFO.model_copy(update={"cost_source": CostSource.HARNESS})
+    plan = runner.TrialPlan(task=task, harness=HarnessPlan("h", info, "1", "config"), model="m/x", repeat=0, key="k")
+    proxy = scoped_proxy("http://sidecar:7803", "credential-of-h")
+    svc = SimpleNamespace(egress_proxy={"h": proxy}.__getitem__)
+    execution = object.__new__(runner.TrialExecution)
+    execution.s = SimpleNamespace(svc=svc, trace_session="s")
+    execution.plan, execution.task, execution.task_container = plan, task, None
+    execution.tau2_token = None
+    execution.tau2_mcp = None
+    execution.assets = None
+    execution.secrets = []
+    execution.trial_id = lambda: "trial-1"
+    box = SimpleNamespace(isolation=Isolation.DOCKER, workspace=tmp_path / "workspace", home=tmp_path / "home")
+
+    trial = await execution.trial_input(box, None)  # ty: ignore[invalid-argument-type]
+    proxied = {name: trial.env.get(name) for name in proxy_env(proxy)}
+    if network == "no-network":
+        assert proxied == proxy_env(proxy)  # the model endpoints and h's own egress_hosts, nothing else
+        assert execution.secrets == ["credential-of-h"]  # redacted from everything the trial writes
+    else:
+        assert set(proxied.values()) == {None}  # the internal network alone: the sidecar's world and meter
+        assert execution.secrets == []
 
 
 def trial_execution(task: Task, info: HarnessInfo, isolation: Isolation, trial_dir: Path) -> runner.TrialExecution:

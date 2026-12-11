@@ -333,8 +333,9 @@ class HarborEnvironment(Model):
     build_timeout_sec: int = 600
     cpus: int = 2
     memory_mb: int = 4096
-    # `no-network`: the trial runs only where the agent is in a docker box (docker isolation), which leaves only
-    # through the run sidecar's allowlisting proxy, and its row records `network`; any other harness is NA.
+    # `no-network`: the trial runs only where the agent is in a docker box (docker isolation), whose only way out is the
+    # run sidecar's proxy to the model endpoints and that harness's own `egress_hosts`; any other harness is NA. The
+    # row records `network`.
     network: Literal["public", "no-network"] = "public"
 
 

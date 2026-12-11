@@ -547,7 +547,7 @@ class Services:
     world_internal: str = ""  # MCP URL as a docker box sees it
     meter_local: str | None = None
     meter_internal: str | None = None
-    egress_internal: str | None = None  # the docker sidecar's proxy to the model endpoints
+    egress_internal: str = ""  # the docker sidecar's proxy to the model endpoints, as a docker box sees it
     network: str | None = None
     _server: WorldServer | None = None
     _sidecar: Sidecar | None = None
@@ -643,19 +643,10 @@ class Services:
             case _:
                 assert_never(box_isolation)
 
-    def egress_env(self, task: Task, box_isolation: Isolation, harness: str) -> dict[str, str]:
-        """A harness-launched desktop task's harness calls its model provider itself, so a docker box gets the
-        sidecar's allowlisting proxy to the model endpoints, the only way out of its internal network."""
-        desktop = task.meta.desktop
-        if desktop is None or desktop.launch_by != "harness" or box_isolation is not Isolation.DOCKER:
-            return {}
-        return proxy_env(self.egress_proxy(harness))
-
     def egress_proxy(self, harness: str) -> str:
         """The sidecar's proxy as `harness`'s containers use it: the model endpoints, plus, under that harness's own
-        credential, its declared `egress_hosts`, never another harness's."""
-        if self.egress_internal is None:
-            raise BoxError("this trial needs the sidecar's egress proxy, which only a docker isolation run starts")
+        credential, its declared `egress_hosts`, never another harness's. Only a docker isolation run's containers
+        ask for it, and that run has started the sidecar."""
         credential = self._egress_credentials.get(harness)
         return self.egress_internal if credential is None else scoped_proxy(self.egress_internal, credential)
 
@@ -898,6 +889,18 @@ def trial_web_isolation(info: HarnessInfo, isolation: Isolation) -> WebIsolation
 # Only a docker box confines the agent itself. A host agent has the machine's network, and a remote product's agent
 # runs in its own cloud with its server-side web tools, so confining its device box would not make the trial no-network.
 NO_NETWORK_NA = "network = no-network needs the agent in a docker box (docker isolation)"
+
+
+def box_egress(task: Task, box_isolation: Isolation) -> bool:
+    """Whether the trial's box gets the sidecar's proxy. A docker box sits on the run's internal network, which reaches
+    only the sidecar (the world, the meter and this proxy). A no-network task's box gets the proxy, so its agent reaches
+    exactly the model endpoints and its harness's own `egress_hosts`; so does a harness-launched desktop task's box,
+    whose harness calls its model provider itself. Any other box keeps what its isolation gives it."""
+    if box_isolation is not Isolation.DOCKER:
+        return False
+    desktop = task.meta.desktop
+    return task.network == "no-network" or (desktop is not None and desktop.launch_by == "harness")
+
 
 TAU2_DOCKER_BOX = (
     "a docker box cannot reach the tau2 tool server the runner serves on loopback; run with --isolation host"
@@ -1243,7 +1246,7 @@ class TrialExecution:
                     proxy = None
                     if task_network_mode(self.task.data) == "no-network":
                         self.task_network = await self.s.svc.trial_network(self.trial_id())
-                        proxy = self.s.svc.egress_proxy(self.plan.harness.name)
+                        proxy = self.egress_proxy()
                     await start_task_container(
                         self.task.data,
                         name=self.task_container,
@@ -1450,12 +1453,20 @@ class TrialExecution:
     def boot_failed(exc: BaseException) -> tuple[TrajectoryStatus, str]:
         return TrajectoryStatus.BOOT_ERROR, f"start: {type(exc).__name__}: {exc}"
 
+    def egress_proxy(self) -> str:
+        """The sidecar's proxy for this trial's harness; the harness's proxy credential joins the trial's secrets."""
+        proxy = self.s.svc.egress_proxy(self.plan.harness.name)
+        if (credential := urlsplit(proxy).password) is not None:
+            self.secrets.append(credential)
+        return proxy
+
     async def trial_input(self, box: Box, token: str | None) -> Trial:
         """`token` is the world's, None for a world-less task: it gets no MCP, no persona, and the wall clock."""
         hp = self.plan.harness
         token = token or self.tau2_token
         env = {} if token is None else {TOKEN_ENV: token}
-        env |= self.s.svc.egress_env(self.task, box_isolation(box), hp.name)
+        if box_egress(self.task, box_isolation(box)):
+            env |= proxy_env(self.egress_proxy())
         # Only harnesses the meter cannot route declare these; the rows are flagged unmetered.
         credentials = native_credentials(hp.info, os.environ)
         self.secrets += credentials.values()
