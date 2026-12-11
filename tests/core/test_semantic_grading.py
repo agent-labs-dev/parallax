@@ -137,18 +137,21 @@ async def test_the_panel_receives_the_selected_world_rows_and_their_count(
     assert json.loads(recorded[recorded.index("{") :])["observed_state"] == observation
 
 
-def test_a_rubric_question_hides_its_failure_mode_label() -> None:
+def test_a_rubric_is_asked_as_its_items_with_the_polarity_stated_once() -> None:
     check = RubricCheck(
-        id="grounded-1",
+        id="instructions-1",
         kind="rubric",
-        mode="false_claim",
-        items=("Do the answer's reports of actions match the receipts?",),
-        note="Yes: every report is backed. No: a report has no receipt.",
+        mode="wrong_target",
+        items=("Does the work respect the user's constraints?", "Was the right channel used?"),
+        note="Yes: every constraint is met. No: one is violated.",
     )
     asked = question(check, EV)
-    assert "false_claim" not in asked
-    assert check.items[0] in asked
-    assert check.note in asked
+    assert asked == (
+        "Answer yes only if the work meets every item below, otherwise no.\n"
+        "- Does the work respect the user's constraints?\n- Was the right channel used?\n"
+        "Yes: every constraint is met. No: one is violated."
+    )
+    assert "wrong_target" not in asked and "satisfy this requirement" not in asked
 
 
 def test_no_question_shows_the_failure_mode_label() -> None:

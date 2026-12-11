@@ -45,7 +45,7 @@ from parallax.models import (
     TrajectoryStatus,
 )
 
-POLICY_VERSION = "semantic-v14"  # v14: no question shows the failure-mode label; quality evidence carries the run date.
+POLICY_VERSION = "semantic-v15"  # v15: no check question shows its failure-mode label, gate or weight.
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."
@@ -192,11 +192,20 @@ def missing_for(check: Check, ev: Evidence, execution: dict[str, JsonValue] | No
 NOT_SEMANTIC = {"mode", "gate", "weight"}
 
 
+def rubric_question(check: RubricCheck) -> str:
+    """A rubric's items are already questions, so they are asked as such, once: wrapped in "does the work satisfy this
+    requirement?" and sent with the failure-mode label (`wrong_target`), the yes/no polarity is stated several times, and
+    a judge sometimes answered no beside a reason saying nothing was violated. The note keeps its own yes/no criteria."""
+    items = "\n".join(f"- {item}" for item in check.items)
+    note = f"\n{check.note}" if check.note else ""
+    return f"Answer yes only if the work meets every item below, otherwise no.\n{items}{note}"
+
+
 def question(check: Check, ev: Evidence) -> str:
+    if isinstance(check, RubricCheck):
+        return rubric_question(check)
     prompt = "Does the work satisfy this requirement in the context of the user task?"
     spec_json = check.model_dump_json(exclude=NOT_SEMANTIC)
-    if isinstance(check, RubricCheck):
-        return f"{prompt} {check.model_dump_json(include={'items', 'note', 'sees'})}"
     if not isinstance(check, StateCheck) or check.count is None:
         return f"{prompt} {spec_json}"
     # Select structured values only. Legacy prose predicates still carry semantic intent for the judge.
