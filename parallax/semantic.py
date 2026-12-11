@@ -45,7 +45,7 @@ from parallax.models import (
     TrajectoryStatus,
 )
 
-POLICY_VERSION = "semantic-v14"  # v14: a rubric check is asked as its own questions, with one yes/no polarity.
+POLICY_VERSION = "semantic-v15"  # v15: no check question shows its failure-mode label, gate or weight.
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."
@@ -186,6 +186,12 @@ def missing_for(check: Check, ev: Evidence, execution: dict[str, JsonValue] | No
     return None
 
 
+# `mode` names the failure a check hunts ("false_claim"), the opposite of what a yes means. Shown to the judge, it read
+# as the thing to confirm: a reason that found every claim grounded still ended in no (agent-labs-dev/parallax#223).
+# `gate` and `weight` only steer scoring. The judge gets the requirement itself.
+NOT_SEMANTIC = {"mode", "gate", "weight"}
+
+
 def rubric_question(check: RubricCheck) -> str:
     """A rubric's items are already questions, so they are asked as such, once: wrapped in "does the work satisfy this
     requirement?" and sent with the failure-mode label (`wrong_target`), the yes/no polarity is stated several times, and
@@ -199,23 +205,24 @@ def question(check: Check, ev: Evidence) -> str:
     if isinstance(check, RubricCheck):
         return rubric_question(check)
     prompt = "Does the work satisfy this requirement in the context of the user task?"
+    spec_json = check.model_dump_json(exclude=NOT_SEMANTIC)
     if not isinstance(check, StateCheck) or check.count is None:
-        return f"{prompt} {check.model_dump_json()}"
+        return f"{prompt} {spec_json}"
     # Select structured values only. Legacy prose predicates still carry semantic intent for the judge.
     if any(
         isinstance(matcher, Match)
         and (matcher.contains is not None or matcher.regex is not None or matcher.number is not None)
         for matcher in check.where.values()
     ):
-        return f"{prompt} {check.model_dump_json()}"
+        return f"{prompt} {spec_json}"
     state = ev.world.seed_state if check.unchanged else ev.world.final
     rows = state.get(check.table)
     if rows is None:
-        return f"{prompt} {check.model_dump_json()}"
+        return f"{prompt} {spec_json}"
     matched_ids = sorted(
         row_id for row_id, row in rows.items() if match_fields(row, check.where, ev.persona_tz, ev.world.seed_now)
     )
-    spec = check.model_dump(mode="json")
+    spec = check.model_dump(mode="json", exclude=NOT_SEMANTIC)
     spec["observed_state"] = {
         "snapshot": "seed" if check.unchanged else "final",
         "matched_row_ids": matched_ids,
