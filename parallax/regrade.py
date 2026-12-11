@@ -94,8 +94,7 @@ async def regrade_trial(
         "notes": list(notes) if isinstance(notes, list) else [],
         **trace_evidence(traj.steps, traj.extra),
     }
-    if (today := row.details.get("today")) is not None:
-        execution["today"] = today
+    execution.update({key: row.details[key] for key in ("run_date", "today") if key in row.details})
     product = traj.extra.get("harness_metadata")
     ev = None
     if task.seed is not None:
