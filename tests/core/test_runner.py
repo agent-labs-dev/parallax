@@ -693,6 +693,19 @@ async def test_a_no_network_task_is_na_unless_the_agent_is_in_a_docker_box(
     assert row.na_reason == runner.NO_NETWORK_NA
 
 
+async def test_a_no_network_task_still_runs_its_validity_controls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    info = INFO.model_copy(update={"isolation": Isolation.HOST, "kind": HarnessKind.CONTROL})
+    harness = Crashing("")
+    harness.info = info
+    monkeypatch.setattr(runner, "load_harness", lambda _: harness)
+    task = load_task(Path("tasks/core/schedule-one-off-reminder")).model_copy(update={"network": "no-network"})
+    out = await run_async([task], ["h"], ["m/x"], opts(tmp_path / "run"))
+    [row] = read_results(out / "results.jsonl")
+    assert row.na_reason != runner.NO_NETWORK_NA
+
+
 def test_task_toml_network_reaches_the_task_and_the_trial_details(tmp_path: Path) -> None:
     root = tmp_path / "schedule-one-off-reminder"
     shutil.copytree(Path("tasks/core/schedule-one-off-reminder"), root)

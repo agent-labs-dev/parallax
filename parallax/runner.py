@@ -993,7 +993,12 @@ class Session:
         if missing:
             na = f"requires {', '.join(sorted(c.value for c in missing))}"
             return TrialRun(self.unrun(plan, na=na), None)
-        if task.network == "no-network" and harness_isolation(hp.info, self.svc.isolation) is not Isolation.DOCKER:
+        # A control replays evidence on the host and runs no agent, so there is no agent to confine.
+        if (
+            task.network == "no-network"
+            and hp.info.kind is not HarnessKind.CONTROL
+            and harness_isolation(hp.info, self.svc.isolation) is not Isolation.DOCKER
+        ):
             return TrialRun(self.unrun(plan, na=NO_NETWORK_NA), None)
         missing_secrets = missing_task_secret_env(task)
         if missing_secrets:
