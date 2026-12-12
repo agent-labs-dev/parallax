@@ -29,7 +29,7 @@ import tarfile
 import tempfile
 import tomllib
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -37,7 +37,7 @@ from typing import Any, Literal, cast
 import httpx
 from pydantic import BaseModel, JsonValue
 
-from parallax.egress import NO_PROXY
+from parallax.egress import proxy_env
 from parallax.extensions import GradeRequest, GradingPolicy, TaskExtension
 from parallax.judging import JudgePolicy
 from parallax.models import (
@@ -563,11 +563,15 @@ def corrected_terminal_bench_tasks() -> Iterable[TaskRecord]:
 # ---------------------------------------------------------------------------
 
 
-async def _docker(*argv: str, timeout: float | None = None) -> tuple[int | None, str, str]:
-    """Every docker call is bounded; on timeout or cancellation its process group is killed."""
+async def _docker(
+    *argv: str, timeout: float | None = None, env: Mapping[str, str] | None = None
+) -> tuple[int | None, str, str]:
+    """Every docker call is bounded; on timeout or cancellation its process group is killed. `env` adds to the
+    docker CLI's environment the values an `--env NAME` passes on, so a secret never sits in an argv."""
     process = await asyncio.create_subprocess_exec(
-        "docker", *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, start_new_session=True
-    )
+        "docker", *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, start_new_session=True,
+        env=None if env is None else {**os.environ, **env},
+    )  # fmt: skip
     try:
         out, err = await asyncio.wait_for(process.communicate(), timeout=timeout or DEFAULT_DOCKER_TIMEOUT_S)
     except BaseException:
@@ -766,10 +770,9 @@ def task_container_argv(
             raise HarborTaskError("no-network TB2 tasks require the run network and its egress proxy")
         argv += ["--label", f"parallax.net={network}"]
         argv += ["--network", network]
-        for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
-            argv += ["--env", f"{name}={egress_proxy}"]
-        for name in ("NO_PROXY", "no_proxy"):
-            argv += ["--env", f"{name}={NO_PROXY}"]
+        # By name: the values (the proxy URL carries the harness's credential) come from the docker CLI's environment.
+        for name in proxy_env(egress_proxy):
+            argv += ["--env", name]
     elif network is not None:
         # `public` keeps Docker's default bridge for the internet; the start also joins it to the run
         # network, where `sidecar` (the meter its CLI calls) resolves. The label lets the run's sweep find it.
@@ -811,7 +814,8 @@ async def start_task_container(
         spec, ref, container, network=network, egress_proxy=egress_proxy,
         storage_args=await _storage_args(spec.storage_mb), trial_id=trial_id, run_id=run_id,
     )  # fmt: skip
-    code, out, err = await _docker(*argv)
+    env = proxy_env(egress_proxy) if spec.network_mode == "no-network" and egress_proxy is not None else None
+    code, out, err = await _docker(*argv, env=env)
     if code != 0:
         raise HarborTaskError(f"starting task container failed (exit {code}): {err.strip()}")
     if spec.network_mode == "public" and network is not None:

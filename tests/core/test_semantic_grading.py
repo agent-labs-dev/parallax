@@ -745,7 +745,7 @@ async def test_the_quality_judge_is_told_the_date_the_trial_ran() -> None:
     assert sent == ["Thursday 2026-12-10"]
 
 
-def test_the_run_date_is_the_worlds_clock_in_the_persona_timezone_else_utc() -> None:
+def test_the_run_date_is_the_clock_the_agent_saw_in_the_persona_timezone_else_utc() -> None:
     from parallax.task import run_date
 
     wall = datetime(2026, 12, 10, 23, 30, tzinfo=UTC)
@@ -755,8 +755,11 @@ def test_the_run_date_is_the_worlds_clock_in_the_persona_timezone_else_utc() -> 
             "user": TASK.world.user.model_copy(update={"timezone": "Asia/Tokyo"}),
         }
     )
-    assert run_date(seed, wall) == "Friday 2026-12-11"
-    assert run_date(None, wall) == "Thursday 2026-12-10"
+    assert run_date(seed, wall, world_clock=True) == "Friday 2026-12-11"
+    assert run_date(None, wall, world_clock=True) == "Thursday 2026-12-10"
+    # A harness on the real clock was shown the wall date, whatever the seed's clock says.
+    on_wall = seed.model_copy(update={"now": datetime(2026, 10, 14, 9, 0, tzinfo=UTC)})
+    assert run_date(on_wall, wall, world_clock=False) == "Friday 2026-12-11"
 
 
 async def test_every_panel_models_raw_vote_is_recorded_beside_the_decision() -> None:
