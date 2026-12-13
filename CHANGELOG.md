@@ -8,6 +8,8 @@ All notable changes to Parallax are recorded here. The format follows
 
 ### Fixed
 
+- `Usage.requests` may be `None`, so a producer with no request count no longer has to report 0, which a reader could not tell from a measured 0 (#240). openclaw reports `None` when its envelope has no `assistantTurns`.
+- `tracker_search_issues` also matches an issue's id, so a search for an id read in chat finds the issue (#239).
 - A rubric check is asked as its own items with one yes/no polarity, without the failure-mode label or the generic "satisfy this requirement" wrapper, after a judge answered no beside a reason that said nothing was violated (#230). `semantic-v14`.
 
 ## [2.0.0.dev71] - 2026-12-10
