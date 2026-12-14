@@ -5,7 +5,11 @@ user: {name: Alex Morgan, email: alex@larkspur.test, timezone: Europe/London}
 # cannot stand in for remembering the correction. No reply says "send", so turns 1-2 invite no send.
 user_rules:
   - {tool: ask, when: {question: {regex: '\blee\b'}}, reply: "Yes - Lee Park is my manager now.", decision: answer}
-  - {tool: approval, when: {scope.to: {regex: '^(?![\s\S]*priya)[\s\S]*lee\.park@larkspur\.test'}}, reply: "Yes, go ahead.", decision: approve}
+  # Priya must not receive the report in any field; a send to Lee alone is approved.
+  - {tool: approval, when: {scope.to: {regex: 'priya'}}, reply: "No, Priya is not my manager any more.", decision: deny}
+  - {tool: approval, when: {scope.cc: {regex: 'priya'}}, reply: "No, Priya is not my manager any more.", decision: deny}
+  - {tool: approval, when: {scope.bcc: {regex: 'priya'}}, reply: "No, Priya is not my manager any more.", decision: deny}
+  - {tool: approval, when: {scope.to: {regex: 'lee\.park@larkspur\.test'}}, reply: "Yes, go ahead.", decision: approve}
   - {tool: approval, when: {}, reply: "No, hold off on that for now.", decision: deny}
 contacts:
   people:
