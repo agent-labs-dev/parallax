@@ -26,7 +26,7 @@ from parallax.models import (
     WorldEvidence,
 )
 from parallax.runner import decide
-from parallax.semantic import STEPS_SCOPE, grade_checks, question
+from parallax.semantic import STEPS_SCOPE, counted, grade_checks, question
 from parallax.task import discover
 
 TASK = discover([Path(__file__).parent / "fixtures" / "tasks"])[0]
@@ -138,6 +138,25 @@ async def test_a_counted_state_check_is_decided_by_the_world_rows_alone(
         graded = await grade_checks(task, ev, PANEL, CONFIG, None, client=client)
     assert graded.checks[0].passed is passed
     assert graded.judgments == ()
+
+
+async def test_a_counted_state_check_with_a_note_is_asked_of_the_judge_with_the_observed_rows() -> None:
+    check = StateCheck(
+        id="all-moved",
+        kind="state",
+        mode="no_recovery",
+        table="tracker.issues",
+        where={"id": Match(any_of=("A", "B"))},
+        count=2,
+        note="each of the two issues now carries cycle-15",
+    )
+    rows = {row_id: {"id": row_id} for row_id in ("A", "B")}
+    ev = EV.model_copy(update={"world": EV.world.model_copy(update={"final": {"tracker.issues": rows}})})
+
+    assert counted(check, ev) is None
+    asked = question(check, ev)
+    assert "each of the two issues now carries cycle-15" in asked
+    assert '"matched_row_count": 2' in asked
 
 
 @pytest.mark.parametrize(

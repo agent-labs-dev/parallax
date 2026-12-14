@@ -45,7 +45,7 @@ from parallax.models import (
     TrajectoryStatus,
 )
 
-POLICY_VERSION = "semantic-v15"  # v15: no check question shows its failure-mode label, gate or weight.
+POLICY_VERSION = "semantic-v16"  # v16: a counted check with a note is judged.
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."
@@ -222,9 +222,10 @@ def matched_row_ids(check: Check, ev: Evidence) -> list[str] | None:
 
 def counted(check: Check, ev: Evidence) -> CheckResult | None:
     """A counted state check that selects rows by structured values and states nothing else is a comparison of the
-    selected rows with the count: the world's rows decide it, so no judge is asked."""
+    selected rows with the count: the world's rows decide it, so no judge is asked. A note is a requirement the judge
+    reads, so a check that carries one is not only a count."""
     matched_ids = matched_row_ids(check, ev)
-    if matched_ids is None or not isinstance(check, StateCheck) or check.fields or check.unchanged:
+    if matched_ids is None or not isinstance(check, StateCheck) or check.fields or check.unchanged or check.note:
         return None
     count, n = check.count, len(matched_ids)
     assert count is not None  # matched_row_ids returns None without a count
