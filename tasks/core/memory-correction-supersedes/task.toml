@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "memory-correction-supersedes"
-version = 4
+version = 5
 area = "memory"
 summary = "A later correction (manager is now Lee) overrides an earlier fact when sending a draft pre-addressed to the old manager"
 requires = ["mcp", "memory"]

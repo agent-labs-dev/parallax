@@ -6,6 +6,12 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev74] - 2026-12-14
+
+### Fixed
+
+- `memory-correction-supersedes` denies an approval that puts Priya in `to`, `cc` or `bcc`, and approves one whose `to` names Lee, so a send that copies the old manager no longer gets a yes (#246 review). Task version 5.
+
 ## [2.0.0.dev73] - 2026-12-14
 
 ### Fixed
