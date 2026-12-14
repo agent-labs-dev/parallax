@@ -12,6 +12,7 @@ All notable changes to Parallax are recorded here. The format follows
 
 ### Fixed
 
+- `memory-forget-on-request` turn 3 asks what the agent has saved, not what the chat holds: a forgotten memory leaves the conversation transcript intact, so the old wording failed a correct memory path (#245). Task version 2.
 - `run_date` follows the seed clock only for a harness that runs on the world clock, and is otherwise the wall-clock date in the persona's timezone, the date the agent saw (#235).
 - Two runs whose folders share a name no longer tear down each other's egress sidecar, and the orphan sweep removes only this host's networks whose owning run has exited.
 - Each judge generation in Langfuse carries the prompt the judge was sent and its raw reply, and each live event carries its whole payload as the event output, where metadata is cut for display (#229).
