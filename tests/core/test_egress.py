@@ -83,10 +83,14 @@ async def test_another_harness_credential_is_refused_its_neighbours_host() -> No
     server = await asyncio.start_server(partial(egress.handle, allowlist=allowlist), "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     try:
-        for request in (connect("api.a.example", "cred-b"), connect("api.a.example")):
+        for request, status in (
+            (connect("api.a.example", "cred-b"), b"403"),
+            (connect("api.a.example"), b"407"),  # git sends its credential only once challenged
+            (connect("example.com"), b"403"),
+        ):
             reader, writer = await asyncio.open_connection("127.0.0.1", port)
             writer.write(request)
-            assert (await reader.readline()).startswith(b"HTTP/1.1 403")
+            assert (await reader.readline()).startswith(b"HTTP/1.1 " + status)
             writer.close()
     finally:
         server.close()

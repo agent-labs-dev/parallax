@@ -33,6 +33,10 @@ NO_PROXY = "sidecar,localhost,127.0.0.1"
 HOSTS_ENV = "PARALLAX_EGRESS_HOSTS"  # comma-separated: the hosts every client reaches
 SCOPES_ENV = "PARALLAX_EGRESS_SCOPES"  # JSON {credential: [host, ...]}: the hosts one harness's credential adds
 PROXY_USER = "px"
+CHALLENGE = (
+    b"HTTP/1.1 407 Proxy Authentication Required\r\n"
+    b'Proxy-Authenticate: Basic realm="parallax"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+)
 
 
 def proxy_env(proxy: str) -> dict[str, str]:
@@ -99,12 +103,18 @@ async def handle(
         head = await asyncio.wait_for(client_r.readuntil(b"\r\n\r\n"), CONNECT_TIMEOUT_S)
         method, target, *_ = head.split(b"\r\n", 1)[0].decode("latin-1").split(" ")
         host, _, port_text = target.rpartition(":")
+        credential = proxy_credential(head)
         if (
             method != "CONNECT"
             or not port_text.isdigit()
-            or not allowed(host, int(port_text), allowlist.for_credential(proxy_credential(head)))
+            or not allowed(host, int(port_text), allowlist.for_credential(credential))
         ):
-            client_w.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+            scoped = method == "CONNECT" and port_text.isdigit() and credential is None
+            if scoped and any(allowed(host, int(port_text), hosts) for hosts in allowlist.scopes.values()):
+                # Some clients (git among them) send their credential only once challenged for it.
+                client_w.write(CHALLENGE)
+            else:
+                client_w.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
             await client_w.drain()
             client_w.close()
             return
