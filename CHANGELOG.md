@@ -6,8 +6,14 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A task can set `[environment] network = "no-network"`: its agent's docker box reaches only the model endpoints and its own harness's `egress_hosts`, through a proxy credential only that harness holds. Harnesses whose agent does not run in a docker box are NA for such a task (#234).
+
 ### Fixed
 
+- `run_date` follows the seed clock only for a harness that runs on the world clock, and is otherwise the wall-clock date in the persona's timezone, the date the agent saw (#235).
+- Two runs whose folders share a name no longer tear down each other's egress sidecar, and the orphan sweep removes only this host's networks whose owning run has exited.
 - A rubric check is asked as its own items with one yes/no polarity, without the failure-mode label or the generic "satisfy this requirement" wrapper, after a judge answered no beside a reason that said nothing was violated (#230). `semantic-v14`.
 
 ## [2.0.0.dev71] - 2026-12-10
