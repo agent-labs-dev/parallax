@@ -6,6 +6,8 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev72] - 2026-12-14
+
 ### Added
 
 - A task can set `[environment] network = "no-network"`: its agent's docker box reaches only the model endpoints and its own harness's `egress_hosts`, through a proxy credential only that harness holds. Harnesses whose agent does not run in a docker box are NA for such a task (#234).
