@@ -180,8 +180,8 @@ or OpenAI's search models; such a model shows in the trial's `actual_models`.
 ## Rubrics and judges
 
 All semantic checks use the LLM judge panel, including existing state,
-call, answer, file and command declarations. There is no deterministic semantic
-grader. The task and world-owned evidence establish the intended requirement;
+call, answer, file and command declarations. Only a
+[plain row count](authoring.md#checks) is compared with the world's rows directly. The task and world-owned evidence establish the intended requirement;
 legacy regexes and keywords do not independently decide correctness.
 
 Every panel judge must agree; null or disagreement leaves the check ungraded.

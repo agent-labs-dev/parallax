@@ -156,3 +156,37 @@ def test_failed_verification_keeps_run_without_a_receipt(
         upload(run, timeout_s=-1)
     assert run.is_dir()
     assert not (tmp_path / "r1.verified.json").exists()
+
+
+def test_upload_finished_copies_a_trial_workspace_with_a_dangling_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = tmp_path / "r1"
+    shutil.copytree(R1, run)
+    row = TrialResult.model_validate_json((run / "results.jsonl").read_text().splitlines()[0])
+    assert row.dir is not None
+    (run / row.dir / "workspace").mkdir(parents=True, exist_ok=True)
+    (run / row.dir / "workspace" / "latest").symlink_to("missing.txt")
+    kept: list[bool] = []
+    monkeypatch.setattr(
+        uploader,
+        "upload",
+        lambda snapshot, *, complete: kept.append((snapshot / row.dir / "workspace" / "latest").is_symlink()),
+    )
+    uploader.upload_finished(run, dataset="d", note="", meta={})
+    assert kept == [True]
+
+
+def test_a_partial_copy_left_by_a_kill_is_never_pending(tmp_path: Path) -> None:
+    for name in ("r1", ".r1.finished"):
+        shutil.copytree(R1, tmp_path / name)
+        seal(tmp_path / name, dataset="d", note="", meta={})
+    assert uploader.pending(tmp_path) == [tmp_path / "r1"]
+
+
+def test_a_secret_is_redacted_however_many_json_layers_escape_it() -> None:
+    secret = 'pa"ss\\word\nline'
+    text = secret
+    for _ in range(4):
+        assert runner.redact(text, (secret,)).count(runner.REDACTED) == 1
+        text = json.dumps({"v": text})

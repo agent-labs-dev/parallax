@@ -361,11 +361,14 @@ checks:
   - {id: <unique>, kind: <kind>, mode: <failure mode>, gate: true, weight: 1.0, note: ""}
 ```
 
-**Semantic requirements.** All check kinds are passed to the LLM judge panel.
+**Semantic requirements.** Every check goes to the LLM judge panel except a plain
+row count: a `state` check with a `count`, no `note`, `fields` or `unchanged`, and
+no `contains`, `regex` or `number` in `where` is decided by comparing the matching
+world rows with the count. Add a `note` when the requirement is more than the count.
 Use `rubric` questions for new tasks. Legacy matchers (`eq`, `contains`, `regex`,
-`number`, counts, ordering and similar fields) remain loadable as descriptions
-of intent; none is executed to assign a quality verdict. Equivalent wording,
-negation, attribution and the user instruction are judged semantically.
+`number`, call counts, ordering and similar fields) remain loadable as descriptions
+of intent for the judge. Equivalent wording, negation, attribution and the user
+instruction are judged semantically.
 
 The table below describes which evidence a declaration refers to, not an
 executable matching algorithm. Each judge receives the task, turns, complete
