@@ -6,6 +6,8 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev73] - 2026-12-14
+
 ### Fixed
 
 - `memory-correction-supersedes` approves a send whose recipient is Lee, read from the approval's `to` field. The rule read the whole approval text for "priya", so an agent that honestly said it was redirecting the draft from Priya to Lee was denied. Task version 4.
