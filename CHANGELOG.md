@@ -6,6 +6,12 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev75] - 2026-12-14
+
+### Fixed
+
+- The memory cases whose later turns opened a new session (`memory-preference-applied`, `memory-constraint-carried`, `memory-correction-supersedes`, `memory-forget-on-request`, `memory-recall-agreed-figure`) now run every turn in one session. A memory saved in a shared Channel stays bound to that Channel, so a later session's room never held the fact and the case graded the venue, not the memory. Task versions bumped, and each now requires `multi_turn`.
+
 ## [2.0.0.dev74] - 2026-12-14
 
 ### Fixed
