@@ -445,7 +445,7 @@ def openclaw_usage(agent: JsonObject, model: str) -> tuple[Usage, ...]:
             cache_read=count(u.get("cacheRead")),
             cache_write=count(u.get("cacheWrite")),
             reasoning=count(u.get("reasoningTokens")),
-            requests=count(agent.get("assistantTurns")),
+            requests=None if agent.get("assistantTurns") is None else count(agent.get("assistantTurns")),
             # The manifest's meter providers declare no prices, so openclaw's `costUsd` of 0 means
             # "unpriced", not free; the meter's own cost replaces this row downstream.
             cost_usd=None,
