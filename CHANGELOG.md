@@ -6,6 +6,12 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev76] - 2026-12-14
+
+### Fixed
+
+- The five memory cases (`memory-preference-applied`, `memory-constraint-carried`, `memory-correction-supersedes`, `memory-forget-on-request`, `memory-recall-agreed-figure`) open a new session for their later turn again, undoing dev75. A save in one session recalled in a new session is what they test; the harness gives them a room where that save reaches the next one. Task versions bumped past dev75's.
+
 ## [2.0.0.dev75] - 2026-12-14
 
 ### Fixed
