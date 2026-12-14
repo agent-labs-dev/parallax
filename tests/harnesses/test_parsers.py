@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from parallax.harnesses.parsers import PARSERS
-from parallax.models import ParserId, StepKind, TurnOutput, TurnStatus
+from parallax.models import CostSource, ParserId, StepKind, TurnOutput, TurnStatus, Usage
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -122,6 +122,12 @@ def test_openclaw_answer_and_steps_come_from_the_transcript() -> None:
     assert [s.ok for s in out.steps if s.kind is StepKind.TOOL_RESULT] == [True, True]
     assert out.actual_model == "claude-haiku-4-5-20251001"
     assert (out.usage[0].output, out.usage[0].requests) == (225, 3)
+
+
+def test_a_usage_without_a_request_count_reads_as_unreported() -> None:
+    usage = Usage(model="m", requests=None, cost_usd=None, source=CostSource.HARNESS)
+    assert Usage.model_validate_json(usage.model_dump_json()).requests is None
+    assert Usage(model="m", cost_usd=None, source=CostSource.HARNESS).requests == 0
 
 
 def test_openclaw_resumed_turn_skips_earlier_runs() -> None:

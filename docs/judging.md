@@ -1,7 +1,8 @@
 # Judging and attribution
 
-Parallax grades semantic quality only through an **LLM judge panel**. There is
-no deterministic or heuristic grader. Execution validity is judged separately
+Parallax grades semantic quality only through an **LLM judge panel**. The one
+check decided without it is a [plain row count](authoring.md#checks), read from the
+world's rows. Execution validity is judged separately
 from agent quality.
 
 ## Grading
@@ -9,7 +10,7 @@ from agent quality.
 `parallax.semantic` sends the user task, scheduled turns, world state and call
 results, captured answers/finals, trusted verify output and file snapshots.
 Existing check YAML stays readable as requirements; regexes, keywords, lengths
-and counts are never executed to assign a quality verdict. Prefer explicit
+and call counts are never executed to assign a quality verdict. Prefer explicit
 rubric questions for new tasks.
 
 Each panel model answers every requirement with a reason and yes, no or null,

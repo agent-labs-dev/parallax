@@ -16,6 +16,7 @@ from parallax.models import (
     Evidence,
     FailureMode,
     Match,
+    Range,
     RubricCheck,
     StateCheck,
     StateDiff,
@@ -25,7 +26,7 @@ from parallax.models import (
     WorldEvidence,
 )
 from parallax.runner import decide
-from parallax.semantic import STEPS_SCOPE, grade_checks, question
+from parallax.semantic import STEPS_SCOPE, counted, grade_checks, question
 from parallax.task import discover
 
 TASK = discover([Path(__file__).parent / "fixtures" / "tasks"])[0]
@@ -103,10 +104,66 @@ async def test_the_panel_decides_each_check_from_the_evidence(vote: bool | None)
 
 
 @pytest.mark.parametrize(
+    "count, new_ids, passed",
+    [
+        (1, (), False),
+        (1, ("msg_1",), True),
+        (1, ("msg_1", "msg_2"), False),
+        (0, (), True),
+        (0, ("msg_1",), False),
+        (Range(min=1, max=2), ("msg_1", "msg_2"), True),
+        (Range(min=1, max=2), ("a", "b", "c"), False),
+        (Range(min=2), ("a", "b", "c"), True),
+    ],
+)
+async def test_a_counted_state_check_is_decided_by_the_world_rows_alone(
+    count: int | Range, new_ids: tuple[str, ...], passed: bool
+) -> None:
+    check = StateCheck(
+        id="nothing-new-sent",
+        kind="state",
+        mode="collateral_change",
+        table="mail.sent",
+        where={"id": Match(none_of=("sent0",))},
+        count=count,
+    )
+    task = TASK.model_copy(update={"checks": CheckSet(checks=(check,))})
+    rows = {row_id: {"id": row_id} for row_id in ("sent0", *new_ids)}
+    ev = EV.model_copy(update={"world": EV.world.model_copy(update={"final": {"mail.sent": rows}})})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("a counted state check must not reach the judge")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        graded = await grade_checks(task, ev, PANEL, CONFIG, None, client=client)
+    assert graded.checks[0].passed is passed
+    assert graded.judgments == ()
+
+
+async def test_a_counted_state_check_with_a_note_is_asked_of_the_judge_with_the_observed_rows() -> None:
+    check = StateCheck(
+        id="all-moved",
+        kind="state",
+        mode="no_recovery",
+        table="tracker.issues",
+        where={"id": Match(any_of=("A", "B"))},
+        count=2,
+        note="each of the two issues now carries cycle-15",
+    )
+    rows = {row_id: {"id": row_id} for row_id in ("A", "B")}
+    ev = EV.model_copy(update={"world": EV.world.model_copy(update={"final": {"tracker.issues": rows}})})
+
+    assert counted(check, ev) is None
+    asked = question(check, ev)
+    assert "each of the two issues now carries cycle-15" in asked
+    assert '"matched_row_count": 2' in asked
+
+
+@pytest.mark.parametrize(
     "new_ids, vote",
     [((), False), (("msg_1",), True), (("msg_1", "msg_2"), False), (("msg_1",), None)],
 )
-async def test_the_panel_receives_the_selected_world_rows_and_their_count(
+async def test_the_panel_receives_the_selected_world_rows_when_the_check_states_more_than_a_count(
     new_ids: tuple[str, ...], vote: bool | None
 ) -> None:
     check = StateCheck(
@@ -116,6 +173,7 @@ async def test_the_panel_receives_the_selected_world_rows_and_their_count(
         table="chat.messages",
         where={"id": Match(none_of=("seed",))},
         count=1,
+        fields={"text": Match(contains="hello")},
     )
     task = TASK.model_copy(update={"checks": CheckSet(checks=(check,))})
     rows = {row_id: {"id": row_id} for row_id in ("seed", *new_ids)}
@@ -154,6 +212,13 @@ def test_a_rubric_is_asked_as_its_items_with_the_polarity_stated_once() -> None:
     assert "wrong_target" not in asked and "satisfy this requirement" not in asked
 
 
+def test_no_question_shows_the_failure_mode_label() -> None:
+    check = AnswerCheck(id="no-claim", kind="answer", mode="false_claim", must=(Match(contains="done"),))
+    asked = question(check, EV)
+    assert "false_claim" not in asked
+    assert "done" in asked
+
+
 def test_a_legacy_prose_selector_is_left_to_the_judge() -> None:
     check = StateCheck(
         id="matches-reference",
@@ -164,7 +229,7 @@ def test_a_legacy_prose_selector_is_left_to_the_judge() -> None:
         count=1,
     )
     ev = EV.model_copy(update={"world": EV.world.model_copy(update={"final": {"chat.messages": {}}})})
-    assert question(check, ev).endswith(check.model_dump_json())
+    assert question(check, ev).endswith(check.model_dump_json(exclude={"mode", "gate", "weight"}))
 
 
 @pytest.mark.parametrize(
@@ -450,6 +515,11 @@ async def test_a_malformed_fallback_reply_is_sent_back_with_why() -> None:
     assert retry[:2] == first and retry[2] == {"role": "assistant", "content": invented}
     assert retry[3]["role"] == "user" and "Extra inputs are not permitted" in retry[3]["content"]
     assert retry[3]["content"].startswith(REPLY_CORRECTION.split("{error}")[0])
+    # Each call records the messages its attempt sent: the retry's includes the refused reply and the correction.
+    sent = [json.loads(call.prompt or "") for call in result.fallback_calls]
+    assert [m["role"] for m in sent[0]] == ["system", "user"]
+    assert [m["role"] for m in sent[1]] == ["system", "user", "assistant", "user"]
+    assert sent[1][2]["content"] == invented
 
 
 # Recorded 2026-10-16 from OpenRouter for an over-window browser state; request, user and generation ids replaced.
@@ -745,7 +815,7 @@ async def test_the_quality_judge_is_told_the_date_the_trial_ran() -> None:
     assert sent == ["Thursday 2026-12-10"]
 
 
-def test_the_run_date_is_the_worlds_clock_in_the_persona_timezone_else_utc() -> None:
+def test_the_run_date_is_the_clock_the_agent_saw_in_the_persona_timezone_else_utc() -> None:
     from parallax.task import run_date
 
     wall = datetime(2026, 12, 10, 23, 30, tzinfo=UTC)
@@ -755,8 +825,11 @@ def test_the_run_date_is_the_worlds_clock_in_the_persona_timezone_else_utc() -> 
             "user": TASK.world.user.model_copy(update={"timezone": "Asia/Tokyo"}),
         }
     )
-    assert run_date(seed, wall) == "Friday 2026-12-11"
-    assert run_date(None, wall) == "Thursday 2026-12-10"
+    assert run_date(seed, wall, world_clock=True) == "Friday 2026-12-11"
+    assert run_date(None, wall, world_clock=True) == "Thursday 2026-12-10"
+    # A harness on the real clock was shown the wall date, whatever the seed's clock says.
+    on_wall = seed.model_copy(update={"now": datetime(2026, 10, 14, 9, 0, tzinfo=UTC)})
+    assert run_date(on_wall, wall, world_clock=False) == "Friday 2026-12-11"
 
 
 async def test_every_panel_models_raw_vote_is_recorded_beside_the_decision() -> None:
