@@ -175,3 +175,18 @@ def test_upload_finished_copies_a_trial_workspace_with_a_dangling_symlink(
     )
     uploader.upload_finished(run, dataset="d", note="", meta={})
     assert kept == [True]
+
+
+def test_a_partial_copy_left_by_a_kill_is_never_pending(tmp_path: Path) -> None:
+    for name in ("r1", ".r1.finished"):
+        shutil.copytree(R1, tmp_path / name)
+        seal(tmp_path / name, dataset="d", note="", meta={})
+    assert uploader.pending(tmp_path) == [tmp_path / "r1"]
+
+
+def test_a_secret_is_redacted_however_many_json_layers_escape_it() -> None:
+    secret = 'pa"ss\\word\nline'
+    text = secret
+    for _ in range(4):
+        assert runner.redact(text, (secret,)).count(runner.REDACTED) == 1
+        text = json.dumps({"v": text})

@@ -187,6 +187,7 @@ _SECRET_PATTERNS = (
 _MIN_SECRET_LEN = 8  # shorter env values ("1", "yes") would redact ordinary words
 _UNSAFE_PATH = re.compile(r"[^A-Za-z0-9._-]+")
 _DATE_SUFFIX = re.compile(r"-(?:\d{8}|\d{4}-\d{2}-\d{2})$")
+_JSON_LAYERS = 3
 REDACTED = "[REDACTED]"
 
 
@@ -362,7 +363,12 @@ def secret_values(extra: Sequence[str] = ()) -> tuple[str, ...]:
 
 def redact(text: str, secrets_: Sequence[str] = ()) -> str:
     for value in secrets_:
-        text = text.replace(value, REDACTED)
+        # A secret holding a quote, backslash or newline is escaped once per JSON layer it sits in, and a judge's prompt
+        # is evidence JSON inside messages JSON inside the grade's own.
+        form = value
+        for _ in range(_JSON_LAYERS + 1):
+            text = text.replace(form, REDACTED)
+            form = json.dumps(form, ensure_ascii=False)[1:-1]
     for pattern in _SECRET_PATTERNS:
         text = pattern.sub(REDACTED, text)
     return text

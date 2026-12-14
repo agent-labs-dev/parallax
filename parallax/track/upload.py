@@ -169,8 +169,9 @@ def _link(src: str | Path, dst: str | Path) -> None:
 
 
 def pending(root: Path) -> list[Path]:
-    """Sealed runs under `root` that Langfuse does not yet hold."""
-    return sorted(p.parent for p in root.glob(f"*/{SEAL}"))
+    """Sealed runs under `root` that Langfuse does not yet hold. A dot directory is this module's own working copy, never
+    a run: a kill during `upload_finished` leaves its sealed partial copy, which must not be uploaded as a whole run."""
+    return sorted(p.parent for p in root.glob(f"*/{SEAL}") if not p.parent.name.startswith("."))
 
 
 @contextmanager
