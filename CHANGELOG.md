@@ -6,6 +6,10 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A task extension can declare `product_clock=True` for tasks that run on the product's real clock. Their judges read `run_date` from the wall clock even on a harness that declares `world_clock`, instead of the seed's date, which failed correct answers that named the real date (#235).
+
 ## [2.0.0.dev74] - 2026-12-14
 
 ### Fixed

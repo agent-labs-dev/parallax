@@ -1145,7 +1145,8 @@ class TrialExecution:
         self.run_date = run_date(
             self.task.seed,
             now,
-            world_clock=Capability.WORLD_CLOCK in trial_capabilities(plan.harness.info, session.svc.isolation),
+            world_clock=Capability.WORLD_CLOCK in trial_capabilities(plan.harness.info, session.svc.isolation)
+            and not extensions.product_clock(self.task),
         )
         self.today = (
             now.date().isoformat()

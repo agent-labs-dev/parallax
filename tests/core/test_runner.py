@@ -76,6 +76,7 @@ from parallax.semantic import Graded
 from parallax.task import discover, load_task
 from parallax.track.projection import project
 from parallax.track.rows import load_run
+from pydantic import BaseModel
 from starlette.applications import Starlette
 
 TASKS = Path(__file__).parent / "fixtures" / "tasks"
@@ -829,6 +830,28 @@ def test_a_remote_harness_run_date_is_the_world_clock_only_when_it_declares_worl
     seed_local, wall_local = task.seed.now.astimezone(zone), datetime.now(UTC).astimezone(zone)
     assert seed_local.date() != wall_local.date()  # the test tells the two clocks apart
     local = seed_local if declared else wall_local
+    execution = trial_execution(task, remote, Isolation.DOCKER, tmp_path / "trial")
+    assert execution.run_date == f"{local:%A} {local.date().isoformat()}"
+
+
+@pytest.mark.parametrize("product_clock", [False, True])
+def test_a_product_clock_task_is_judged_on_the_wall_date_on_a_world_clock_harness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, product_clock: bool
+) -> None:
+    from zoneinfo import ZoneInfo
+
+    from parallax import extensions
+
+    extension = extensions.TaskExtension("product", BaseModel, product_clock=product_clock)
+    monkeypatch.setattr(extensions, "task_extensions", lambda: {"product": extension})
+    remote = INFO.model_copy(
+        update={"isolation": Isolation.REMOTE, "capabilities": INFO.capabilities | {Capability.WORLD_CLOCK}}
+    )
+    loaded = load_task(Path("tasks/core/schedule-one-off-reminder"))
+    assert loaded.seed is not None
+    task = loaded.model_copy(update={"extensions": {"product": {}}})
+    zone = ZoneInfo(loaded.seed.user.timezone)
+    local = (datetime.now(UTC) if product_clock else loaded.seed.now).astimezone(zone)
     execution = trial_execution(task, remote, Isolation.DOCKER, tmp_path / "trial")
     assert execution.run_date == f"{local:%A} {local.date().isoformat()}"
 

@@ -111,6 +111,9 @@ class TaskExtension:
     # True when the block's task acts on real accounts it owns, so its addresses are real by design and
     # exempt from the synthetic-address lint. The secret lint still applies.
     real_accounts: bool = False
+    # True when the block's task runs on the product's own clock, so its agent sees the real date even on a harness
+    # that declares `world_clock`.
+    product_clock: bool = False
     policy: GradingPolicy | None = None
 
 
@@ -162,6 +165,10 @@ def default_services(task: Task) -> bool:
 
 def real_accounts(task: Task) -> bool:
     return any(task_extensions()[ns].real_accounts for ns in task.extensions)
+
+
+def product_clock(task: Task) -> bool:
+    return any(task_extensions()[ns].product_clock for ns in task.extensions)
 
 
 @dataclass(frozen=True)
