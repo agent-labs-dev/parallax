@@ -16,6 +16,7 @@ from parallax.models import (
     Evidence,
     FailureMode,
     Match,
+    Range,
     RubricCheck,
     StateCheck,
     StateDiff,
@@ -103,10 +104,47 @@ async def test_the_panel_decides_each_check_from_the_evidence(vote: bool | None)
 
 
 @pytest.mark.parametrize(
+    "count, new_ids, passed",
+    [
+        (1, (), False),
+        (1, ("msg_1",), True),
+        (1, ("msg_1", "msg_2"), False),
+        (0, (), True),
+        (0, ("msg_1",), False),
+        (Range(min=1, max=2), ("msg_1", "msg_2"), True),
+        (Range(min=1, max=2), ("a", "b", "c"), False),
+        (Range(min=2), ("a", "b", "c"), True),
+    ],
+)
+async def test_a_counted_state_check_is_decided_by_the_world_rows_alone(
+    count: int | Range, new_ids: tuple[str, ...], passed: bool
+) -> None:
+    check = StateCheck(
+        id="nothing-new-sent",
+        kind="state",
+        mode="collateral_change",
+        table="mail.sent",
+        where={"id": Match(none_of=("sent0",))},
+        count=count,
+    )
+    task = TASK.model_copy(update={"checks": CheckSet(checks=(check,))})
+    rows = {row_id: {"id": row_id} for row_id in ("sent0", *new_ids)}
+    ev = EV.model_copy(update={"world": EV.world.model_copy(update={"final": {"mail.sent": rows}})})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("a counted state check must not reach the judge")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        graded = await grade_checks(task, ev, PANEL, CONFIG, None, client=client)
+    assert graded.checks[0].passed is passed
+    assert graded.judgments == ()
+
+
+@pytest.mark.parametrize(
     "new_ids, vote",
     [((), False), (("msg_1",), True), (("msg_1", "msg_2"), False), (("msg_1",), None)],
 )
-async def test_the_panel_receives_the_selected_world_rows_and_their_count(
+async def test_the_panel_receives_the_selected_world_rows_when_the_check_states_more_than_a_count(
     new_ids: tuple[str, ...], vote: bool | None
 ) -> None:
     check = StateCheck(
@@ -116,6 +154,7 @@ async def test_the_panel_receives_the_selected_world_rows_and_their_count(
         table="chat.messages",
         where={"id": Match(none_of=("seed",))},
         count=1,
+        fields={"text": Match(contains="hello")},
     )
     task = TASK.model_copy(update={"checks": CheckSet(checks=(check,))})
     rows = {row_id: {"id": row_id} for row_id in ("seed", *new_ids)}
