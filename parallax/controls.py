@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 import tempfile
+import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -369,7 +370,7 @@ async def check_async(tasks: Sequence[Task], isolation: Isolation) -> ControlsRe
     # Controls are never uploaded, so nothing of them outlives the check; problems are reported inline.
     with tempfile.TemporaryDirectory(prefix="parallax-check-") as scratch:
         out = Path(scratch)
-        async with services(isolation, None, False, f"check-{out.name[-8:].lower()}") as svc:
+        async with services(isolation, None, False, f"check-{uuid.uuid4().hex}") as svc:
             plans = {name: control_plan(name) for name in CONTROL_HARNESSES}
             panel, config = judge_setup(())
             session = Session(

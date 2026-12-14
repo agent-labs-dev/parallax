@@ -333,6 +333,10 @@ class HarborEnvironment(Model):
     build_timeout_sec: int = 600
     cpus: int = 2
     memory_mb: int = 4096
+    # `no-network`: the trial runs only where the agent is in a docker box (docker isolation), whose only way out is the
+    # run sidecar's proxy to the model endpoints and that harness's own `egress_hosts`; any other harness is NA. The
+    # row records `network`.
+    network: Literal["public", "no-network"] = "public"
 
 
 class TaskToml(Model):
@@ -647,6 +651,7 @@ class Task(Model):
     mutations: MutationSet
     oracle: Literal["yaml", "py"] | None  # None: the task has no scripted solution (a task source's record)
     path: Path
+    network: Literal["public", "no-network"] = Field(default="public", exclude_if=lambda v: v == "public")
     hash: str  # sha256 over the canonicalised task dir, or over a task source record's declared content
     # Plugin `[metadata.<name>]` blocks, validated by their `parallax.extensions.TaskExtension`.
     extensions: dict[str, JsonValue] = Field(default_factory=dict, exclude_if=lambda v: not v)
