@@ -63,7 +63,6 @@ from parallax.harnesses.base import (
 from parallax.harnesses.manifest import wire_model_name
 from parallax.harnesses.parsers import turn_answer
 from parallax.judge import JudgeConfig, JudgePanel, config_from_env, panel_from_env
-from parallax.judging import FallbackCall
 from parallax.meter import (
     DEFAULT_UPSTREAM,
     BudgetRefused,
@@ -121,7 +120,7 @@ from parallax.models import (
     fingerprint,
 )
 from parallax.protocols import Harness, TrialCosts, TrialDetails, TrialTiming, TrialTraceLinks
-from parallax.semantic import grade_checks, policy_identity, record_grade
+from parallax.semantic import Graded, grade_checks, policy_identity, record_grade
 from parallax.task import (
     BINDING,
     DATE_PLACEHOLDER,
@@ -189,6 +188,7 @@ _SECRET_PATTERNS = (
 _MIN_SECRET_LEN = 8  # shorter env values ("1", "yes") would redact ordinary words
 _UNSAFE_PATH = re.compile(r"[^A-Za-z0-9._-]+")
 _DATE_SUFFIX = re.compile(r"-(?:\d{8}|\d{4}-\d{2}-\d{2})$")
+_JSON_LAYERS = 3
 REDACTED = "[REDACTED]"
 
 
@@ -364,7 +364,12 @@ def secret_values(extra: Sequence[str] = ()) -> tuple[str, ...]:
 
 def redact(text: str, secrets_: Sequence[str] = ()) -> str:
     for value in secrets_:
-        text = text.replace(value, REDACTED)
+        # A secret holding a quote, backslash or newline is escaped once per JSON layer it sits in, and a judge's prompt
+        # is evidence JSON inside messages JSON inside the grade's own.
+        form = value
+        for _ in range(_JSON_LAYERS + 1):
+            text = text.replace(form, REDACTED)
+            form = json.dumps(form, ensure_ascii=False)[1:-1]
     for pattern in _SECRET_PATTERNS:
         text = pattern.sub(REDACTED, text)
     return text
@@ -1881,14 +1886,12 @@ class TrialExecution:
                 task_container=self.task_container,
                 runner_recorded=self.tau2_recorded,
             )
-            record_grade(self.dir / "judgments.jsonl", self.task, g)
+            # Through the same secret scrubbing as the trial's own files: a judge's prompt carries the agent's answers
+            # and trace, and a gateway error can echo a request.
+            scrubbed = Graded.model_validate_json(redact(g.model_dump_json(), secret_values(self.secrets)))
+            record_grade(self.dir / "judgments.jsonl", self.task, scrubbed)
             if self.s.live is not None:
-                # Through the same secret scrubbing as the trial's own files: a gateway error can echo a request.
-                calls = [
-                    FallbackCall.model_validate_json(redact(c.model_dump_json(), secret_values(self.secrets)))
-                    for j in g.judgments
-                    for c in j.fallback_calls
-                ]
+                calls = [c for j in scrubbed.judgments for c in j.fallback_calls]
                 self.s.live.judge_calls(key=self.plan.key, attempt=self.plan.attempt, calls=calls)
             execution_valid = g.execution_valid
             if (

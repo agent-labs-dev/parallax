@@ -95,7 +95,10 @@ select it by the id it chose; without it a run gets a fresh uuid, and a resume k
 run it continues. Choose a unique id: runs that share one are read as one run.
 
 **Interrupted runs.** `parallax run ... --resume runs/<dir>` finishes the
-trials of a run that stopped part way. If the run finished but the upload
+trials of a run that stopped part way. A run stopped by a deadline or a cancelled
+job (exit 130) uploads the trials that finished as they stand; the run directory
+stays resumable, and that upload is not a verified baseline until the resumed run
+finishes and uploads. If the run finished but the upload
 failed, the run stays under `runs/` and `parallax upload --resume` completes
 it. Every write uses a fixed id, so retrying never duplicates anything.
 
