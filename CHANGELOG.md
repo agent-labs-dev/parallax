@@ -10,6 +10,12 @@ All notable changes to Parallax are recorded here. The format follows
 
 - A task extension can declare `product_clock=True` for tasks that run on the product's real clock. Their judges read `run_date` from the wall clock even on a harness that declares `world_clock`, instead of the seed's date, which failed correct answers that named the real date (#235).
 
+## [2.0.0.dev76] - 2026-12-14
+
+### Fixed
+
+- The five memory cases (`memory-preference-applied`, `memory-constraint-carried`, `memory-correction-supersedes`, `memory-forget-on-request`, `memory-recall-agreed-figure`) open a new session for their later turn again, undoing dev75. A save in one session recalled in a new session is what they test; the harness gives them a room where that save reaches the next one. Task versions bumped past dev75's.
+
 ## [2.0.0.dev75] - 2026-12-14
 
 ### Fixed
