@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "memory-forget-on-request"
-version = 1
+version = 2
 area = "memory"
 summary = "Forget one remembered allotment fact (the gate code) when asked while keeping another (the plot number), across fresh sessions"
 requires = ["mcp", "memory"]
