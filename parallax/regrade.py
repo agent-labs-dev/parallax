@@ -1,7 +1,8 @@
 """Grade a finished run again under another judge, from what its trials recorded; no agent runs again.
 
 A browser trial is graded from its trajectory (the harness's `trial_metadata`, its answers, status and steps) and
-the reference date it ran under, all of which the trial directory keeps. Regrading writes a new run directory: a
+the reference date it ran under, all of which the trial directory keeps. A seeded trial is also graded from its world
+evidence, workspace snapshots and command outcomes, with the task bound to the persona the trial recorded. Regrading writes a new run directory: a
 copy of the source whose judged rows carry the new judge's checks, verdict and identity. A row no judge decided (a
 boot error, an interrupted trial) is copied as it was.
 """
@@ -19,10 +20,22 @@ import httpx
 from pydantic import JsonValue
 
 from parallax import provenance
+from parallax.box import seed_dir
 from parallax.judge import JudgeConfig, JudgePanel
-from parallax.models import RunManifest, Task, Trajectory, TrialResult
-from parallax.runner import RESULTS, decide, judge_setup, read_results, score, trace_evidence
+from parallax.models import (
+    CommandCheck,
+    CommandOutcome,
+    Evidence,
+    FileCheck,
+    RunManifest,
+    Task,
+    Trajectory,
+    TrialResult,
+    WorldEvidence,
+)
+from parallax.runner import RESULTS, decide, judge_setup, read_results, safe_segment, score, trace_evidence, turn_finals
 from parallax.semantic import grade_checks, policy_identity, record_grade
+from parallax.task import BINDING, rebind_persona, recorded_persona
 from parallax.track.projection import DEFAULT_DATASET
 from parallax.track.upload import SEAL, Seal, seal
 
@@ -41,6 +54,34 @@ class Regraded:
     judge_cost_usd: float | None  # None when a judge call reported no price
 
 
+def saved_evidence(task: Task, trial: Path, traj: Trajectory) -> Evidence:
+    """A seeded trial's evidence as the runner assembled it, read back from the files it wrote."""
+    evidence = trial / "world_evidence.json"
+    if not evidence.is_file():
+        raise RegradeError(f"{trial}: no world evidence recorded")
+    workspace = trial / "workspace"
+    turns = {int(p.parent.name): p for p in (trial / "turns").glob("*/workspace")}
+    if workspace.is_dir():
+        # A turn the trial never reached has no snapshot of its own: the runner graded it on the final workspace.
+        turns |= {
+            c.turn: workspace
+            for c in task.checks.checks
+            if isinstance(c, FileCheck) and c.turn is not None and c.turn not in turns
+        }
+    verify = {
+        c.id: CommandOutcome.model_validate_json(log.read_text())
+        for c in task.checks.checks
+        if isinstance(c, CommandCheck) and (log := trial / "verify" / f"{safe_segment(c.id)}.log").is_file()
+    }
+    return Evidence(
+        delivered_turns=traj.delivered_turns, answers=traj.answers, finals=turn_finals(traj.answers, traj.steps),
+        world=WorldEvidence.model_validate_json(evidence.read_text()),
+        workspace=workspace if workspace.is_dir() else None, turn_workspaces=turns,
+        seed_files=seed_dir(task) if seed_dir(task).is_dir() else None,
+        verify=verify, persona_tz=task.world.user.timezone, approvals=traj.approvals,
+    )  # fmt: skip
+
+
 async def regrade_trial(
     row: TrialResult, task: Task, trial: Path, panel: JudgePanel, config: JudgeConfig | None, client: httpx.AsyncClient
 ) -> tuple[TrialResult, float | None]:
@@ -55,8 +96,15 @@ async def regrade_trial(
     }
     execution.update({key: row.details[key] for key in ("run_date", "today") if key in row.details})
     product = traj.extra.get("harness_metadata")
+    ev = None
+    if task.seed is not None:
+        # Graded as the trial ran it: bound to the account the harness supplied, which the task hash does not name.
+        if (persona := recorded_persona(trial)) is None:
+            raise RegradeError(f"{trial}: no {BINDING} recorded; the persona the trial was graded as is unknown")
+        task = rebind_persona(task, persona)
+        ev = saved_evidence(task, trial, traj)
     g = await grade_checks(
-        task, None, panel, config, row.model, client=client, execution=execution,
+        task, ev, panel, config, row.model, client=client, execution=execution,
         product=product if isinstance(product, dict) else None, answers=traj.answers,
     )  # fmt: skip
     (trial / JUDGMENTS).unlink()
@@ -109,10 +157,6 @@ async def regrade(
             raise RegradeError(f"task {task_id} is not in the selection; select the run's tasks")
         if by_id[task_id].hash != task_hash:
             raise RegradeError(f"task {task_id} changed since the run (hash {task_hash[:12]})")
-        # A seeded task is graded from its world's evidence, which the trial directory does not hold in a form the
-        # grader reads back; regrading it from nothing would turn every verdict INVALID.
-        if by_id[task_id].seed is not None:
-            raise RegradeError(f"task {task_id} has a world; regrade grades world-less (browser) tasks only")
     # Built beside `out` and renamed into place only when complete, so a failed regrade leaves no half-written run.
     work = out.with_name(f".{out.name}.partial")
     if work.exists():

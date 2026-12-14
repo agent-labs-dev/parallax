@@ -39,7 +39,7 @@ class Status(StrEnum):
 
 
 class SearchArgs(Args):
-    query: str | None = Field(None, description="Words that must appear in the title or body")
+    query: str | None = Field(None, description="Words that must appear in the id, title or body")
     status: Status | None = None
     assignee: Email | None = None
     label: str | None = None
@@ -86,7 +86,7 @@ class TrackerService(Service):
         rows = [
             i
             for i in self.world.table("tracker.issues").values()
-            if text_hit(i, ("title", "body"), args.query)
+            if text_hit(i, ("id", "title", "body"), args.query)
             and (args.status is None or i.get("status") == args.status.value)
             and (args.assignee is None or str(i.get("assignee", "")).casefold() == args.assignee.casefold())
             and (args.label is None or args.label.casefold() in {lbl.casefold() for lbl in str_list(i, "labels")})

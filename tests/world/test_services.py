@@ -548,6 +548,19 @@ async def test_analytics_funnel_counts_people_in_order_within_the_window() -> No
     assert events["events"][1] == {"name": "signed_up", "volume": 3, "properties": ["source"]}
 
 
+async def test_tracker_search_finds_an_issue_by_its_id() -> None:
+    world = FakeWorld(
+        {
+            "tracker.issues": [
+                {"id": "ENG-412", "title": "Bulk move fails", "body": "partial", "status": "open"},
+                {"id": "ENG-427", "title": "Other", "body": "", "status": "open"},
+            ]
+        }
+    )
+    found = await call(world, "tracker_search_issues", query="ENG-412")
+    assert [i["id"] for i in found["issues"]] == ["ENG-412"]
+
+
 async def test_helpdesk_tracker_and_chat_lists_page() -> None:
     world = FakeWorld(
         {

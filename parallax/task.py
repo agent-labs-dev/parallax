@@ -130,6 +130,15 @@ def _load(root: Path) -> Task:
     return task
 
 
+BINDING = "binding.json"  # the persona a seeded trial was graded as, beside its evidence
+
+
+def recorded_persona(trial: Path) -> str | None:
+    """The address `trial`'s task was bound to (`rebind_persona`), None when the trial recorded none."""
+    path = trial / BINDING
+    return json.loads(path.read_text())["persona"] if path.is_file() else None
+
+
 def rebind_persona(task: Task, email: str) -> Task:
     """The task as run for an agent signed in as `email`, an account the harness cannot choose (a
     product's own login). Every mention of the persona's address, in the seed, the turns and their
