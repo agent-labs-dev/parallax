@@ -6,7 +6,11 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev77] - 2026-12-15
+
 ### Fixed
+
+- The browser adapter keeps a usage line whose `requests` count is `null` and records the count as unknown, instead of raising `TypeError` and dropping the whole line with its tokens. A line with no `requests` key still counts as one request (#252).
 
 - A task extension can declare `product_clock=True` for tasks that run on the product's real clock. Their judges read `run_date` from the wall clock even on a harness that declares `world_clock`, instead of the seed's date, which failed correct answers that named the real date (#235).
 
