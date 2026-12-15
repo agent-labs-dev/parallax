@@ -1545,6 +1545,19 @@ async def test_a_v4_run_cancelled_while_its_page_is_read_still_stops_its_browser
     assert harness.trial_details()["browsers"] == [{"browser_id": "browser-1", "live_url": None}]
 
 
+def test_an_unreported_request_count_keeps_the_usage_line_as_unknown() -> None:
+    lines = _usage(
+        [
+            {"model": "m", "input": 5, "output": 2, "requests": None},
+            {"model": "m", "input": 1, "output": 1},
+            {"model": "m", "input": 1, "output": 1, "requests": 0},
+        ],
+        None,
+    )
+
+    assert [(u.input, u.requests) for u in lines] == [(5, None), (1, 1), (1, 0)]
+
+
 def test_a_harness_reported_component_and_image_count_are_kept_on_usage() -> None:
     usage = _usage(
         [

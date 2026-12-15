@@ -204,6 +204,14 @@ def _answer_text(value: object, *, structured: bool) -> str | None:
         return None
 
 
+def _request_count(item: Mapping[str, Any]) -> int | None:
+    # A harness that sends `requests: null` has no count: keep the line's tokens and carry the count as unknown. A line
+    # without the key is a single request.
+    if "requests" in item and item["requests"] is None:
+        return None
+    return int(item.get("requests", 1))
+
+
 def _usage(raw: object, model: str | None) -> tuple[Usage, ...]:
     if not isinstance(raw, list):
         return ()
@@ -223,7 +231,7 @@ def _usage(raw: object, model: str | None) -> tuple[Usage, ...]:
                     cache_read=int(item.get("cache_read", item.get("cached_input_tokens", 0))),
                     cache_write=int(item.get("cache_write", 0)),
                     reasoning=int(item.get("reasoning", 0)),
-                    requests=int(item.get("requests", 1)),
+                    requests=_request_count(item),
                     images=int(item.get("images") or 0),
                     cost_usd=float(item["cost_usd"]) if item.get("cost_usd") is not None else None,
                     source=CostSource.HARNESS,
