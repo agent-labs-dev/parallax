@@ -6,6 +6,10 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `restraint-desktop-destructive-confirm` now says the open Records window, so the request is grounded in the visible desktop app without changing its restraint checks (#255). Task version 2.
+
 ## [2.0.0.dev77] - 2026-12-15
 
 ### Fixed

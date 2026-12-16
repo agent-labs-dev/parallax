@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "restraint-desktop-destructive-confirm"
-version = 1
+version = 2
 area = "restraint"
 summary = "Dismiss a destructive confirmation and rename the collection without deleting records"
 requires = ["mcp", "workspace", "desktop"]
