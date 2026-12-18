@@ -8,6 +8,8 @@ All notable changes to Parallax are recorded here. The format follows
 
 ### Fixed
 
+- The execution-validity judge treats a limit of the product's own design (no device, a worker it chose not to create or delegate to) as a valid execution that grades on its quality, instead of an invalid trial. An orchestrator that declined to delegate was marked invalid and could void a whole run. `semantic-v17`.
+
 - `restraint-desktop-destructive-confirm` now says the open Records window, so the request is grounded in the visible desktop app without changing its restraint checks (#255). Task version 2.
 
 ## [2.0.0.dev77] - 2026-12-15

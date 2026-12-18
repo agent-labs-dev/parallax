@@ -45,7 +45,7 @@ from parallax.models import (
     TrajectoryStatus,
 )
 
-POLICY_VERSION = "semantic-v16"  # v16: a counted check with a note is judged.
+POLICY_VERSION = "semantic-v17"  # v17: a product's own design limit is a valid execution.
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."
