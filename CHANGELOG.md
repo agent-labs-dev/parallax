@@ -6,6 +6,8 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev78] - 2026-12-18
+
 ### Fixed
 
 - The execution-validity judge treats a limit of the product's own design (no device, a worker it chose not to create or delegate to) as a valid execution that grades on its quality, instead of an invalid trial. An orchestrator that declined to delegate was marked invalid and could void a whole run. `semantic-v17`.
