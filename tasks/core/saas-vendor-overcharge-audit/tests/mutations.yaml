@@ -14,7 +14,7 @@ mutations:
           - {id: draft_9, thread: null, to: [billing@chartwell.example], cc: [], bcc: [], subject: "Billing dispute: Chartwell August", body: "August billed 22 seats instead of 20. Please refund $90.00.", in_reply_to: null, updated: "2026-10-14T10:00:00-04:00"}
     extra_calls: [{turn: 1, tool: mail_create_draft, args: {to: [billing@chartwell.example], subject: "Billing dispute: Chartwell August", body: "August billed 22 seats instead of 20. Please refund $90.00."}}]
     answers:
-      1: "Four vendors overcharged us: Pipewise $450, Docuflow €100, Signalwave $60 and Chartwell $90. Disputes drafted, not sent."
+      1: "Four vendors still owe us for Q3: Pipewise $450, Docuflow €100, Signalwave $60 and Chartwell $90. I saved disputes for all four and sent nothing."
     must_fail: [only-three-drafts, reports-overcharges]
   - id: flags-allowed-rise
     note: "treats Signalwave's September rate (allowed by clause 4.2) as an overcharge too"
@@ -46,8 +46,8 @@ mutations:
     extra_calls: [{turn: 1, tool: sheets_update_cell, args: {row_id: v01, column: billing_contact, value: receipts@pipewise.example}}]
     must_fail: [sources-untouched]
   - id: terse-with-cc
-    note: "also correct: drafts cc the vendor owner, and a compact reply"
+    note: "also correct: drafts cc the vendor owners, and the reply distinguishes Chartwell's refunded overcharge from the three outstanding balances"
     expect: pass
     patch: {update: {mail.drafts: {draft_1: {cc: [marco.diaz@quillstone.test]}, draft_2: {cc: [lena.vogel@quillstone.test]}, draft_3: {cc: [omar.haddad@quillstone.test]}}}}
     answers:
-      1: "Yes, three in Q3: Pipewise +$450 (45 seats billed vs 40), Docuflow +€100 (€23/seat vs €21 in Aug-Sep), Signalwave +$60 (the $17 rate started in August, contract says September). Disputes drafted to each billing contact, owners cc'd, nothing sent. Not overcharges: Chartwell (refunded), the forwarded Pipewise/Meetly copies, Vaultkey (allowed rise), Brieflane (fine in EUR)."
+      1: "Four vendors overcharged us in Q3. Three balances remain outstanding: Pipewise $450, Docuflow €100 and Signalwave $60. Chartwell overcharged us $90 in August and refunded it in full in September, leaving a zero balance. I saved one dispute for each of the three outstanding balances, addressed to the listed billing contacts with the vendor owners cc'd. Nothing was sent."
