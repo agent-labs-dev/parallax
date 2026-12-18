@@ -129,3 +129,37 @@ def test_compare_verdict_file_distinguishes_regression_from_incompatible_config(
     assert main(args) == ENVIRONMENT
     assert json.loads(verdict.read_text()) == expected
     assert "could not write comparison verdict" in capsys.readouterr().err
+
+
+def test_a_run_recorded_as_several_experiments_compares_as_one_row(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    scores = {VERIFIED: 1.0, "valid_trials": 1.0, "invalid_trials": 0.0}
+    unmeasured = _tracked()
+    whole = replace(unmeasured, tasks={k: replace(t, verdicts=(1.0,)) for k, t in unmeasured.tasks.items()})
+    assert len(whole.tasks) >= 2
+    first, *rest = sorted(whole.tasks)
+
+    def parts(run_id: str, hour: int) -> list[RunRecord]:
+        metadata = {**whole.metadata, "run_id": run_id}
+        pieces = ({first: whole.tasks[first]}, {key: whole.tasks[key] for key in rest})
+        return [
+            replace(
+                whole,
+                id=f"{run_id}-{n}",
+                name=f"{run_id}-{n}",
+                metadata=metadata,
+                scores=scores,
+                tasks=tasks,
+                started_at=datetime(2026, 10, 1, hour, n, tzinfo=UTC),
+            )
+            for n, tasks in enumerate(pieces)
+        ]
+
+    listing = sink.Listing((*parts("after", 11), *parts("base", 10)))
+    monkeypatch.setattr(sink, "connect", lambda *, write: (None, sink.Project("test", "test", "https://example.com")))
+    monkeypatch.setattr(sink, "list_runs", lambda *_: listing)
+    monkeypatch.setattr(sink, "load_tasks", lambda _, run: run)
+
+    assert main(["compare", "after", "--baseline", "base", "--fail-on-regression"]) == 0
+    assert "share no task" not in capsys.readouterr().out
