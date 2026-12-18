@@ -317,10 +317,11 @@ def cmd_compare(a: argparse.Namespace) -> int:
         if before is None:
             notes.append(f"{row}: no baseline run to compare against")
             continue
-        if (invalid := validity_conflict(before, cand)) is not None:
+        before_parts = run_parts(runs, before)
+        if (invalid := validity_conflict(before_parts, parts)) is not None:
             notes.append(f"{row}: not compared: {invalid}")
             continue
-        before, cand = load_run(client, run_parts(runs, before)), load_run(client, parts)
+        before, cand = load_run(client, before_parts), load_run(client, parts)
         conflicts = identity_conflicts(
             identity_of(before), identity_of(cand), config_is_treatment=a.allow_config_change
         )

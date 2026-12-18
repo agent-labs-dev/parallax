@@ -119,7 +119,7 @@ def test_environment_broken_runs_cannot_establish_a_regression_gate(scores: dict
 
     base = replace(_run("base", 1, PASSING), scores={"valid_trials": 10.0, "invalid_trials": 0.0})
     candidate = replace(_run("candidate", 2, PASSING), scores=scores)
-    assert (validity_conflict(base, candidate) is None) is comparable
+    assert (validity_conflict([base], [candidate]) is None) is comparable
 
 
 def test_a_quota_stopped_run_is_excluded_from_regression_comparisons() -> None:
@@ -136,8 +136,8 @@ def test_a_quota_stopped_run_is_excluded_from_regression_comparisons() -> None:
     )
     candidate = _run("candidate", 3, PASSING)
 
-    assert validity_conflict(complete, partial) == "partial stopped after the shared judge reached its daily limit"
-    assert validity_conflict(partial, complete) == "partial stopped after the shared judge reached its daily limit"
+    assert validity_conflict([complete], [partial]) == "partial stopped after the shared judge reached its daily limit"
+    assert validity_conflict([partial], [complete]) == "partial stopped after the shared judge reached its daily limit"
     assert baseline_for([complete, partial], candidate, {}) is complete
 
 
@@ -184,6 +184,19 @@ def test_a_task_graded_in_one_run_only_is_reported_not_compared() -> None:
 
 def test_runs_sharing_no_task_version_do_not_compare() -> None:
     assert compare_rows(_run("base", 1, {"a": (1, [1.0])}), _run("cand", 2, {"a": (2, [1.0])})) is None
+
+
+def test_the_baseline_is_never_another_experiment_of_the_candidates_own_run() -> None:
+    from dataclasses import replace
+
+    def part(name: str, hour: int, run_id: str) -> RunRecord:
+        run = _run(name, hour, PASSING)
+        return replace(run, metadata={**run.metadata, "run_id": run_id})
+
+    base, first, last = part("base", 1, "base"), part("first", 2, "cand"), part("last", 3, "cand")
+    assert baseline_for([base, first, last], last, {}) is base
+    assert baseline_for([first, last], last, {}) is None
+    assert baseline_for([base, first, last], last, {}, named=[base, first]) is base
 
 
 def test_the_baseline_is_the_newest_earlier_matching_run_of_the_same_row() -> None:

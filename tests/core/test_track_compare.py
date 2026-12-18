@@ -131,35 +131,67 @@ def test_compare_verdict_file_distinguishes_regression_from_incompatible_config(
     assert "could not write comparison verdict" in capsys.readouterr().err
 
 
-def test_a_run_recorded_as_several_experiments_compares_as_one_row(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def _parts(whole: RunRecord, run_id: str, hour: int, **metadata: str) -> list[RunRecord]:
+    """`whole` recorded as two experiments of one run, the second five minutes after the first."""
+    first, *rest = sorted(whole.tasks)
+    pieces = ({first: whole.tasks[first]}, {key: whole.tasks[key] for key in rest})
     scores = {VERIFIED: 1.0, "valid_trials": 1.0, "invalid_trials": 0.0}
+    return [
+        replace(
+            whole,
+            id=f"{run_id}-{n}",
+            name=f"{run_id}-{n}",
+            metadata={**whole.metadata, "run_id": run_id, **(metadata if n == 0 else {})},
+            scores=scores,
+            tasks=tasks,
+            started_at=datetime(2026, 10, 1, hour, 5 * n, tzinfo=UTC),
+        )
+        for n, tasks in enumerate(pieces)
+    ]
+
+
+def _whole() -> RunRecord:
     unmeasured = _tracked()
     whole = replace(unmeasured, tasks={k: replace(t, verdicts=(1.0,)) for k, t in unmeasured.tasks.items()})
     assert len(whole.tasks) >= 2
-    first, *rest = sorted(whole.tasks)
+    return whole
 
-    def parts(run_id: str, hour: int) -> list[RunRecord]:
-        metadata = {**whole.metadata, "run_id": run_id}
-        pieces = ({first: whole.tasks[first]}, {key: whole.tasks[key] for key in rest})
-        return [
-            replace(
-                whole,
-                id=f"{run_id}-{n}",
-                name=f"{run_id}-{n}",
-                metadata=metadata,
-                scores=scores,
-                tasks=tasks,
-                started_at=datetime(2026, 10, 1, hour, n, tzinfo=UTC),
-            )
-            for n, tasks in enumerate(pieces)
-        ]
 
-    listing = sink.Listing((*parts("after", 11), *parts("base", 10)))
+def _serve(monkeypatch: pytest.MonkeyPatch, *runs: RunRecord) -> None:
     monkeypatch.setattr(sink, "connect", lambda *, write: (None, sink.Project("test", "test", "https://example.com")))
-    monkeypatch.setattr(sink, "list_runs", lambda *_: listing)
+    monkeypatch.setattr(sink, "list_runs", lambda *_: sink.Listing(runs))
     monkeypatch.setattr(sink, "load_tasks", lambda _, run: run)
+
+
+def test_a_run_recorded_as_several_experiments_compares_as_one_row(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    whole = _whole()
+    _serve(monkeypatch, *_parts(whole, "after", 11), *_parts(whole, "base", 10))
 
     assert main(["compare", "after", "--baseline", "base", "--fail-on-regression"]) == 0
     assert "share no task" not in capsys.readouterr().out
+
+
+def test_the_default_baseline_is_an_earlier_run_not_the_candidates_own_experiment(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    whole = _whole()
+    _serve(monkeypatch, *_parts(whole, "after", 11))
+
+    assert main(["compare", "after"]) == 0
+    assert "no baseline run to compare against" in capsys.readouterr().out
+
+
+def test_a_judge_stop_on_any_experiment_of_a_run_blocks_the_comparison(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    whole = _whole()
+    _serve(
+        monkeypatch,
+        *_parts(whole, "after", 11, judge_stop='{"reason":"daily judge limit"}'),
+        *_parts(whole, "base", 10),
+    )
+
+    assert main(["compare", "after", "--baseline", "base"]) == 0
+    assert "not compared" in capsys.readouterr().out
