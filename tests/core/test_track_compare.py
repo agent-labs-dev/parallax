@@ -195,3 +195,17 @@ def test_a_judge_stop_on_any_experiment_of_a_run_blocks_the_comparison(
 
     assert main(["compare", "after", "--baseline", "base"]) == 0
     assert "not compared" in capsys.readouterr().out
+
+
+def test_a_candidate_named_by_one_experiment_still_gates_every_part_of_its_run(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    whole = _whole()
+    _serve(
+        monkeypatch,
+        *_parts(whole, "after", 11, judge_stop='{"reason":"daily judge limit"}'),
+        *_parts(whole, "base", 10),
+    )
+
+    assert main(["compare", "after-1", "--baseline", "base"]) == 0
+    assert "not compared" in capsys.readouterr().out

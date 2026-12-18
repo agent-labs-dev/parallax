@@ -307,10 +307,13 @@ def cmd_compare(a: argparse.Namespace) -> int:
     where, named = baseline_args(a.baseline, runs)
     notes: list[str] = []
     results: list[RowComparison] = []
-    by_row: dict[str, list[RunRecord]] = {}
-    for part in find_runs(runs, a.candidate or runs[0].metadata["run_id"]):
-        by_row.setdefault(part.row, []).append(part)
-    for parts in by_row.values():
+    # A candidate named by one experiment still stands for every part of its run, as the baseline does.
+    by_row: dict[str, dict[str, RunRecord]] = {}
+    for hit in find_runs(runs, a.candidate or runs[0].metadata["run_id"]):
+        for part in run_parts(runs, hit):
+            by_row.setdefault(part.row, {})[part.id] = part
+    for part_ids in by_row.values():
+        parts = list(part_ids.values())
         cand = max(parts, key=lambda r: r.started_at)
         row = cand.row.replace("|", "/")
         before = baseline_for(runs, cand, where, named=named)
