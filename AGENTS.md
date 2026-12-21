@@ -16,9 +16,11 @@ conformance desktop-hyprland --lint-only`, the docs link check and the public sc
 ## Rules
 
 - Eval campaigns and paid smoke runs go through the `Parallax evals` workflow, never a local
-  `parallax run`: dispatch it with `gh workflow run parallax.yml -f suite=... -f harness=... -f model=...`
-  (inputs `repeats`, `concurrency`, `note` and `runner` too). Each dispatch gets a fresh runner, so every
-  run starts from the same clean machine. Offline tests and checks still run locally.
+  `parallax run`: dispatch it with `gh workflow run parallax.yml -f suite=... -f harness=... -f model=...
+  -f budget=... -f reserve=...`. `budget` (the campaign's USD limit) and `reserve` (what each trial holds of it) are
+  required, since every run spends inside a budget; `repeats`, `concurrency`, `note` and `runner` are optional. Each
+  dispatch gets a fresh runner, so every run starts from the same clean machine. Offline tests and checks still run
+  locally.
 - The workflow file is generated: change the template in `parallax/ci.py`, then regenerate it with
   `parallax ci init --suite conformance --harness oracle --repeats 1 --dispatch-runner
   ubuntu-24.04 --from-checkout --force`.
