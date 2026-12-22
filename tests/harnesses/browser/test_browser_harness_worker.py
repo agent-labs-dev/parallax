@@ -225,8 +225,9 @@ async def test_the_cli_is_detached_once_even_when_the_trial_is_interrupted(tmp_p
 
 def test_a_claude_run_out_of_turns_is_not_a_failed_cli() -> None:
     ending = {"type": "result", "subtype": "error_max_turns", "is_error": True, "terminal_reason": "max_turns"}
-    run = parse_claude(json.dumps(ending))
-    assert (run.out_of_turns, run.finished, run.error) == (True, False, None)
+    said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "The price is $24."}]}}
+    run = parse_claude("\n".join([json.dumps(said), json.dumps(ending)]))
+    assert (run.out_of_turns, run.finished, run.error, run.answer) == (True, False, None, "The price is $24.")
 
 
 def test_a_screenshot_tool_result_becomes_its_text() -> None:

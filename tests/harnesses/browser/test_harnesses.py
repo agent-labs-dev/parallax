@@ -894,6 +894,26 @@ async def test_a_turns_time_before_its_agent_starts_is_browser_open_not_agent_ti
     assert timing.breakdown["open"] >= 100 > timing.breakdown["agent"]
 
 
+async def test_a_turn_output_never_holds_the_browser_endpoint_the_agent_printed() -> None:
+    from parallax.harnesses.browser.harnesses import BrowserHarness
+    from parallax.models import Trial
+
+    endpoint = "https://cdp.test/devtools?token=browser-control"
+
+    class Harness(BrowserHarness):
+        info = BrowserHarnessOSS.info
+
+        async def execute(self, _: object) -> dict[str, object]:
+            self._browser_opened("browser-1", cdp_url=endpoint)
+            steps = [{"kind": "tool_result", "name": "shell", "output": f"BU_CDP_WS={endpoint}"}]
+            return {"status": "done", "answer": f"at {endpoint}", "step_log": steps, "ready": True}
+
+    harness = Harness()
+    harness._trial = Trial.model_construct(model=None)
+    out = await harness.turn(TurnInput(index=1, text="find it", new_session=True))
+    assert "browser-control" not in out.model_dump_json()
+
+
 async def test_agent_time_ends_when_the_agent_answers_not_after_cleanup() -> None:
     import asyncio
 

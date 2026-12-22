@@ -428,6 +428,10 @@ class BrowserHarness(ABC):
 
     def _scrub(self, value: object) -> Any:
         if isinstance(value, str):
+            # Here, not only in the runner's files: the judge is sent this turn's answer and steps as they are. Before
+            # the URL split below, which would cut an endpoint into pieces that no longer match.
+            for endpoint in sorted(self._endpoints, key=len, reverse=True):
+                value = value.replace(endpoint, "<secret>browser</secret>")
             # The task's own site address is not a place a credential is typed: a public demo credential that is also a
             # hostname word (username `practice` on practice.example.com) must not rewrite it. Every other part of a
             # URL, and all other text, is scrubbed.
@@ -725,6 +729,7 @@ class BrowserHarnessCloud(BrowserHarness):
                 self._details.update(
                     {"max_cost_usd": self.config.max_cost_usd, "proxy_country": self.config.proxy_country}
                 )
+            self._endpoint_opened(result.get("live_url"))  # V3 reports it even for a run with no browser to read
             actual = result.get("actual_model")
             self._details["actual_model"] = actual
             if not isinstance(actual, str):

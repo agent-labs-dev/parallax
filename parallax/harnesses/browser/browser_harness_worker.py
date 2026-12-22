@@ -363,10 +363,17 @@ def parse_claude(stdout: str) -> Run:
     """`claude -p --output-format stream-json`: tool calls from assistant messages, the answer from the result."""
     run = Run()
     calls: dict[str, dict[str, Any]] = {}
+    texts: list[str] = []
     for event in _events(stdout):
         content = _items(_object(event.get("message")).get("content"))
         match event.get("type"):
             case "assistant":
+                if event.get("parent_tool_use_id") is None:
+                    texts += [
+                        str(block.get("text", "")).strip()
+                        for block in content
+                        if isinstance(block, dict) and block.get("type") == "text"
+                    ]
                 for block in content:
                     if isinstance(block, dict) and block.get("type") == "tool_use":
                         step = {"kind": "tool_call", "name": block.get("name"), "args": block.get("input")}
@@ -384,7 +391,9 @@ def parse_claude(stdout: str) -> Run:
                 run.finished = event.get("subtype") == "success" and not event.get("is_error", False)
                 run.answer = event.get("result") if isinstance(event.get("result"), str) else None
                 run.out_of_turns = event.get("subtype") == "error_max_turns"
-                if not run.finished and not run.out_of_turns:
+                if run.out_of_turns:
+                    run.answer = "\n\n".join(filter(None, texts)) or None  # this ending carries no `result`
+                elif not run.finished:
                     run.error = str(event.get("result") or event.get("subtype") or "claude-code failed")
             case _:
                 pass
