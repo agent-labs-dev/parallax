@@ -896,7 +896,7 @@ async def _run_v3(
             except Exception as error:
                 raise _failure("session status", error) from None
             state = _status_value(getattr(view, "status", view))
-            if state in {"completed", "idle", "failed", "stopped", "timed_out", "cancelled"}:
+            if state in {"completed", "idle", "failed", "stopped", "timed_out", "cancelled", "error"}:
                 if finished is not None:
                     finished()
                 result = _run_result(view, [])

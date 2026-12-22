@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import sys
 from datetime import UTC, datetime
@@ -41,7 +42,8 @@ from parallax.harnesses.browser.harnesses import (
     _usage,
 )
 from parallax.harnesses.browser.toolchain import Toolchain
-from parallax.models import Capability, TurnInput, TurnStatus, Usage
+from parallax.models import Capability, CheckResult, FailureMode, TurnInput, TurnStatus, Usage, Verdict
+from parallax.runner import decide, turn_status
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 RUN_ID = UUID("00000000-0000-0000-0000-000000000001")
@@ -963,6 +965,29 @@ async def test_an_agent_that_runs_out_of_steps_is_graded_and_a_harness_fault_is_
     harness = _browser_task_harness(lambda: {"status": reported, "answer": None})
     output = await harness.turn(TurnInput(index=1, text="visit", new_session=True))
     assert output.status is status
+    failed = CheckResult(
+        id="c", kind="state", mode=FailureMode.MISSING_ACTION, gate=True, advisory=False,
+        weight=1.0, passed=False, detail="",
+    )  # fmt: skip
+    verdict, _ = decide(None, [], turn_status(output.status), [failed])
+    assert verdict is (Verdict.FAIL if status is TurnStatus.COMPLETED else Verdict.INVALID)
+
+
+async def test_a_v3_session_that_errored_is_a_harness_fault_not_an_endless_wait() -> None:
+    class Sessions:
+        async def create(self, **_: object) -> SessionResponse:
+            return v3_session(status=BuAgentSessionStatus.running)
+
+        async def get(self, _: str) -> SessionResponse:
+            return v3_session(status=BuAgentSessionStatus.error)
+
+    class Browsers:
+        async def list(self, **_: object) -> BrowserSessionListResponse:
+            return v3_browser_list()
+
+    client = SimpleNamespace(sessions=Sessions(), browsers=Browsers())
+    result = await asyncio.wait_for(_run_v3(client, "find it", None), timeout=5)
+    assert result["status"] == "error"
 
 
 @pytest.mark.parametrize("reported", ["max_steps", "timeout", "error"])
@@ -983,7 +1008,7 @@ async def test_the_oss_worker_reports_how_its_run_ended(monkeypatch: pytest.Monk
             return SimpleNamespace(
                 status=reported,
                 is_done=lambda: False,
-                final_result=lambda: "partial",
+                final_result=lambda: None,  # browser-use answers only a completed run
                 error=None,
                 messages=[],
                 usage={},

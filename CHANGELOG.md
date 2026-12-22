@@ -10,6 +10,8 @@ All notable changes to Parallax are recorded here. The format follows
 
 - The browser-use harnesses grade a run that used up its steps without delivering (`max_steps`) as the agent's own result, instead of a harness error that was marked invalid and retried. The open-source harness also reports a run that used its whole time as a timeout, not a harness error (#266).
 
+- The Browser Use V3 cloud harness ends a session that reports `error` as a harness error, instead of polling it forever.
+
 ## [2.0.0.dev78] - 2026-12-18
 
 ### Fixed
