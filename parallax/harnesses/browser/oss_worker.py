@@ -48,7 +48,7 @@ async def run(request: dict[str, object]) -> None:
         emit(
             {
                 "event": "result",
-                "status": "done" if result.is_done() else "error",
+                "status": result.status,
                 "answer": result.final_result(),
                 "error": result.error,
                 "step_log": steps(result.messages),

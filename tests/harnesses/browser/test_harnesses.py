@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import io
+import sys
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID
@@ -23,6 +25,7 @@ from browser_use_sdk.v4 import (
     RunSummary,
     SessionCostResponse,
 )
+from parallax.harnesses.browser import oss_worker
 from parallax.harnesses.browser.harnesses import (
     BrowserHarnessBrowserUse1,
     BrowserHarnessCloud,
@@ -38,7 +41,7 @@ from parallax.harnesses.browser.harnesses import (
     _usage,
 )
 from parallax.harnesses.browser.toolchain import Toolchain
-from parallax.models import Capability, TurnInput, Usage
+from parallax.models import Capability, TurnInput, TurnStatus, Usage
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 RUN_ID = UUID("00000000-0000-0000-0000-000000000001")
@@ -943,6 +946,56 @@ async def test_an_outage_the_browser_reports_is_an_environment_interruption() ->
     output = await harness.turn(TurnInput(index=1, text="visit", new_session=True))
     assert output.error == "environment interruption: site unavailable: https://site.test/start"
     assert harness.trial_costs() == {"model": 0.0}
+
+
+@pytest.mark.parametrize(
+    ("reported", "status"),
+    [
+        ("completed", TurnStatus.COMPLETED),
+        ("max_steps", TurnStatus.COMPLETED),
+        ("error", TurnStatus.HARNESS_ERROR),
+        ("timeout", TurnStatus.TIMEOUT),
+    ],
+)
+async def test_an_agent_that_runs_out_of_steps_is_graded_and_a_harness_fault_is_not(
+    reported: str, status: TurnStatus
+) -> None:
+    harness = _browser_task_harness(lambda: {"status": reported, "answer": None})
+    output = await harness.turn(TurnInput(index=1, text="visit", new_session=True))
+    assert output.status is status
+
+
+@pytest.mark.parametrize("reported", ["max_steps", "timeout", "error"])
+async def test_the_oss_worker_reports_how_its_run_ended(monkeypatch: pytest.MonkeyPatch, reported: str) -> None:
+    class Browser:
+        cloud_cdp_url = live_url = id = "fake"
+
+        def __init__(self, **_kwargs: object) -> None: ...
+
+        async def start(self) -> None: ...
+
+        async def stop(self) -> None: ...
+
+    class Agent:
+        def __init__(self, **_kwargs: object) -> None: ...
+
+        async def run(self, **_kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(
+                status=reported,
+                is_done=lambda: False,
+                final_result=lambda: "partial",
+                error=None,
+                messages=[],
+                usage={},
+                cost_usd=None,
+            )
+
+    emitted: list[dict[str, object]] = []
+    monkeypatch.setitem(sys.modules, "browser_use", SimpleNamespace(Agent=Agent, Browser=Browser))
+    monkeypatch.setattr(oss_worker, "emit", emitted.append)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n"))
+    await oss_worker.run({"goal": "find it", "browser_minutes": 5, "proxy_country": None})
+    assert [e["status"] for e in emitted if e["event"] == "result"] == [reported]
 
 
 def test_v4_steps_are_the_finished_tool_calls_of_the_event_stream() -> None:

@@ -243,9 +243,12 @@ def _usage(raw: object, model: str | None) -> tuple[Usage, ...]:
 
 
 def _normalise_status(raw: object) -> TurnStatus:
+    """`max_steps` is the agent using up its steps without delivering: its own result, graded like any answer. A
+    harness fault is any other status, which is retried."""
     if str(raw) == "timeout":
         return TurnStatus.TIMEOUT
-    return TurnStatus.COMPLETED if str(raw) in {"done", "completed", "stopped"} else TurnStatus.HARNESS_ERROR
+    graded = {"done", "completed", "stopped", "max_steps"}
+    return TurnStatus.COMPLETED if str(raw) in graded else TurnStatus.HARNESS_ERROR
 
 
 def _interruption(raw: Mapping[str, Any]) -> str | None:
