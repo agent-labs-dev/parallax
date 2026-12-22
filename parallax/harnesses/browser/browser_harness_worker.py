@@ -260,6 +260,7 @@ class Relay:
 class Run:
     answer: str | None = None
     finished: bool = False
+    out_of_turns: bool = False
     error: str | None = None
     steps: list[dict[str, Any]] = field(default_factory=list)
 
@@ -382,7 +383,8 @@ def parse_claude(stdout: str) -> Run:
             case "result":
                 run.finished = event.get("subtype") == "success" and not event.get("is_error", False)
                 run.answer = event.get("result") if isinstance(event.get("result"), str) else None
-                if not run.finished:
+                run.out_of_turns = event.get("subtype") == "error_max_turns"
+                if not run.finished and not run.out_of_turns:
                     run.error = str(event.get("result") or event.get("subtype") or "claude-code failed")
             case _:
                 pass
@@ -463,11 +465,12 @@ async def _run(request: dict[str, Any], environ: dict[str, str], detach: Detach)
         parsed = parse(agent, stdout.decode(errors="replace"))
         usage, cost_lines = relay.report()
         done = process.returncode == 0 and parsed.finished
-        error = None if done else parsed.error or stderr.decode(errors="replace").strip() or "agent failed"
+        status = "max_steps" if parsed.out_of_turns else "done" if done else "error"
+        error = parsed.error or stderr.decode(errors="replace").strip() or "agent failed" if status == "error" else None
         emit(
             {
                 "event": "result",
-                "status": "done" if done else "error",
+                "status": status,
                 "answer": parsed.answer,
                 "error": error,
                 "step_log": parsed.steps,

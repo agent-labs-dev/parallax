@@ -487,6 +487,18 @@ async def test_a_host_that_ran_out_of_tokens_is_avoided_and_named() -> None:
     assert stopped.error is not None and "host LoopHost, reasoning tokens 32768" in stopped.error
 
 
+@pytest.mark.parametrize("reported", [True, False], ids=["reported", "unreported"])
+async def test_a_judge_call_keeps_the_cache_use_and_reasoning_the_host_reports(reported: bool) -> None:
+    reply = _fallback_reply(True)
+    if reported:
+        reply["usage"] = {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 80}}
+        reply["choices"][0]["message"]["reasoning"] = "The answer names the price."
+    result = await _fallback(lambda _: httpx.Response(200, json=reply), {"text": "x"})
+    (call,) = result.fallback_calls
+    expected = (80, "The answer names the price.") if reported else (None, None)
+    assert (call.cached_tokens, call.reasoning) == expected
+
+
 def test_a_stalled_host_leaves_the_pinned_hosts_while_another_remains() -> None:
     config = JudgeConfig(base_url="https://openrouter.ai/api/v1", api_key="test", providers=("A", "B"))
     assert config.routing(["A"])["provider"]["only"] == ["B"]

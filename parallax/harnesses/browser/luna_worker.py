@@ -25,7 +25,6 @@ import json
 import os
 import sys
 import threading
-import time
 from typing import Any
 
 MODEL = "openai/gpt-6-luna"
@@ -49,9 +48,8 @@ async def run(request: dict[str, object]) -> None:
             raise RuntimeError("a browser-use 1.x worker needs OPENROUTER_API_KEY for its model")
         # The host's limit for this turn, so a browser whose stop is missed stops itself (cloud.browser_minutes).
         browser = browser_type(cdp_url=request["cdp_url"], keep_alive=True)
-        started = time.monotonic()
         await browser.start()
-        emit({"event": "ready", "open_seconds": time.monotonic() - started})
+        emit({"event": "ready"})
         # The arm names the model and its effort; an effort of None sends none, so the model runs at its own default.
         effort = request.get("reasoning_effort")
         llm = chat_openai(

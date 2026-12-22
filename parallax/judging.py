@@ -195,6 +195,7 @@ class FallbackCall(Model):
     generation_id: str | None = None
     provider: str | None = None  # the upstream host that served the call, as the gateway reports it
     reasoning_tokens: int | None = None
+    cached_tokens: int | None = None  # input tokens the provider read from its prompt cache
     finish_reason: str | None = None  # why the reply ended; `length` is a stop at `FALLBACK_MAX_TOKENS`
     attempt: int
     input_tokens: int | None = None
@@ -204,6 +205,7 @@ class FallbackCall(Model):
     error: str | None = None
     prompt: str | None = None  # this attempt's messages as JSON: the evidence, and a refused reply with its correction
     reply: str | None = None  # the raw reply content, kept even when it was refused
+    reasoning: str | None = None  # the host's plaintext reasoning; quotes the evidence, as `prompt` does
 
 
 class FallbackError(MissingEvidence):
@@ -216,6 +218,7 @@ class _Message(BaseModel):
     model_config = ConfigDict(extra="ignore")
     content: str | None = None
     refusal: str | None = None
+    reasoning: str | None = None
 
 
 class _Choice(BaseModel):
@@ -229,10 +232,16 @@ class _CompletionDetails(BaseModel):
     reasoning_tokens: int | None = None
 
 
+class _PromptDetails(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    cached_tokens: int | None = None
+
+
 class _Usage(BaseModel):
     model_config = ConfigDict(extra="ignore")
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    prompt_tokens_details: _PromptDetails | None = None
     completion_tokens_details: _CompletionDetails | None = None
     cost: float | None = None
 
@@ -250,6 +259,10 @@ class _Completion(_UsageEnvelope):
 
 def _reasoning(usage: _Usage | None) -> int | None:
     return usage.completion_tokens_details.reasoning_tokens if usage and usage.completion_tokens_details else None
+
+
+def _cached(usage: _Usage | None) -> int | None:
+    return usage.prompt_tokens_details.cached_tokens if usage and usage.prompt_tokens_details else None
 
 
 def transcript(messages: Sequence[JsonObject]) -> str:
@@ -319,6 +332,7 @@ async def fallback(
         host: str | None = None
         finish: str | None = None
         reply_text: str | None = None
+        reasoning: str | None = None
         response: httpx.Response | None = None
         sent = transcript(messages)
         try:
@@ -350,6 +364,7 @@ async def fallback(
             if choice.finish_reason == "length" and host is not None:
                 stalled.append(host)
             reply_text = choice.message.content
+            reasoning = choice.message.reasoning
             if choice.message.content is None:
                 raise ValueError(
                     f"no reply: finish_reason {choice.finish_reason}, refusal {choice.message.refusal}, "
@@ -375,6 +390,7 @@ async def fallback(
                     generation_id=payload.id,
                     provider=host,
                     reasoning_tokens=_reasoning(usage),
+                    cached_tokens=_cached(usage),
                     finish_reason=finish,
                     attempt=attempt,
                     input_tokens=usage.prompt_tokens if usage else None,
@@ -383,6 +399,7 @@ async def fallback(
                     latency_ms=round((time.monotonic() - started) * 1000),
                     prompt=sent,
                     reply=reply_text,
+                    reasoning=reasoning,
                 )
             )
             return {
@@ -410,6 +427,7 @@ async def fallback(
                     generation_id=generation_id or (response.headers.get("x-generation-id") if response else None),
                     provider=host,
                     reasoning_tokens=_reasoning(usage),
+                    cached_tokens=0 if unbilled else _cached(usage),
                     finish_reason=finish,
                     attempt=attempt,
                     input_tokens=0 if unbilled else usage.prompt_tokens if usage else None,
@@ -419,6 +437,7 @@ async def fallback(
                     error=error,
                     prompt=sent,
                     reply=reply_text,
+                    reasoning=reasoning,
                 )
             )
             if unbilled or terminal:  # the same request is refused the same way again

@@ -28,6 +28,8 @@ from parallax.models import (
     Isolation,
     JsonObject,
     RunManifest,
+    Step,
+    StepKind,
     TaskRecord,
     Timing,
     Trial,
@@ -110,6 +112,9 @@ class Browsing:
 
     def trial_details(self) -> JsonObject:
         return {"lease_wait_ms": 120}
+
+    def trial_secrets(self) -> tuple[str, ...]:
+        return ()
 
     def trial_trace_links(self) -> list[str]:
         return ["https://langfuse.test/project/p/traces/agent-turn-1"]
@@ -230,6 +235,26 @@ async def test_a_world_less_trial_mounts_no_world_and_its_hooks_reach_the_row(
     # No judge is configured offline, so the policy abstains: unjudged, never a pass or a fail.
     assert row.verdict is Verdict.INVALID
     assert row.dir is not None and not (run_dir / row.dir / "world_evidence.json").exists()
+
+
+async def test_a_harness_held_credential_is_scrubbed_from_everything_the_trial_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    endpoint = "wss://browser.test/devtools?token=browser-control"
+
+    class Holding(Browsing):
+        def trial_details(self) -> JsonObject:
+            return {"error": f"connect failed: {endpoint}"}
+
+        def trial_secrets(self) -> tuple[str, ...]:
+            return (endpoint,)
+
+    step = Step(turn=1, kind=StepKind.TOOL_RESULT, name="shell", output=f"BU_CDP_WS={endpoint}", t_ms=0)
+    output = TurnOutput(status=TurnStatus.COMPLETED, answer=f"at {endpoint}", session_id=None, steps=(step,))
+    run_dir = await run_browsing(tmp_path, monkeypatch, Holding([output]))
+    written = {p.name: p.read_text() for p in run_dir.rglob("*") if p.is_file()}
+    assert {"results.jsonl", "trajectory.json", "result.json", "harness.log"} <= written.keys()
+    assert [name for name, text in written.items() if "browser-control" in text] == []
 
 
 @pytest.mark.parametrize("area", [Area.BROWSER, Area.RESEARCH])

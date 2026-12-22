@@ -977,6 +977,8 @@ class TurnOutput(Model):
     actual_model: str | None = None
     actual_models: tuple[str, ...] = ()
     error: str | None = None
+    # The output shows the CLI's non-zero exit is how it reports the agent's own ending, not a failure to run it.
+    exit_reports_ending: bool = False
     flags: SortedSet[TrialFlag] = frozenset()  # caveats the harness itself reports for this trial
     split: LatencySplit | None = None
     approvals: tuple[ApprovalAnswer, ...] = ()  # approval cards the product raised this turn, as answered
@@ -1140,6 +1142,8 @@ class TrialResult(Model):
     ttft_ms: int | None
     wall_ms: int | None  # the whole trial: setup, every turn, teardown and evidence collection
     agent_ms: int | None = None  # the agent's own time: its turns' latencies summed (None: no turn ran)
+    # The part of `wall_ms` spent grading (None: nothing was graded); browser open and close are in `timing_breakdown`.
+    grade_ms: int | None = Field(default=None, exclude_if=lambda v: v is None)
     latency_split: LatencySplit | None = None  # its turns' splits summed, when the harness reports them
     judge: tuple[str, ...]
     judge_same_family: bool | None

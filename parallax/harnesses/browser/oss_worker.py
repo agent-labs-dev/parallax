@@ -7,7 +7,6 @@ import contextlib
 import importlib
 import json
 import sys
-import time
 from typing import Any
 
 
@@ -23,7 +22,6 @@ async def run(request: dict[str, object]) -> None:
         browser = browser_type(
             keep_alive=True, cloud_timeout=request["browser_minutes"], cloud_proxy_country_code=request["proxy_country"]
         )
-        started = time.monotonic()
         await browser.start()
         emit(
             {
@@ -31,7 +29,6 @@ async def run(request: dict[str, object]) -> None:
                 "cdp_url": browser.cloud_cdp_url,
                 "browser_id": browser.id,
                 "live_url": browser.live_url,
-                "open_seconds": time.monotonic() - started,
             }
         )
         kwargs: dict[str, object] = {"task": request["goal"], "browser": browser}

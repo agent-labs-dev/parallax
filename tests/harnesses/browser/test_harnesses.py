@@ -601,7 +601,7 @@ class LunaRig:
 
         self.calls: list[tuple[str, object]] = []
         self.browser = SimpleNamespace(
-            cdp_url="wss://cdp.test", open_seconds=1.0, cost=(), browser_id="browser-1", live_url="https://live.test/1"
+            cdp_url="wss://cdp.test", cost=(), browser_id="browser-1", live_url="https://live.test/1"
         )
         rig = self
 
@@ -624,7 +624,7 @@ class LunaRig:
                 self.events = iter(
                     events
                     or [
-                        {"event": "ready", "open_seconds": 0.5},
+                        {"event": "ready"},
                         {"event": "result", "status": "completed", "answer": "ok", "url": "https://site.test/final"},
                         {"event": "stopped", "stopped": True},
                     ]
@@ -870,6 +870,30 @@ async def test_a_reattached_browser_does_not_restart_the_turns_agent_time() -> N
     assert out.latency_ms is not None and out.latency_ms >= 100
 
 
+async def test_a_turns_time_before_its_agent_starts_is_browser_open_not_agent_time() -> None:
+    import asyncio
+
+    from parallax.harnesses.browser.clock import AttemptClock
+    from parallax.harnesses.browser.harnesses import BrowserHarness
+    from parallax.models import Trial
+
+    class Harness(BrowserHarness):
+        info = BrowserHarnessOSS.info
+
+        async def execute(self, _: object) -> dict[str, object]:
+            await asyncio.sleep(0.1)  # a cloud run opening its browser
+            self._agent_started()
+            self._agent_finished()
+            return {"status": "done", "answer": "ok", "ready": True}
+
+    harness = Harness()
+    harness._trial = Trial.model_construct(model=None)
+    harness._clock = AttemptClock(bounded=False)
+    await harness.turn(TurnInput(index=1, text="find it", new_session=True))
+    timing = harness.trial_timing()
+    assert timing.breakdown["open"] >= 100 > timing.breakdown["agent"]
+
+
 async def test_agent_time_ends_when_the_agent_answers_not_after_cleanup() -> None:
     import asyncio
 
@@ -1040,7 +1064,11 @@ def test_v4_steps_are_the_finished_tool_calls_of_the_event_stream() -> None:
         {"type": "core.event", "data": {"part": {"type": "step-finish"}, "type": "step_finish"}},
         {"type": "llm.response", "data": {}},
     ]
-    steps = _run_result(SimpleNamespace(status="completed", output="Site"), events)["step_log"]
+    events = [{**event, "ts": f"2026-03-02T09:00:{at:02d}.500Z"} for at, event in enumerate(events)]
+    run = SimpleNamespace(status="completed", output="Site", created_at="2026-03-02T09:00:00Z")
+    run.model_dump = lambda mode: {"status": run.status, "output": run.output, "created_at": run.created_at}
+    steps = _run_result(run, events)["step_log"]
+    assert [step["t_ms"] for step in steps] == [3500, 4500]
     assert [(step["action"], step["ok"], step.get("quote")) for step in steps] == [
         ("javascript", True, "[state] Site | https://site.test/"),
         ("javascript", False, "TimeoutError"),
@@ -1200,9 +1228,7 @@ async def test_a_worker_that_fails_after_its_browser_opened_keeps_the_browser_co
     from parallax.harnesses.browser.clock import AttemptClock
     from parallax.models import Trial
 
-    browser = SimpleNamespace(
-        cdp_url="wss://cdp.test", open_seconds=1.0, cost=(), browser_id="browser-1", live_url="https://live.test/1"
-    )
+    browser = SimpleNamespace(cdp_url="wss://cdp.test", cost=(), browser_id="browser-1", live_url="https://live.test/1")
 
     @contextlib.asynccontextmanager
     async def paid_browser(http: object, *, screen: object, minutes: int, proxy_country: str | None = "us"):  # noqa: ANN202
@@ -1262,9 +1288,7 @@ async def test_a_site_down_in_the_runners_own_browser_is_an_interruption_before_
     from parallax.harnesses.browser.clock import AttemptClock
     from parallax.models import Trial
 
-    browser = SimpleNamespace(
-        cdp_url="wss://cdp.test", open_seconds=1.0, cost=(), browser_id="browser-1", live_url="https://live.test/1"
-    )
+    browser = SimpleNamespace(cdp_url="wss://cdp.test", cost=(), browser_id="browser-1", live_url="https://live.test/1")
 
     @contextlib.asynccontextmanager
     async def paid_browser(http: object, *, screen: object, minutes: int, proxy_country: str | None = "us"):  # noqa: ANN202
@@ -1309,9 +1333,7 @@ async def test_a_browser_harness_trial_costs_its_agent_model_as_well_as_its_brow
     from parallax.harnesses.browser.clock import AttemptClock
     from parallax.models import Trial
 
-    browser = SimpleNamespace(
-        cdp_url="wss://cdp.test", open_seconds=1.0, cost=(), browser_id="browser-1", live_url="https://live.test/1"
-    )
+    browser = SimpleNamespace(cdp_url="wss://cdp.test", cost=(), browser_id="browser-1", live_url="https://live.test/1")
 
     @contextlib.asynccontextmanager
     async def paid_browser(http: object, *, screen: object, minutes: int, proxy_country: str | None = "us"):  # noqa: ANN202
@@ -1516,10 +1538,8 @@ async def test_every_cloud_arm_records_its_browser_and_live_view(monkeypatch, tm
     await cloud_arm._observe_cloud_browser(client, "browser-v4", {"url": "https://site.test"})
     # A V3 run gives its link when the session is created, and that one is kept.
     await cloud_arm._observe_cloud_browser(client, "browser-v3", {"live_url": "https://live.test/v3"})
-    assert cloud_arm.trial_details()["browsers"] == [
-        {"browser_id": "browser-v4", "live_url": "https://live.test/v4"},
-        {"browser_id": "browser-v3", "live_url": "https://live.test/v3"},
-    ]
+    assert cloud_arm.trial_details()["browsers"] == [{"browser_id": "browser-v4"}, {"browser_id": "browser-v3"}]
+    assert set(cloud_arm.trial_secrets()) == {"https://live.test/v4", "https://live.test/v3"}
 
     # The open-source arm: its worker opens the browser and reports the link when it is ready.
     requests: list[dict[str, object]] = []
@@ -1527,7 +1547,11 @@ async def test_every_cloud_arm_records_its_browser_and_live_view(monkeypatch, tm
     class Worker:
         def __init__(self, command: object, *, env: object, cwd: Path) -> None:
             self.events = {
-                "ready": {"cdp_url": None, "browser_id": "browser-oss", "live_url": "https://live.test/oss"},
+                "ready": {
+                    "cdp_url": "wss://cdp.test/oss",
+                    "browser_id": "browser-oss",
+                    "live_url": "https://live.test/oss",
+                },
                 "result": {"status": "done", "answer": "ok"},
                 "stopped": {"stopped": True},
             }
@@ -1544,19 +1568,24 @@ async def test_every_cloud_arm_records_its_browser_and_live_view(monkeypatch, tm
         async def receive(self, event: str) -> dict[str, object]:
             return dict(self.events[event])
 
+    async def unread(*_: object, **__: object) -> None:
+        return None
+
     monkeypatch.setattr(harnesses, "JsonWorker", Worker)
+    monkeypatch.setattr(BrowserHarnessOSS, "observe", unread)
     oss = BrowserHarnessOSS()
     oss._trial = Trial.model_construct(model="bu-fast", home=Path("/home/agent"), env={})
     oss._clock = AttemptClock(bounded=False)
     await oss.turn(TurnInput(index=1, text="find it", new_session=True, deadline_s=600))
-    assert oss.trial_details()["browsers"] == [{"browser_id": "browser-oss", "live_url": "https://live.test/oss"}]
+    assert oss.trial_details()["browsers"] == [{"browser_id": "browser-oss"}]
+    assert set(oss.trial_secrets()) == {"https://live.test/oss", "wss://cdp.test/oss"}
     assert requests[0]["browser_minutes"] == 10
     await oss.stop()
 
     # browser-harness, agent-browser and browser-harness-claude-code: the browser Parallax opens for the worker.
     asked: list[int] = []
     browser = SimpleNamespace(
-        cdp_url="wss://cdp.test", open_seconds=1.0, cost=(), browser_id="browser-bh", live_url="https://live.test/bh"
+        cdp_url="wss://cdp.test", cost=(), browser_id="browser-bh", live_url="https://live.test/bh"
     )
 
     @contextlib.asynccontextmanager
@@ -1575,7 +1604,8 @@ async def test_every_cloud_arm_records_its_browser_and_live_view(monkeypatch, tm
     runner_arm._trial = Trial.model_construct(model="m", home=tmp_path, env={})
     runner_arm._clock = AttemptClock(bounded=False)
     await runner_arm.turn(TurnInput(index=1, text="find it", new_session=True, deadline_s=90))
-    assert runner_arm.trial_details()["browsers"] == [{"browser_id": "browser-bh", "live_url": "https://live.test/bh"}]
+    assert runner_arm.trial_details()["browsers"] == [{"browser_id": "browser-bh"}]
+    assert set(runner_arm.trial_secrets()) == {"https://live.test/bh", "wss://cdp.test"}
     assert asked == [2]
     await runner_arm.stop()
 
@@ -1620,7 +1650,7 @@ async def test_a_v4_run_cancelled_while_its_page_is_read_still_stops_its_browser
     with pytest.raises(asyncio.CancelledError):
         await harness.execute(TurnInput(index=1, text="find it", new_session=True))
     assert stopped == ["browser-1"]
-    assert harness.trial_details()["browsers"] == [{"browser_id": "browser-1", "live_url": None}]
+    assert harness.trial_details()["browsers"] == [{"browser_id": "browser-1"}]
 
 
 def test_an_unreported_request_count_keeps_the_usage_line_as_unknown() -> None:
