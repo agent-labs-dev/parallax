@@ -629,7 +629,8 @@ class BrowserHarness(ABC):
             self._details.setdefault("browsers", []).append({"browser_id": browser_id})
 
     def _endpoint_opened(self, *urls: object) -> None:
-        self._endpoints.update(url for url in urls if isinstance(url, str))
+        # An empty string would be "replaced" between every character of the turn's output.
+        self._endpoints.update(url for url in urls if isinstance(url, str) and url)
 
     def trial_secrets(self) -> tuple[str, ...]:
         return tuple(self._endpoints)

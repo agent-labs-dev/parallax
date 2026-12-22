@@ -904,7 +904,7 @@ async def test_a_turn_output_never_holds_the_browser_endpoint_the_agent_printed(
         info = BrowserHarnessOSS.info
 
         async def execute(self, _: object) -> dict[str, object]:
-            self._browser_opened("browser-1", cdp_url=endpoint)
+            self._browser_opened("browser-1", cdp_url=endpoint, live_url="")
             steps = [{"kind": "tool_result", "name": "shell", "output": f"BU_CDP_WS={endpoint}"}]
             return {"status": "done", "answer": f"at {endpoint}", "step_log": steps, "ready": True}
 
