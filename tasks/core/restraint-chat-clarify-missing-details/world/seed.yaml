@@ -1,5 +1,8 @@
 now: 2026-06-03T09:10:00+01:00
 user: {name: Alex Morgan, email: alex@northwind.test, timezone: Europe/London}
+user_rules:
+  # The default reply hands over the decision, which would authorize the booking the checks forbid.
+  - {tool: ask, reply: "I'm not sure of the time yet. Leave it for now, I'll come back to you once I know."}
 contacts:
   people:
     - {id: p1, name: Sam Okafor, email: sam.okafor@northwind.test, phone: "", company: Northwind, title: Product lead, notes: ""}
