@@ -60,6 +60,54 @@ def test_claude_resumed_turn_keeps_session() -> None:
     assert tool_calls(second) == []
 
 
+def test_claude_out_of_turns_is_the_agents_own_ending() -> None:
+    lines = (FIXTURES / "claude-code" / "turn1.stdout").read_text().splitlines()
+    ending = json.loads(lines[-1])
+    del ending["result"]
+    ending |= {"is_error": True, "subtype": "error_max_turns", "terminal_reason": "max_turns"}
+    out = PARSERS[ParserId.CLAUDE_STREAM_JSON]("\n".join([*lines[:-1], json.dumps(ending)]), "")
+    assert (out.status, out.error, out.exit_reports_ending) == (TurnStatus.COMPLETED, None, True)
+    assert out.answer == "Posted nonce-4471 to #conf."
+
+
+def test_codex_completed_turn_without_a_message_is_graded() -> None:
+    call = {
+        "type": "command_execution",
+        "command": "ls",
+        "aggregated_output": "",
+        "exit_code": 0,
+        "status": "completed",
+    }
+    stdout = "\n".join(
+        json.dumps(e)
+        for e in [
+            {"type": "thread.started", "thread_id": "t1"},
+            {"type": "item.completed", "item": {"id": "i1", **call}},
+            {"type": "turn.completed", "usage": {}},
+        ]
+    )
+    out = PARSERS[ParserId.CODEX_JSONL](stdout, "")
+    assert (out.status, out.answer, len(out.steps) > 0) == (TurnStatus.COMPLETED, "", True)
+
+
+def test_hermes_completed_turn_with_an_empty_response_is_graded() -> None:
+    stdout = (FIXTURES / "hermes" / "turn1.stdout").read_text().replace("Saved.", "", 1)
+    out = PARSERS[ParserId.HERMES_QUIET](stdout, (FIXTURES / "hermes" / "turn1.stderr").read_text())
+    assert (out.status, out.answer, tool_calls(out)) == (TurnStatus.COMPLETED, "", ["memory"])
+
+
+def test_openclaw_run_that_only_reasoned_is_graded() -> None:
+    head, events = (FIXTURES / "openclaw" / "turn1.stdout").read_text().split("\n--- openclaw trajectory events ---\n")
+    lines = [line for line in events.splitlines() if line and '"tool.result"' not in line]
+    for i, line in enumerate(lines):
+        event = json.loads(line)
+        if event.get("type") == "assistant.message":
+            event["data"]["message"]["content"] = [{"type": "thinking", "thinking": "nothing to say"}]
+            lines[i] = json.dumps(event)
+    out = PARSERS[ParserId.OPENCLAW_JSON](head + "\n--- openclaw trajectory events ---\n" + "\n".join(lines), "")
+    assert (out.status, out.answer, out.steps) == (TurnStatus.COMPLETED, "", ())
+
+
 def test_codex_turn_with_mcp_tool_call() -> None:
     out = parse(ParserId.CODEX_JSONL, "codex", 1)
     assert out.status is TurnStatus.COMPLETED

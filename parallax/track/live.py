@@ -299,6 +299,8 @@ class LiveFeed:
                             "provider": call.provider,
                             "finish_reason": call.finish_reason,
                             "reasoning_tokens": call.reasoning_tokens,
+                            "cached_tokens": call.cached_tokens,
+                            "reasoning": call.reasoning,
                             "generation_id": call.generation_id,
                             "latency_ms": call.latency_ms,
                             "error": call.error,

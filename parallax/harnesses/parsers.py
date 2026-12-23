@@ -179,8 +179,10 @@ def claude_stream_json(stdout: str, stderr: str) -> TurnOutput:
                 continue
     if final is None:
         return failed("claude: no result event on stdout", session_id=session_id, steps=tuple(steps))
+    # Running out of turns is how the agent's run ended, so it is graded on what it did; the CLI still exits non-zero.
+    out_of_turns = final.get("subtype") == "error_max_turns"
     error = None
-    if final.get("is_error") is True or final.get("subtype") != "success":
+    if not out_of_turns and (final.get("is_error") is True or final.get("subtype") != "success"):
         error = f"claude result {final.get('subtype')}: {opt_text(final.get('result')) or final.get('terminal_reason')}"
     ttft = final.get("ttft_ms")
     return TurnOutput(
@@ -192,6 +194,7 @@ def claude_stream_json(stdout: str, stderr: str) -> TurnOutput:
         ttft_ms=ttft if isinstance(ttft, int) and not isinstance(ttft, bool) else None,
         actual_model=actual_model,
         error=error,
+        exit_reports_ending=out_of_turns,
     )
 
 
@@ -254,8 +257,6 @@ def codex_jsonl(stdout: str, stderr: str) -> TurnOutput:
     error = failure
     if error is None and not completed:
         error = notices[-1] if notices else "codex: no turn.completed event"
-    if error is None and not answers:
-        error = "codex: turn produced no agent_message"
     return TurnOutput(
         status=TurnStatus.HARNESS_ERROR if error else TurnStatus.COMPLETED,
         answer=turn_answer(answers),
@@ -337,7 +338,7 @@ def openclaw_json(stdout: str, stderr: str) -> TurnOutput:
         return failed("openclaw: no trajectory export after the envelope (see stderr)", session_id=session_id)
     receipt = obj(agent.get("terminalReceipt"), "agentMeta.terminalReceipt")
     run_id = text(receipt.get("runId"), "terminalReceipt.runId")
-    steps, texts = openclaw_transcript(json_lines(events), run_id)
+    steps, texts, replied = openclaw_transcript(json_lines(events), run_id)
     effective = obj(receipt.get("effective"), "terminalReceipt.effective")
     # responseModel is what the provider says answered; the requested model only labels the usage row.
     actual = opt_text(effective.get("responseModel"))
@@ -346,9 +347,9 @@ def openclaw_json(stdout: str, stderr: str) -> TurnOutput:
     if meta.get("aborted") is True or meta.get("stopReason") == "error":
         shown = [opt_text(p.get("text")) for p in objs(env.get("payloads"), "payloads") if p.get("isError") is True]
         error = f"openclaw stopReason {meta.get('stopReason')}: {'; '.join(t for t in shown if t) or 'aborted'}"
-    elif not any(s.kind in (StepKind.MESSAGE, StepKind.TOOL_CALL) for s in steps):
-        # A finished run always records an assistant message; none under this run id means the export's
-        # layout or run stamping changed, and an empty COMPLETED turn would grade as the model's silence.
+    elif not replied:
+        # A finished run always records an assistant message, if only its reasoning; none under this run id means the
+        # export's layout or run stamping changed, and an empty COMPLETED turn would grade as the model's silence.
         error = f"openclaw: transcript has no assistant message for run {run_id}"
     return TurnOutput(
         status=TurnStatus.HARNESS_ERROR if error else TurnStatus.COMPLETED,
@@ -392,12 +393,15 @@ def openclaw_messages(events: Iterable[JsonObject]) -> list[tuple[JsonObject, st
     return out
 
 
-def openclaw_transcript(events: Iterable[JsonObject], run_id: str) -> tuple[list[Step], list[str]]:
+def openclaw_transcript(events: Iterable[JsonObject], run_id: str) -> tuple[list[Step], list[str], bool]:
+    """The run's steps and assistant texts, and whether it recorded any assistant message at all."""
     steps: list[Step] = []
     texts: list[str] = []
+    replied = False
     for message, run in openclaw_messages(events):
         if run != run_id:
             continue
+        replied = replied or message.get("role") != "toolResult"
         if message.get("role") == "toolResult":
             steps.append(
                 step(
@@ -429,7 +433,7 @@ def openclaw_transcript(events: Iterable[JsonObject], run_id: str) -> tuple[list
                     continue
                 case other:
                     raise ParseError(f"openclaw assistant content block of unknown type {other!r}")
-    return steps, texts
+    return steps, texts, replied
 
 
 def openclaw_usage(agent: JsonObject, model: str) -> tuple[Usage, ...]:
@@ -481,8 +485,6 @@ def hermes_quiet(stdout: str, stderr: str) -> TurnOutput:
         error = f"hermes: {errors[-1]}"
     elif session_id is None:
         error = "hermes: no session_id trailer on stderr, so the conversation cannot continue"
-    elif not answer:
-        error = "hermes: empty response"
     tools: tuple[Step, ...] = ()
     if session_id is not None and not marker:
         error = error or "hermes: no session export after the answer, so its tool steps are unknown"
@@ -539,6 +541,7 @@ def _hermes_tool_steps(export: str) -> Iterator[Step]:
 def plain_text(stdout: str, stderr: str) -> TurnOutput:
     """The whole stdout is the answer; no session, so such a harness cannot declare MULTI_TURN."""
     answer = stdout.strip()
+    # Plain text carries no record of the turn ending, so nothing tells a silent agent from a CLI that printed nothing.
     if not answer:
         return failed("plain_text: empty stdout")
     return TurnOutput(

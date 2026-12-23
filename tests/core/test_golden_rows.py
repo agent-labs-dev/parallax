@@ -29,7 +29,7 @@ from parallax.track.upload import Evidence, seal
 FIXTURES = Path(__file__).parent / "fixtures"
 GOLDEN = FIXTURES / "golden" / "rows.json"
 # Timings vary per run; a control reports Parallax's own version, and the key hashes it, so both move every release.
-VOLATILE = ("key", "boot_ms", "ttft_ms", "wall_ms", "agent_ms", "harness_version")
+VOLATILE = ("key", "boot_ms", "ttft_ms", "wall_ms", "agent_ms", "grade_ms", "harness_version")
 
 
 def _r1() -> dict[str, object]:

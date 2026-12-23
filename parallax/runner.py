@@ -119,7 +119,7 @@ from parallax.models import (
     WorldPatch,
     fingerprint,
 )
-from parallax.protocols import Harness, TrialCosts, TrialDetails, TrialTiming, TrialTraceLinks
+from parallax.protocols import Harness, TrialCosts, TrialDetails, TrialSecrets, TrialTiming, TrialTraceLinks
 from parallax.semantic import Graded, grade_checks, policy_identity, record_grade
 from parallax.task import (
     BINDING,
@@ -1087,6 +1087,7 @@ def result_row(
     reported: Transcript | None = None,
     judge_identity: str | None = None,
     judged_score: float | None = None,
+    grade_ms: int | None = None,
 ) -> TrialResult:
     """`reported`: the transcript whose harness-reported timing, cost components and details the row carries.
     `judged_score`: a published judge's own score, which replaces the checks' weighted fraction."""
@@ -1119,6 +1120,7 @@ def result_row(
             "cost_by_component": {k: v for k, v in components.items() if v is not None}, "details": reported.details if reported is not None else {},
             "trace_links": reported.trace_links if reported is not None else (),
             "judge_identity": judge_identity,
+            "grade_ms": grade_ms,
         }
     )  # fmt: skip
 
@@ -1456,6 +1458,8 @@ class TrialExecution:
                     self.t.costs = dict(harness.trial_costs())
                 if isinstance(harness, TrialTraceLinks):
                     self.t.trace_links = list(harness.trial_trace_links())
+                if isinstance(harness, TrialSecrets):
+                    self.secrets += harness.trial_secrets()
                 if isinstance(harness, TrialDetails):
                     self.t.details = {**harness.trial_details(), **self.recorded}
                 if isinstance(harness, RawLogged):
@@ -1913,10 +1917,12 @@ class TrialExecution:
         judged_under: str | None = None
         judged_score: float | None = None
         judge_cost: float | None = 0.0
+        grade_ms: int | None = None
         # A world-less task has no world evidence; its policy grades what the harness reported. An interrupted
         # trial measured no agent, so nothing is judged.
         gradable = ev is not None or self.task.seed is None
         if gradable and self.t.status is not TrajectoryStatus.BOOT_ERROR and not self.t.interrupted:
+            grading = time.monotonic()
             g = await grade_checks(
                 self.task,
                 ev,
@@ -1935,6 +1941,7 @@ class TrialExecution:
                 task_container=self.task_container,
                 runner_recorded=self.tau2_recorded,
             )
+            grade_ms = int((time.monotonic() - grading) * 1000)
             # Through the same secret scrubbing as the trial's own files: a judge's prompt carries the agent's answers
             # and trace, and a gateway error can echo a request.
             scrubbed = Graded.model_validate_json(redact(g.model_dump_json(), secret_values(self.secrets)))
@@ -1960,7 +1967,9 @@ class TrialExecution:
         if self.task.seed is not None:
             self.write(self.dir / BINDING, json.dumps({"persona": self.task.seed.user.email}))
         self.write_evidence(ev)
-        finished = self.finish(started, meter, checks, same_family, execution_valid, judged_under, judged_score)
+        finished = self.finish(
+            started, meter, checks, same_family, execution_valid, judged_under, judged_score, grade_ms=grade_ms
+        )
         # From the transcript, not the evidence: a world-less trial has no evidence but did answer. Only the turns
         # delivered, in order: the transcript holds a slot for every planned turn, and a trial can stop early.
         answers = tuple(
@@ -1977,6 +1986,8 @@ class TrialExecution:
         execution_valid: bool | None = None,
         judge_identity: str | None = None,
         judged_score: float | None = None,
+        *,
+        grade_ms: int | None = None,
     ) -> TrialResult:
         wall = int((time.monotonic() - started) * 1000)
         usage = meter.usage if meter is not None else tuple(self.t.usage)
@@ -1999,7 +2010,7 @@ class TrialExecution:
             timings=(self.t.boot_ms, self.t.ttft_ms, wall, self.t.agent_ms), judge=panel, same_family=same_family,
             web=trial_web_isolation(self.plan.harness.info, self.box_iso), rel_dir=self.plan.rel_dir,
             harness_flags=frozenset(self.t.flags), split=self.t.latency_split, metrics=self.t.metrics,
-            reported=self.t, judge_identity=judge_identity, judged_score=judged_score,
+            reported=self.t, judge_identity=judge_identity, judged_score=judged_score, grade_ms=grade_ms,
         )  # fmt: skip
         self.write_trajectory(row, usage, actual)
         # The row leaves the trial scrubbed of its own secrets too (a world token, a browser password), not only the

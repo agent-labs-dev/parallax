@@ -21,6 +21,7 @@ import tempfile
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -243,9 +244,12 @@ def _usage(raw: object, model: str | None) -> tuple[Usage, ...]:
 
 
 def _normalise_status(raw: object) -> TurnStatus:
+    """`max_steps` is the agent using up its steps without delivering: its own result, graded like any answer. A
+    harness fault is any other status, which is retried."""
     if str(raw) == "timeout":
         return TurnStatus.TIMEOUT
-    return TurnStatus.COMPLETED if str(raw) in {"done", "completed", "stopped"} else TurnStatus.HARNESS_ERROR
+    graded = {"done", "completed", "stopped", "max_steps"}
+    return TurnStatus.COMPLETED if str(raw) in graded else TurnStatus.HARNESS_ERROR
 
 
 def _interruption(raw: Mapping[str, Any]) -> str | None:
@@ -340,6 +344,7 @@ class BrowserHarness(ABC):
         self._pages: list[dict[str, Any]] = []
         self._open_tabs: list[dict[str, Any]] = []
         self._cost: dict[str, float | None] = {}
+        self._endpoints: set[str] = set()
         self._details: dict[str, Any] = {"observer": self.config.observer}
         self._start_url: str | None = None
         self._start_host: str | None = None
@@ -423,6 +428,10 @@ class BrowserHarness(ABC):
 
     def _scrub(self, value: object) -> Any:
         if isinstance(value, str):
+            # Here, not only in the runner's files: the judge is sent this turn's answer and steps as they are. Before
+            # the URL split below, which would cut an endpoint into pieces that no longer match.
+            for endpoint in sorted(self._endpoints, key=len, reverse=True):
+                value = value.replace(endpoint, "<secret>browser</secret>")
             # The task's own site address is not a place a credential is typed: a public demo credential that is also a
             # hostname word (username `practice` on practice.example.com) must not rewrite it. Every other part of a
             # URL, and all other text, is scrubbed.
@@ -612,20 +621,31 @@ class BrowserHarness(ABC):
             self.trial_notes.append(f"final page not singled out: {len(error.tabs)} tabs open, each kept as a page")
             return None
 
-    def _browser_opened(self, browser_id: object, live_url: object = None) -> None:
-        """Record a Browser Use cloud browser the trial ran on, with its live view link. Browser Use clears the link
-        once the browser stops, so it is read while the browser is open; a trial with several turns has one each."""
+    def _browser_opened(self, browser_id: object, live_url: object = None, cdp_url: object = None) -> None:
+        """Record a Browser Use cloud browser the trial ran on; a trial with several turns has one each. Its live view
+        link and CDP endpoint let their holder drive it, so they are only kept to be scrubbed from what is written."""
+        self._endpoint_opened(live_url, cdp_url)
         if isinstance(browser_id, str):
-            browser = {"browser_id": browser_id, "live_url": live_url if isinstance(live_url, str) else None}
-            self._details.setdefault("browsers", []).append(browser)
+            self._details.setdefault("browsers", []).append({"browser_id": browser_id})
 
-    def _agent_started(self, open_seconds: object = None) -> None:
+    def _endpoint_opened(self, *urls: object) -> None:
+        # An empty string would be "replaced" between every character of the turn's output.
+        self._endpoints.update(url for url in urls if isinstance(url, str) and url)
+
+    def trial_secrets(self) -> tuple[str, ...]:
+        return tuple(self._endpoints)
+
+    def _agent_started(self) -> None:
         """The agent is running and may spend: a worker reported ready, or a cloud task exists."""
         self._spending()
+        # Only the first: a cloud run reports `browser.reattached` after `browser.ready`, mid-turn.
         if not self._turn_ready:
-            # Only the first: a cloud run reports `browser.reattached` after `browser.ready`, mid-turn.
-            self._turn_agent_at, self._turn_ready = time.monotonic(), True
-        self._clock_started(open_seconds)
+            began, now = self._turn_agent_at, time.monotonic()
+            self._turn_agent_at, self._turn_ready = now, True
+            # Everything the turn did before its agent started is opening the browser.
+            if self._clock is not None and began is not None:
+                self._clock.session_opened(now - began)
+        self._clock_started()
 
     def _agent_finished(self) -> None:
         """The agent returned: what `execute` does after this (observing, stopping, settling) is not agent time."""
@@ -637,12 +657,9 @@ class BrowserHarness(ABC):
         self._agent_has_started = True
         self._turn_spending = True
 
-    def _clock_started(self, open_seconds: object = None) -> None:
-        if self._clock is None:
-            return
-        if isinstance(open_seconds, int | float):
-            self._clock.session_opened(float(open_seconds))
-        self._clock.ready()
+    def _clock_started(self) -> None:
+        if self._clock is not None:
+            self._clock.ready()
 
 
 def _known_costs(raw: object) -> dict[str, float | None]:
@@ -713,6 +730,7 @@ class BrowserHarnessCloud(BrowserHarness):
                 self._details.update(
                     {"max_cost_usd": self.config.max_cost_usd, "proxy_country": self.config.proxy_country}
                 )
+            self._endpoint_opened(result.get("live_url"))  # V3 reports it even for a run with no browser to read
             actual = result.get("actual_model")
             self._details["actual_model"] = actual
             if not isinstance(actual, str):
@@ -742,20 +760,22 @@ class BrowserHarnessCloud(BrowserHarness):
     async def _observe_cloud_browser(
         self, client: Any, browser_id: str, result: Mapping[str, Any]
     ) -> dict[str, Any] | None:
-        """The page the run's browser ended on. The run is over but its browser is still open, so its live view link
-        is read here too; a V3 run gives the link when its session is created, and that one is kept."""
+        """The page the run's browser ended on, read while that browser is still open."""
         url = result.get("url")
         try:
             view = await client.browsers.get(browser_id)
         except BaseException:
             self._browser_opened(browser_id, result.get("live_url"))
             raise
-        self._browser_opened(browser_id, result.get("live_url") or getattr(view, "live_url", None))
+        self._browser_opened(browser_id, result.get("live_url"))
         cdp = getattr(view, "cdp_url", None)
+        self._endpoint_opened(getattr(view, "live_url", None), cdp)
         if not isinstance(cdp, str):
             return {"url": url or "", "title": "", "text": "", "controls": []}
         async with httpx.AsyncClient() as http:
-            return await self.observe(await devtools_websocket(http, cdp), url=url)
+            websocket = await devtools_websocket(http, cdp)
+            self._endpoint_opened(websocket)
+            return await self.observe(websocket, url=url)
 
 
 async def _run_v4(
@@ -893,7 +913,7 @@ async def _run_v3(
             except Exception as error:
                 raise _failure("session status", error) from None
             state = _status_value(getattr(view, "status", view))
-            if state in {"completed", "idle", "failed", "stopped", "timed_out", "cancelled"}:
+            if state in {"completed", "idle", "failed", "stopped", "timed_out", "cancelled", "error"}:
                 if finished is not None:
                     finished()
                 result = _run_result(view, [])
@@ -939,7 +959,7 @@ def _run_result(view: object, events: list[dict[str, Any]]) -> dict[str, Any]:
         answer = raw.get("result")
     if answer is None:
         answer = raw.get("finalResult")
-    steps = _v4_steps(events)
+    steps = _v4_steps(events, raw.get("created_at") or raw.get("createdAt"))
     return {
         "status": "done"
         if status in {"completed", "idle"}
@@ -958,10 +978,10 @@ def _run_result(view: object, events: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _v4_steps(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _v4_steps(events: list[dict[str, Any]], run_started: object = None) -> list[dict[str, Any]]:
     """The run's tool calls, from its V4 events. A V4 run reports each finished call as a `core.event` whose `part` is
     a `tool` part with a final state; the `running` part that precedes it repeats its input, so only finished
-    parts count."""
+    parts count. A step's `t_ms` is when its event was stamped, from the run's creation."""
     steps: list[dict[str, Any]] = []
     for event in events:
         data = event.get("data")
@@ -982,6 +1002,9 @@ def _v4_steps(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if isinstance(output, str):
             step["output"] = output
             step["quote"] = output
+        if isinstance(run_started, str) and isinstance(stamped := event.get("ts"), str):
+            since = datetime.fromisoformat(stamped) - datetime.fromisoformat(run_started)
+            step["t_ms"] = int(since.total_seconds() * 1000)
         steps.append(step)
     return steps
 
@@ -1075,12 +1098,11 @@ class BrowserHarnessOSS(BrowserHarness):
             ready = await worker.receive("ready")
             if isinstance(ready.get("browser_id"), str):
                 opened(ready["browser_id"])
-            self._browser_opened(ready.get("browser_id"), ready.get("live_url"))
-            self._agent_started(ready.get("open_seconds"))
+            self._browser_opened(ready.get("browser_id"), ready.get("live_url"), ready.get("cdp_url"))
+            self._agent_started()
             result = await worker.receive("result")
             self._agent_finished()
             result["ready"] = True
-            result["open_seconds"] = ready.get("open_seconds")
             if isinstance(ready.get("cdp_url"), str):
                 result["final_page"] = await self.observe(ready["cdp_url"], url=result.get("url"))
             await worker.send({})
@@ -1154,7 +1176,6 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
         browser = None
         relay = Relay()
         result: dict[str, Any] = {}
-        began = time.monotonic()
         try:
             async with (
                 relay.serving() as relay_url,
@@ -1166,13 +1187,11 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
                     proxy_country=self.config.proxy_country,
                 ) as browser,
             ):
-                self._browser_opened(browser.browser_id, browser.live_url)
+                self._browser_opened(browser.browser_id, browser.live_url, browser.cdp_url)
                 if self._start_url is not None and (
                     outage := await browser_site_down(browser.cdp_url, self._start_url)
                 ):
                     raise Unavailable(outage)
-                # Opening the browser and loading the start page are setup, not agent time.
-                setup = time.monotonic() - began
                 left = self.seconds_left()
                 request = toolchain_request | {
                     "cdp_url": browser.cdp_url,
@@ -1185,8 +1204,8 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
                 )
                 async with worker:
                     await worker.send(request)
-                    ready = await worker.receive("ready")
-                    self._agent_started(setup + (ready.get("open_seconds") or 0.0))
+                    await worker.receive("ready")
+                    self._agent_started()
                     result = await worker.receive("result")
                     self._agent_finished()
                     await relay.settled()
@@ -1194,7 +1213,6 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
                     # Kept now, so a turn cancelled while the final page is read or the browser settles keeps it.
                     self._record_costs(result["cost_lines"])
                     result["ready"] = True
-                    result["open_seconds"] = browser.open_seconds
                     result["final_page"] = await self.observe(browser.cdp_url, url=result.get("url"))
                     await worker.send({})
                     stopped = await worker.receive("stopped")
@@ -1264,12 +1282,12 @@ class BrowserHarnessRunner(BrowserHarness):
                 ) as browser,
             ):
                 # The paid browser exists, so the attempt spends from here even if the worker never starts.
-                self._browser_opened(browser.browser_id, browser.live_url)
+                self._browser_opened(browser.browser_id, browser.live_url, browser.cdp_url)
                 if self._start_url is not None and (
                     outage := await browser_site_down(browser.cdp_url, self._start_url)
                 ):
                     raise Unavailable(outage)
-                self._agent_started(browser.open_seconds)
+                self._agent_started()
                 request = {
                     "goal": turn.text,
                     "model": self.trial.model,
@@ -1294,7 +1312,6 @@ class BrowserHarnessRunner(BrowserHarness):
                     result = await worker.receive("result")
                     self._agent_finished()
                     result["ready"] = True
-                    result["open_seconds"] = browser.open_seconds
                     result["final_page"] = await self.observe(browser.cdp_url, url=result.get("url"))
                     await worker.send({})
                     with contextlib.suppress(RuntimeError):
@@ -1354,11 +1371,11 @@ class CuaCodexHarness(BrowserHarness):
         async with worker:
             await worker.send(request)
             ready = await worker.receive("ready")
-            self._agent_started(ready.get("open_seconds"))
+            self._browser_opened(None, cdp_url=ready.get("cdp_url"))
+            self._agent_started()
             result = await worker.receive("result")
             self._agent_finished()
             result["ready"] = True
-            result["open_seconds"] = ready.get("open_seconds")
             if isinstance(ready.get("cdp_url"), str):
                 result["final_page"] = await self.observe(ready["cdp_url"], url=result.get("url"))
             await worker.send({})

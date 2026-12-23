@@ -6,6 +6,22 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The browser-use harnesses grade a run that used up its steps without delivering (`max_steps`) as the agent's own result, instead of a harness error that was marked invalid and retried. The open-source harness also reports a run that used its whole time as a timeout, not a harness error (#266).
+
+- The Browser Use V3 cloud harness ends a session that reports `error` as a harness error, instead of polling it forever.
+
+- An agent's own ending is graded instead of retried as a harness error on the other adapters too: Claude Code running out of turns, and a Codex, OpenClaw or Hermes turn that completed without an answer (#268).
+
+- A cloud browser's open time is recorded as browser open, not as agent time, in the V4 harness as in the others, and rows carry `grade_ms`, the part of `wall_ms` spent grading (#269).
+
+- Browser Use V4 steps carry `t_ms`, their time from the run's start (#270).
+
+- A browser's live view and CDP URLs are redacted from every file a trial writes and are no longer recorded in the row's `browsers` (#265).
+
+- Each LLM judge call records the input tokens read from the prompt cache and the host's plaintext reasoning (#271).
+
 ## [2.0.0.dev78] - 2026-12-18
 
 ### Fixed

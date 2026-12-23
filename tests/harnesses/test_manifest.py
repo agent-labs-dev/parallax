@@ -165,6 +165,22 @@ async def test_new_session_starts_fresh(box: HostBox, fake_spec: ManifestSpec) -
     assert fresh.session_id != first.session_id
 
 
+@pytest.mark.parametrize(
+    ("subtype", "status"), [("error_max_turns", TurnStatus.COMPLETED), ("success", TurnStatus.HARNESS_ERROR)]
+)
+async def test_a_non_zero_exit_is_a_harness_error_unless_it_reports_the_agents_own_ending(
+    box: HostBox, fake_spec: ManifestSpec, subtype: str, status: TurnStatus
+) -> None:
+    ending = json.dumps({"type": "result", "subtype": subtype, "session_id": "s1"})
+    script = f"import sys; print({ending!r}); sys.exit(1)"
+    spec = fake_spec.model_copy(
+        update={"parser": ParserId.CLAUDE_STREAM_JSON, "argv_first": (sys.executable, "-c", script)}
+    )
+    harness = ManifestHarness(spec)
+    await harness.start(make_trial(box), box)
+    assert (await harness.turn(TurnInput(index=1, text="one", new_session=False))).status is status
+
+
 async def test_tb2_exec_uses_manifest_env_allowlist(box: HostBox, fake_spec: ManifestSpec) -> None:
     spec = fake_spec.model_copy(
         update={
