@@ -95,6 +95,14 @@ class TrialDetails(Protocol):
 
 
 @runtime_checkable
+class TrialSecrets(Protocol):
+    """Credentials the harness came to hold during the trial, such as a browser's CDP endpoint: the runner scrubs them,
+    with the trial's own, from everything it writes."""
+
+    def trial_secrets(self) -> Sequence[str]: ...
+
+
+@runtime_checkable
 class TrialTraceLinks(Protocol):
     """Traces of the agent's own turns (URLs or trace ids), linked from the trial's trace (`TrialResult.trace_links`)."""
 

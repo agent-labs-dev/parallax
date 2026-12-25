@@ -223,6 +223,13 @@ async def test_the_cli_is_detached_once_even_when_the_trial_is_interrupted(tmp_p
     assert marks.read_text() == "x\n"
 
 
+def test_a_claude_run_out_of_turns_is_not_a_failed_cli() -> None:
+    ending = {"type": "result", "subtype": "error_max_turns", "is_error": True, "terminal_reason": "max_turns"}
+    said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "The price is $24."}]}}
+    run = parse_claude("\n".join([json.dumps(said), json.dumps(ending)]))
+    assert (run.out_of_turns, run.finished, run.error, run.answer) == (True, False, None, "The price is $24.")
+
+
 def test_a_screenshot_tool_result_becomes_its_text() -> None:
     """Claude Code returns a screenshot as a list of blocks; a step's output is text, so the run still parses."""
     call = {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "shot.png"}}

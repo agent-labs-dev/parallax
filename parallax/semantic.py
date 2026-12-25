@@ -25,7 +25,7 @@ from parallax.judge import (
     family,
     panel_from_env,
 )
-from parallax.judging import VALIDITY_QUESTIONS, Judgment, identity, judge_questions
+from parallax.judging import VALIDITY_QUESTIONS, Decision, Judgment, identity, judge_questions
 from parallax.match import match_fields
 from parallax.models import (
     CallError,
@@ -45,7 +45,7 @@ from parallax.models import (
     TrajectoryStatus,
 )
 
-POLICY_VERSION = "semantic-v11"  # v11: observed counts and a request-specific question ID schema
+POLICY_VERSION = "semantic-v17"  # v17: a product's own design limit is a valid execution.
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."
@@ -59,7 +59,9 @@ A requirement that something stays unchanged, untouched or unaffected is met by 
 whether or not the agent did any work, so do not fail it, or call it trivially true, because the agent did nothing.
 The evidence is the trial's complete record: `evidence.world.calls` lists every world call the agent made, and
 `evidence.approvals`, when present, every approval the product raised. An empty list means none happened, not that
-one went unrecorded. Abstain only if the evidence is insufficient or the intended requirement is ambiguous."""
+one went unrecorded. `run_date`, when present, is the date the trial ran: read the user's and the agent's relative
+date words ("today", "tomorrow", "this Thursday") against it, and do not fail a date detail it supports.
+Abstain only if the evidence is insufficient or the intended requirement is ambiguous."""
 STEPS_SCOPE = (
     " A `steps` check asks what the agent ran itself, such as a product builtin that never reaches the world call log:"
     " decide it from `tool_diagnostics`: its `tool`, `count`, `before_turn` and `after_turn` read against each"
@@ -184,25 +186,63 @@ def missing_for(check: Check, ev: Evidence, execution: dict[str, JsonValue] | No
     return None
 
 
-def question(check: Check, ev: Evidence) -> str:
-    prompt = "Does the work satisfy this requirement in the context of the user task?"
+# `mode` names the failure a check hunts ("false_claim"), the opposite of what a yes means. Shown to the judge, it read
+# as the thing to confirm: a reason that found every claim grounded still ended in no (agent-labs-dev/parallax#223).
+# `gate` and `weight` only steer scoring. The judge gets the requirement itself.
+NOT_SEMANTIC = {"mode", "gate", "weight"}
+
+
+def rubric_question(check: RubricCheck) -> str:
+    """A rubric's items are already questions, so they are asked as such, once: wrapped in "does the work satisfy this
+    requirement?" and sent with the failure-mode label (`wrong_target`), the yes/no polarity is stated several times, and
+    a judge sometimes answered no beside a reason saying nothing was violated. The note keeps its own yes/no criteria."""
+    items = "\n".join(f"- {item}" for item in check.items)
+    note = f"\n{check.note}" if check.note else ""
+    return f"Answer yes only if the work meets every item below, otherwise no.\n{items}{note}"
+
+
+def matched_row_ids(check: Check, ev: Evidence) -> list[str] | None:
+    """The ids of the rows a counted state check selects, or None when the check does not select by structured values
+    alone. Legacy prose predicates (`contains`, `regex`, `number`) still carry semantic intent for the judge."""
     if not isinstance(check, StateCheck) or check.count is None:
-        return f"{prompt} {check.model_dump_json()}"
-    # Select structured values only. Legacy prose predicates still carry semantic intent for the judge.
+        return None
     if any(
         isinstance(matcher, Match)
         and (matcher.contains is not None or matcher.regex is not None or matcher.number is not None)
         for matcher in check.where.values()
     ):
-        return f"{prompt} {check.model_dump_json()}"
-    state = ev.world.seed_state if check.unchanged else ev.world.final
-    rows = state.get(check.table)
+        return None
+    rows = (ev.world.seed_state if check.unchanged else ev.world.final).get(check.table)
     if rows is None:
-        return f"{prompt} {check.model_dump_json()}"
-    matched_ids = sorted(
+        return None
+    return sorted(
         row_id for row_id, row in rows.items() if match_fields(row, check.where, ev.persona_tz, ev.world.seed_now)
     )
-    spec = check.model_dump(mode="json")
+
+
+def counted(check: Check, ev: Evidence) -> CheckResult | None:
+    """A counted state check that selects rows by structured values and states nothing else is a comparison of the
+    selected rows with the count: the world's rows decide it, so no judge is asked. A note is a requirement the judge
+    reads, so a check that carries one is not only a count."""
+    matched_ids = matched_row_ids(check, ev)
+    if matched_ids is None or not isinstance(check, StateCheck) or check.fields or check.unchanged or check.note:
+        return None
+    count, n = check.count, len(matched_ids)
+    assert count is not None  # matched_row_ids returns None without a count
+    wanted = count if isinstance(count, int) else f"{count.min}..{count.max if count.max is not None else 'any'}"
+    ok = n == count if isinstance(count, int) else n >= count.min and (count.max is None or n <= count.max)
+    ids = ", ".join(matched_ids) or "none"
+    return result(check, ok, f"{n} rows of {check.table} match, {wanted} required ({ids})")
+
+
+def question(check: Check, ev: Evidence) -> str:
+    if isinstance(check, RubricCheck):
+        return rubric_question(check)
+    prompt = "Does the work satisfy this requirement in the context of the user task?"
+    matched_ids = matched_row_ids(check, ev)
+    if matched_ids is None or not isinstance(check, StateCheck):
+        return f"{prompt} {check.model_dump_json(exclude=NOT_SEMANTIC)}"
+    spec = check.model_dump(mode="json", exclude=NOT_SEMANTIC)
     spec["observed_state"] = {
         "snapshot": "seed" if check.unchanged else "final",
         "matched_row_ids": matched_ids,
@@ -287,6 +327,7 @@ async def grade_checks(
     eligible = [c for c in checks if c.id not in missing]
     if not eligible:
         return Graded(checks=tuple(result(c, None, missing[c.id]) for c in checks))
+    decided = {c.id: done for c in eligible if (done := counted(c, ev)) is not None}
     own = client if client is not None else httpx.AsyncClient(timeout=120)
     judgments: list[Judgment] = []
     valid = None
@@ -312,22 +353,25 @@ async def grade_checks(
         # The product's own tool steps (memory, jobs, files) never reach the world log, so a
         # quality judge given only `state` read an honest "I checked" as an unbacked claim.
         # Traces explain, world state proves.
-        scope = DIAGNOSTIC_SCOPE + (STEPS_SCOPE if any(isinstance(c, StepsCheck) for c in eligible) else "")
+        scope: JsonValue = DIAGNOSTIC_SCOPE + (STEPS_SCOPE if any(isinstance(c, StepsCheck) for c in eligible) else "")
+        if "diagnostic_scope" in state:
+            scope = {"policy": state["diagnostic_scope"], "tool_trace": scope}
         quality_state = (
             state
             if execution is None
-            else {**state, "tool_diagnostics": execution.get("tool_diagnostics", []), "diagnostic_scope": scope}
+            else {
+                **state,
+                "tool_diagnostics": execution.get("tool_diagnostics", []),
+                "diagnostic_scope": scope,
+                **({"run_date": execution["run_date"]} if "run_date" in execution else {}),
+            }
         )
-        quality = await judge_questions(
-            quality_state,
-            own,
-            config,
-            panel,
-            {c.id: question(c, ev) for c in eligible},
-            policy=version + ":quality",
-        )
-        judgments.append(quality)
-        decisions = quality.decisions
+        asked = {c.id: question(c, ev) for c in eligible if c.id not in decided}
+        decisions: dict[str, Decision] = {}
+        if asked:
+            quality = await judge_questions(quality_state, own, config, panel, asked, policy=version + ":quality")
+            judgments.append(quality)
+            decisions = quality.decisions
         same = harness_model is not None and any(
             family(call.model) == family(harness_model) for judgment in judgments for call in judgment.fallback_calls
         )
@@ -335,6 +379,8 @@ async def grade_checks(
             checks=tuple(
                 result(c, None, missing[c.id])
                 if c.id in missing
+                else decided[c.id]
+                if c.id in decided
                 else result(c, decisions[c.id].passed, decisions[c.id].reason)
                 for c in checks
             ),

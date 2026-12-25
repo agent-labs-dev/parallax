@@ -95,10 +95,10 @@ def summary(results: Sequence[TrialResult]) -> str:
 def cmd_run(a: argparse.Namespace) -> int:
     from parallax.models import RunManifest
     from parallax.provenance import check_caller_keys
-    from parallax.runner import INVALID_EXIT_SHARE, RunOptions, default_out, invalid_share, latest_results, run
+    from parallax.runner import INVALID_EXIT_SHARE, RESULTS, RunOptions, default_out, invalid_share, latest_results, run
     from parallax.track.projection import META_VALUE_MAX, check_meta
     from parallax.track.sink import connect
-    from parallax.track.upload import SEAL, seal
+    from parallax.track.upload import SEAL, seal, upload_finished
 
     # Resolved so resuming via a symlink keeps the real run id (and docker network name).
     out: Path = a.resume.resolve() if a.resume else a.out or default_out()
@@ -137,7 +137,17 @@ def cmd_run(a: argparse.Namespace) -> int:
         budget_usd=a.budget, reserve_usd=a.reserve, budget_journal=a.budget_journal, videos=a.videos,
         run_id=a.run_id,
     )  # fmt: skip
-    run_dir = run(tasks, harnesses, models, opts)
+    try:
+        run_dir = run(tasks, harnesses, models, opts)
+    except KeyboardInterrupt:
+        # A deadline or a cancelled job ends the run after its teardown: the trials that finished are evidence too.
+        # The run itself stays unsealed so `--resume` can finish it, and nothing here may replace the interrupt.
+        if (out / RESULTS).is_file() and (out / RESULTS).stat().st_size and (out / "manifest.json").is_file():
+            try:
+                upload_finished(out, dataset=a.dataset, note=a.note, meta=meta)
+            except Exception as exc:  # noqa: BLE001 - the interrupt is the outcome; this is a best-effort extra
+                print(f"parallax: the finished trials were not uploaded: {exc}", file=sys.stderr)
+        raise
     # Latest row per key: a transient-invalid trial's failed attempt is evidence, not a second trial.
     results = latest_results(run_dir / "results.jsonl")
     share = invalid_share(results)
@@ -285,7 +295,7 @@ def cmd_compare(a: argparse.Namespace) -> int:
         validity_conflict,
     )
     from parallax.track.rows import identity_conflicts
-    from parallax.track.sink import connect, find_runs, list_runs, load_tasks
+    from parallax.track.sink import connect, find_runs, list_runs, load_run, run_parts
 
     client, project_ = connect(write=False)
     listing = list_runs(client, a.dataset)
@@ -297,17 +307,24 @@ def cmd_compare(a: argparse.Namespace) -> int:
     where, named = baseline_args(a.baseline, runs)
     notes: list[str] = []
     results: list[RowComparison] = []
-    candidates = find_runs(runs, a.candidate or runs[0].metadata["run_id"])
-    for cand in candidates:
+    # A candidate named by one experiment still stands for every part of its run, as the baseline does.
+    by_row: dict[str, dict[str, RunRecord]] = {}
+    for hit in find_runs(runs, a.candidate or runs[0].metadata["run_id"]):
+        for part in run_parts(runs, hit):
+            by_row.setdefault(part.row, {})[part.id] = part
+    for part_ids in by_row.values():
+        parts = list(part_ids.values())
+        cand = max(parts, key=lambda r: r.started_at)
         row = cand.row.replace("|", "/")
         before = baseline_for(runs, cand, where, named=named)
         if before is None:
             notes.append(f"{row}: no baseline run to compare against")
             continue
-        if (invalid := validity_conflict(before, cand)) is not None:
+        before_parts = run_parts(runs, before)
+        if (invalid := validity_conflict(before_parts, parts)) is not None:
             notes.append(f"{row}: not compared: {invalid}")
             continue
-        before, cand = load_tasks(client, before), load_tasks(client, cand)
+        before, cand = load_run(client, before_parts), load_run(client, parts)
         conflicts = identity_conflicts(
             identity_of(before), identity_of(cand), config_is_treatment=a.allow_config_change
         )
@@ -327,7 +344,7 @@ def cmd_compare(a: argparse.Namespace) -> int:
     print("\n\n".join([*([render(results)] if results else []), "\n".join(notes)]))
     regressed = sum(c.direction is Direction.REGRESSED for c in results)
     # A gate that could not compare a row has not shown that row is free of regressions.
-    uncompared = len(candidates) - len(results)
+    uncompared = len(by_row) - len(results)
     if a.verdict_file is not None:
         counts = {"compared": len(results), "uncompared": uncompared, "regressed": regressed}
         try:

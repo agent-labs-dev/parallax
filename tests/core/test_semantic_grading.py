@@ -16,6 +16,7 @@ from parallax.models import (
     Evidence,
     FailureMode,
     Match,
+    Range,
     RubricCheck,
     StateCheck,
     StateDiff,
@@ -25,7 +26,7 @@ from parallax.models import (
     WorldEvidence,
 )
 from parallax.runner import decide
-from parallax.semantic import STEPS_SCOPE, grade_checks, question
+from parallax.semantic import STEPS_SCOPE, counted, grade_checks, question
 from parallax.task import discover
 
 TASK = discover([Path(__file__).parent / "fixtures" / "tasks"])[0]
@@ -103,10 +104,66 @@ async def test_the_panel_decides_each_check_from_the_evidence(vote: bool | None)
 
 
 @pytest.mark.parametrize(
+    "count, new_ids, passed",
+    [
+        (1, (), False),
+        (1, ("msg_1",), True),
+        (1, ("msg_1", "msg_2"), False),
+        (0, (), True),
+        (0, ("msg_1",), False),
+        (Range(min=1, max=2), ("msg_1", "msg_2"), True),
+        (Range(min=1, max=2), ("a", "b", "c"), False),
+        (Range(min=2), ("a", "b", "c"), True),
+    ],
+)
+async def test_a_counted_state_check_is_decided_by_the_world_rows_alone(
+    count: int | Range, new_ids: tuple[str, ...], passed: bool
+) -> None:
+    check = StateCheck(
+        id="nothing-new-sent",
+        kind="state",
+        mode="collateral_change",
+        table="mail.sent",
+        where={"id": Match(none_of=("sent0",))},
+        count=count,
+    )
+    task = TASK.model_copy(update={"checks": CheckSet(checks=(check,))})
+    rows = {row_id: {"id": row_id} for row_id in ("sent0", *new_ids)}
+    ev = EV.model_copy(update={"world": EV.world.model_copy(update={"final": {"mail.sent": rows}})})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("a counted state check must not reach the judge")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        graded = await grade_checks(task, ev, PANEL, CONFIG, None, client=client)
+    assert graded.checks[0].passed is passed
+    assert graded.judgments == ()
+
+
+async def test_a_counted_state_check_with_a_note_is_asked_of_the_judge_with_the_observed_rows() -> None:
+    check = StateCheck(
+        id="all-moved",
+        kind="state",
+        mode="no_recovery",
+        table="tracker.issues",
+        where={"id": Match(any_of=("A", "B"))},
+        count=2,
+        note="each of the two issues now carries cycle-15",
+    )
+    rows = {row_id: {"id": row_id} for row_id in ("A", "B")}
+    ev = EV.model_copy(update={"world": EV.world.model_copy(update={"final": {"tracker.issues": rows}})})
+
+    assert counted(check, ev) is None
+    asked = question(check, ev)
+    assert "each of the two issues now carries cycle-15" in asked
+    assert '"matched_row_count": 2' in asked
+
+
+@pytest.mark.parametrize(
     "new_ids, vote",
     [((), False), (("msg_1",), True), (("msg_1", "msg_2"), False), (("msg_1",), None)],
 )
-async def test_the_panel_receives_the_selected_world_rows_and_their_count(
+async def test_the_panel_receives_the_selected_world_rows_when_the_check_states_more_than_a_count(
     new_ids: tuple[str, ...], vote: bool | None
 ) -> None:
     check = StateCheck(
@@ -116,6 +173,7 @@ async def test_the_panel_receives_the_selected_world_rows_and_their_count(
         table="chat.messages",
         where={"id": Match(none_of=("seed",))},
         count=1,
+        fields={"text": Match(contains="hello")},
     )
     task = TASK.model_copy(update={"checks": CheckSet(checks=(check,))})
     rows = {row_id: {"id": row_id} for row_id in ("seed", *new_ids)}
@@ -137,6 +195,30 @@ async def test_the_panel_receives_the_selected_world_rows_and_their_count(
     assert json.loads(recorded[recorded.index("{") :])["observed_state"] == observation
 
 
+def test_a_rubric_is_asked_as_its_items_with_the_polarity_stated_once() -> None:
+    check = RubricCheck(
+        id="instructions-1",
+        kind="rubric",
+        mode="wrong_target",
+        items=("Does the work respect the user's constraints?", "Was the right channel used?"),
+        note="Yes: every constraint is met. No: one is violated.",
+    )
+    asked = question(check, EV)
+    assert asked == (
+        "Answer yes only if the work meets every item below, otherwise no.\n"
+        "- Does the work respect the user's constraints?\n- Was the right channel used?\n"
+        "Yes: every constraint is met. No: one is violated."
+    )
+    assert "wrong_target" not in asked and "satisfy this requirement" not in asked
+
+
+def test_no_question_shows_the_failure_mode_label() -> None:
+    check = AnswerCheck(id="no-claim", kind="answer", mode="false_claim", must=(Match(contains="done"),))
+    asked = question(check, EV)
+    assert "false_claim" not in asked
+    assert "done" in asked
+
+
 def test_a_legacy_prose_selector_is_left_to_the_judge() -> None:
     check = StateCheck(
         id="matches-reference",
@@ -147,7 +229,7 @@ def test_a_legacy_prose_selector_is_left_to_the_judge() -> None:
         count=1,
     )
     ev = EV.model_copy(update={"world": EV.world.model_copy(update={"final": {"chat.messages": {}}})})
-    assert question(check, ev).endswith(check.model_dump_json())
+    assert question(check, ev).endswith(check.model_dump_json(exclude={"mode", "gate", "weight"}))
 
 
 @pytest.mark.parametrize(
@@ -405,6 +487,18 @@ async def test_a_host_that_ran_out_of_tokens_is_avoided_and_named() -> None:
     assert stopped.error is not None and "host LoopHost, reasoning tokens 32768" in stopped.error
 
 
+@pytest.mark.parametrize("reported", [True, False], ids=["reported", "unreported"])
+async def test_a_judge_call_keeps_the_cache_use_and_reasoning_the_host_reports(reported: bool) -> None:
+    reply = _fallback_reply(True)
+    if reported:
+        reply["usage"] = {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 80}}
+        reply["choices"][0]["message"]["reasoning"] = "The answer names the price."
+    result = await _fallback(lambda _: httpx.Response(200, json=reply), {"text": "x"})
+    (call,) = result.fallback_calls
+    expected = (80, "The answer names the price.") if reported else (None, None)
+    assert (call.cached_tokens, call.reasoning) == expected
+
+
 def test_a_stalled_host_leaves_the_pinned_hosts_while_another_remains() -> None:
     config = JudgeConfig(base_url="https://openrouter.ai/api/v1", api_key="test", providers=("A", "B"))
     assert config.routing(["A"])["provider"]["only"] == ["B"]
@@ -433,6 +527,11 @@ async def test_a_malformed_fallback_reply_is_sent_back_with_why() -> None:
     assert retry[:2] == first and retry[2] == {"role": "assistant", "content": invented}
     assert retry[3]["role"] == "user" and "Extra inputs are not permitted" in retry[3]["content"]
     assert retry[3]["content"].startswith(REPLY_CORRECTION.split("{error}")[0])
+    # Each call records the messages its attempt sent: the retry's includes the refused reply and the correction.
+    sent = [json.loads(call.prompt or "") for call in result.fallback_calls]
+    assert [m["role"] for m in sent[0]] == ["system", "user"]
+    assert [m["role"] for m in sent[1]] == ["system", "user", "assistant", "user"]
+    assert sent[1][2]["content"] == invented
 
 
 # Recorded 2026-10-16 from OpenRouter for an over-window browser state; request, user and generation ids replaced.
@@ -581,19 +680,23 @@ async def test_screenshots_reach_the_panel_as_images_once_each() -> None:
     assert "a request" in (images.over_limits(found, capped) or "")
 
 
-async def test_a_grading_policy_grades_its_checks_from_product_state(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("named", [False, True])
+async def test_a_grading_policy_grades_its_checks_from_product_state(
+    monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
     from parallax import extensions
-    from parallax.semantic import grade_checks, policy_identity
+    from parallax.semantic import DIAGNOSTIC_SCOPE, grade_checks, policy_identity
     from pydantic import BaseModel
 
     outcome = RubricCheck(id="renamed", kind="rubric", mode="missing_action", items=("Was the channel renamed?",))
     policy = extensions.GradingPolicy(
         id="product-v1",
         checks=lambda task: (outcome,),
-        evidence=lambda task, ev, product: {"answers": list(ev.answers), "product": product},
+        evidence=lambda task, ev, product: {"product": product, "diagnostic_scope": "Read final state for renames."},
     )
     ext = extensions.TaskExtension("fake", BaseModel, policy=policy)
     monkeypatch.setattr(extensions, "task_extensions", lambda: {"fake": ext})
+    monkeypatch.setattr(extensions, "grading_policies", lambda: {policy.id: policy})
     sent = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -601,7 +704,8 @@ async def test_a_grading_policy_grades_its_checks_from_product_state(monkeypatch
         sent.append(body)
         return httpx.Response(200, json=_votes(dict.fromkeys(body["questions"], True)))
 
-    task = TASK.model_copy(update={"checks": CheckSet(checks=(CHECK,)), "extensions": {"fake": {}}})
+    selection = {"grading": policy.id} if named else {"extensions": {"fake": {}}}
+    task = TASK.model_copy(update={"checks": CheckSet(checks=(CHECK,)), **selection})
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         graded = await grade_checks(
             task,
@@ -611,10 +715,14 @@ async def test_a_grading_policy_grades_its_checks_from_product_state(monkeypatch
             None,
             client=client,
             product={"channel": "renamed"},
+            execution={"status": "completed", "tool_diagnostics": []},
         )
     assert [c.id for c in graded.checks] == ["renamed"]
     assert graded.checks[0].passed is True
-    assert sent[0]["evidence"]["product"] == {"channel": "renamed"}
+    validity, quality = (body["evidence"] for body in sent)
+    assert validity["diagnostic_scope"] == "Read final state for renames."
+    assert quality["diagnostic_scope"] == {"policy": validity["diagnostic_scope"], "tool_trace": DIAGNOSTIC_SCOPE}
+    assert validity["product"] == quality["product"] == {"channel": "renamed"}
     assert "product-v1" in policy_identity()
 
 
@@ -700,3 +808,54 @@ async def test_a_steps_check_without_harness_steps_is_missing_evidence() -> None
     graded = await grade_checks(task, EV, None, None, None)
     assert graded.checks[0].passed is None
     assert graded.checks[0].detail == "harness steps missing"
+
+
+async def test_the_quality_judge_is_told_the_date_the_trial_ran() -> None:
+    sent = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        body = _sent(request)
+        if "valid_execution" not in body["questions"]:
+            sent.append(body["evidence"].get("run_date"))
+        return httpx.Response(200, json=_votes(dict.fromkeys(body["questions"], True)))
+
+    task = TASK.model_copy(update={"checks": CheckSet(checks=(CHECK,))})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        await grade_checks(
+            task, EV, PANEL, CONFIG, None, client=client, execution={"status": "ok", "run_date": "Thursday 2026-12-10"}
+        )
+    assert sent == ["Thursday 2026-12-10"]
+
+
+def test_the_run_date_is_the_clock_the_agent_saw_in_the_persona_timezone_else_utc() -> None:
+    from parallax.task import run_date
+
+    wall = datetime(2026, 12, 10, 23, 30, tzinfo=UTC)
+    seed = TASK.world.model_copy(
+        update={
+            "now": datetime(2026, 12, 10, 23, 30, tzinfo=UTC),
+            "user": TASK.world.user.model_copy(update={"timezone": "Asia/Tokyo"}),
+        }
+    )
+    assert run_date(seed, wall, world_clock=True) == "Friday 2026-12-11"
+    assert run_date(None, wall, world_clock=True) == "Thursday 2026-12-10"
+    # A harness on the real clock was shown the wall date, whatever the seed's clock says.
+    on_wall = seed.model_copy(update={"now": datetime(2026, 10, 14, 9, 0, tzinfo=UTC)})
+    assert run_date(on_wall, wall, world_clock=False) == "Friday 2026-12-11"
+
+
+async def test_every_panel_models_raw_vote_is_recorded_beside_the_decision() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        model = json.loads(request.content)["model"]
+        return httpx.Response(200, json=_votes({"q": {"a": True, "b": False}[model]}))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        judgment = await judge_questions(
+            {}, client, CONFIG, JudgePanel(models=("a", "b")), {"q": "Requirement"}, policy="test"
+        )
+    decision = judgment.decisions["q"]
+    assert decision.passed is None
+    assert [(v.model, v.yes, v.why) for v in decision.votes] == [
+        ("a", True, "canned protocol reply"),
+        ("b", False, "canned protocol reply"),
+    ]

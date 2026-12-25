@@ -50,7 +50,7 @@ from parallax.box import (
     trusted_verify,
     web_isolation_for,
 )
-from parallax.egress import NO_PROXY
+from parallax.egress import proxy_env, scoped_proxy
 from parallax.harnesses.base import (
     RAW_OUTPUT_CHARS,
     HarnessError,
@@ -63,7 +63,6 @@ from parallax.harnesses.base import (
 from parallax.harnesses.manifest import wire_model_name
 from parallax.harnesses.parsers import turn_answer
 from parallax.judge import JudgeConfig, JudgePanel, config_from_env, panel_from_env
-from parallax.judging import FallbackCall
 from parallax.meter import (
     DEFAULT_UPSTREAM,
     BudgetRefused,
@@ -81,7 +80,6 @@ from parallax.models import (
     ENVIRONMENT_INTERRUPTION,
     ApprovalAnswer,
     ApprovalDecision,
-    Area,
     Capability,
     CheckResult,
     CommandCheck,
@@ -121,9 +119,10 @@ from parallax.models import (
     WorldPatch,
     fingerprint,
 )
-from parallax.protocols import Harness, TrialCosts, TrialDetails, TrialTiming, TrialTraceLinks
-from parallax.semantic import grade_checks, policy_identity, record_grade
+from parallax.protocols import Harness, TrialCosts, TrialDetails, TrialSecrets, TrialTiming, TrialTraceLinks
+from parallax.semantic import Graded, grade_checks, policy_identity, record_grade
 from parallax.task import (
+    BINDING,
     DATE_PLACEHOLDER,
     LITE,
     fill_dates,
@@ -132,6 +131,7 @@ from parallax.task import (
     mounted_services,
     rebind_persona,
     rebind_value,
+    run_date,
 )
 
 if TYPE_CHECKING:
@@ -188,6 +188,7 @@ _SECRET_PATTERNS = (
 _MIN_SECRET_LEN = 8  # shorter env values ("1", "yes") would redact ordinary words
 _UNSAFE_PATH = re.compile(r"[^A-Za-z0-9._-]+")
 _DATE_SUFFIX = re.compile(r"-(?:\d{8}|\d{4}-\d{2}-\d{2})$")
+_JSON_LAYERS = 3
 REDACTED = "[REDACTED]"
 
 
@@ -363,7 +364,12 @@ def secret_values(extra: Sequence[str] = ()) -> tuple[str, ...]:
 
 def redact(text: str, secrets_: Sequence[str] = ()) -> str:
     for value in secrets_:
-        text = text.replace(value, REDACTED)
+        # A secret holding a quote, backslash or newline is escaped once per JSON layer it sits in, and a judge's prompt
+        # is evidence JSON inside messages JSON inside the grade's own.
+        form = value
+        for _ in range(_JSON_LAYERS + 1):
+            text = text.replace(form, REDACTED)
+            form = json.dumps(form, ensure_ascii=False)[1:-1]
     for pattern in _SECRET_PATTERNS:
         text = pattern.sub(REDACTED, text)
     return text
@@ -538,7 +544,8 @@ class Services:
     public_url: str | None
     need_meter: bool
     run_id: str
-    egress_hosts: tuple[str, ...] = ()
+    egress_hosts: tuple[str, ...] = ()  # what every box's proxy reaches: the model endpoints
+    harness_egress: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # harness: its own egress_hosts
     world_port: int | None = None
     world_admin: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     meter_admin: str = field(default_factory=lambda: secrets.token_urlsafe(32))
@@ -546,16 +553,23 @@ class Services:
     world_internal: str = ""  # MCP URL as a docker box sees it
     meter_local: str | None = None
     meter_internal: str | None = None
-    egress_internal: str | None = None  # the docker sidecar's proxy to the model endpoints
+    egress_internal: str = ""  # the docker sidecar's proxy to the model endpoints, as a docker box sees it
     network: str | None = None
     _server: WorldServer | None = None
     _sidecar: Sidecar | None = None
+    _egress_credentials: dict[str, str] = field(default_factory=dict)  # harness: its proxy credential
     _embedded: list[_Embedded] = field(default_factory=list)
 
     async def start(self) -> None:
         match self.isolation:
             case Isolation.DOCKER:
-                self._sidecar = Sidecar(self.world_admin, self.meter_admin, self.egress_hosts)
+                self._egress_credentials = {
+                    harness: secrets.token_urlsafe(24) for harness, hosts in self.harness_egress.items() if hosts
+                }
+                self._sidecar = Sidecar(
+                    self.world_admin, self.meter_admin, self.egress_hosts,
+                    {self._egress_credentials[harness]: self.harness_egress[harness] for harness in self._egress_credentials},
+                )  # fmt: skip
                 urls = await self._sidecar.up(self.run_id)
                 self.network = self._sidecar.network
                 self.world_local = urls.world_host.removesuffix("/mcp")
@@ -635,18 +649,12 @@ class Services:
             case _:
                 assert_never(box_isolation)
 
-    def egress_env(self, task: Task, box_isolation: Isolation) -> dict[str, str]:
-        """A harness-launched desktop task's harness calls its model provider itself, so a docker box gets the
-        sidecar's allowlisting proxy to the model endpoints, the only way out of its internal network."""
-        desktop = task.meta.desktop
-        if desktop is None or desktop.launch_by != "harness" or box_isolation is not Isolation.DOCKER:
-            return {}
-        if self.egress_internal is None:
-            raise BoxError("a harness-launched desktop task needs the sidecar's egress proxy, which this run lacks")
-        return {
-            "HTTPS_PROXY": self.egress_internal, "https_proxy": self.egress_internal,
-            "NO_PROXY": NO_PROXY, "no_proxy": NO_PROXY,
-        }  # fmt: skip
+    def egress_proxy(self, harness: str) -> str:
+        """The sidecar's proxy as `harness`'s containers use it: the model endpoints, plus, under that harness's own
+        credential, its declared `egress_hosts`, never another harness's. Only a docker isolation run's containers
+        ask for it, and that run has started the sidecar."""
+        credential = self._egress_credentials.get(harness)
+        return self.egress_internal if credential is None else scoped_proxy(self.egress_internal, credential)
 
     def meter_for_box(self, box_isolation: Isolation) -> str:
         url = self.meter_internal if box_isolation is Isolation.DOCKER else self.meter_local
@@ -714,7 +722,9 @@ async def services(
     run_id: str,
     world_port: int | None = None,
     egress_hosts: Sequence[str] = (),
+    harness_egress: Mapping[str, Sequence[str]] | None = None,
 ) -> AsyncGenerator[Services]:
+    """`run_id` names the run's sidecar and network: unique per run, so two runs never tear down each other's."""
     svc = Services(
         isolation=isolation,
         public_url=public_url,
@@ -722,6 +732,7 @@ async def services(
         run_id=run_id,
         world_port=world_port,
         egress_hosts=tuple(egress_hosts),
+        harness_egress={harness: tuple(hosts) for harness, hosts in (harness_egress or {}).items()},
     )
     try:
         await svc.start()
@@ -881,6 +892,22 @@ def trial_web_isolation(info: HarnessInfo, isolation: Isolation) -> WebIsolation
     return web
 
 
+# Only a docker box confines the agent itself. A host agent has the machine's network, and a remote product's agent
+# runs in its own cloud with its server-side web tools, so confining its device box would not make the trial no-network.
+NO_NETWORK_NA = "network = no-network needs the agent in a docker box (docker isolation)"
+
+
+def box_egress(task: Task, box_isolation: Isolation) -> bool:
+    """Whether the trial's box gets the sidecar's proxy. A docker box sits on the run's internal network, which reaches
+    only the sidecar (the world, the meter and this proxy). A no-network task's box gets the proxy, so its agent reaches
+    exactly the model endpoints and its harness's own `egress_hosts`; so does a harness-launched desktop task's box,
+    whose harness calls its model provider itself. Any other box keeps what its isolation gives it."""
+    if box_isolation is not Isolation.DOCKER:
+        return False
+    desktop = task.meta.desktop
+    return task.network == "no-network" or (desktop is not None and desktop.launch_by == "harness")
+
+
 TAU2_DOCKER_BOX = (
     "a docker box cannot reach the tau2 tool server the runner serves on loopback; run with --isolation host"
 )
@@ -972,6 +999,13 @@ class Session:
         if missing:
             na = f"requires {', '.join(sorted(c.value for c in missing))}"
             return TrialRun(self.unrun(plan, na=na), None)
+        # A control replays evidence on the host and runs no agent, so there is no agent to confine.
+        if (
+            task.network == "no-network"
+            and hp.info.kind is not HarnessKind.CONTROL
+            and harness_isolation(hp.info, self.svc.isolation) is not Isolation.DOCKER
+        ):
+            return TrialRun(self.unrun(plan, na=NO_NETWORK_NA), None)
         missing_secrets = missing_task_secret_env(task)
         if missing_secrets:
             alias, env_name = missing_secrets[0]
@@ -1053,6 +1087,7 @@ def result_row(
     reported: Transcript | None = None,
     judge_identity: str | None = None,
     judged_score: float | None = None,
+    grade_ms: int | None = None,
 ) -> TrialResult:
     """`reported`: the transcript whose harness-reported timing, cost components and details the row carries.
     `judged_score`: a published judge's own score, which replaces the checks' weighted fraction."""
@@ -1085,6 +1120,7 @@ def result_row(
             "cost_by_component": {k: v for k, v in components.items() if v is not None}, "details": reported.details if reported is not None else {},
             "trace_links": reported.trace_links if reported is not None else (),
             "judge_identity": judge_identity,
+            "grade_ms": grade_ms,
         }
     )  # fmt: skip
 
@@ -1105,15 +1141,30 @@ class TrialExecution:
         self.dir = trial_dir
         n_turns = len(self.task.turns) + len(self.task.meta.fires)
         self.t = Transcript(answers=[""] * n_turns)
-        # Browser judges need the same reference date as the run even when the task uses natural language.
-        # Placeholder expansion remains limited to explicit date placeholders, while world tasks keep their
-        # existing clock semantics.
+        # Every judge reads relative date words against `run_date`. `today`, the UTC date that prompt date
+        # placeholders expand to, is recorded only for a task that has them.
+        now = datetime.now(UTC)
+        self.run_date = run_date(
+            self.task.seed,
+            now,
+            world_clock=Capability.WORLD_CLOCK in trial_capabilities(plan.harness.info, session.svc.isolation)
+            and not extensions.product_clock(self.task),
+        )
         self.today = (
-            datetime.now(UTC).date().isoformat()
-            if self.task.meta.area is Area.BROWSER or any(DATE_PLACEHOLDER.search(t.text) for t in self.task.turns)
+            now.date().isoformat()
+            if any(
+                DATE_PLACEHOLDER.search(text) for text in (self.task.meta.summary, *(t.text for t in self.task.turns))
+            )
             else None
         )
-        self.t.details = {"today": self.today} if self.today is not None else {}
+        # What every trial row records of its own run beside the harness's details: the dates its judges read, and
+        # the network policy a task declared.
+        self.recorded: dict[str, JsonValue] = {
+            "run_date": self.run_date,
+            **({"today": self.today} if self.today else {}),
+            **({"network": self.task.network} if self.task.network != "public" else {}),
+        }
+        self.t.details = dict(self.recorded)
         self.secrets: list[str] = [
             os.environ[env_name] for env_name in self.task.secrets.values() if os.environ.get(env_name)
         ]
@@ -1206,17 +1257,19 @@ class TrialExecution:
                 try:
                     from parallax.harbor_tasks import task_network_mode
 
+                    proxy = None
                     if task_network_mode(self.task.data) == "no-network":
                         self.task_network = await self.s.svc.trial_network(self.trial_id())
+                        proxy = self.egress_proxy()
                     await start_task_container(
                         self.task.data,
                         name=self.task_container,
                         trial_id=self.trial_id(),
                         run_id=self.s.run_id,
                         network=self.task_network or self.s.svc.network,
-                        egress_proxy=self.s.svc.egress_internal,
+                        egress_proxy=proxy,
                     )
-                except (HarborTaskError, OSError) as exc:
+                except (HarborTaskError, BoxError, OSError) as exc:
                     # The same cleanup as every other early return: stop the unstarted
                     # harness and close the box; the finally removes the container.
                     self.t.status, self.t.error = TrajectoryStatus.BOOT_ERROR, f"task container: {exc}"
@@ -1405,11 +1458,10 @@ class TrialExecution:
                     self.t.costs = dict(harness.trial_costs())
                 if isinstance(harness, TrialTraceLinks):
                     self.t.trace_links = list(harness.trial_trace_links())
+                if isinstance(harness, TrialSecrets):
+                    self.secrets += harness.trial_secrets()
                 if isinstance(harness, TrialDetails):
-                    self.t.details = {
-                        **harness.trial_details(),
-                        **({"today": self.today} if self.today is not None else {}),
-                    }
+                    self.t.details = {**harness.trial_details(), **self.recorded}
                 if isinstance(harness, RawLogged):
                     self.raw_output = harness.output_tail.text()
 
@@ -1417,12 +1469,20 @@ class TrialExecution:
     def boot_failed(exc: BaseException) -> tuple[TrajectoryStatus, str]:
         return TrajectoryStatus.BOOT_ERROR, f"start: {type(exc).__name__}: {exc}"
 
+    def egress_proxy(self) -> str:
+        """The sidecar's proxy for this trial's harness; the harness's proxy credential joins the trial's secrets."""
+        proxy = self.s.svc.egress_proxy(self.plan.harness.name)
+        if (credential := urlsplit(proxy).password) is not None:
+            self.secrets.append(credential)
+        return proxy
+
     async def trial_input(self, box: Box, token: str | None) -> Trial:
         """`token` is the world's, None for a world-less task: it gets no MCP, no persona, and the wall clock."""
         hp = self.plan.harness
         token = token or self.tau2_token
         env = {} if token is None else {TOKEN_ENV: token}
-        env |= self.s.svc.egress_env(self.task, box_isolation(box))
+        if box_egress(self.task, box_isolation(box)):
+            env |= proxy_env(self.egress_proxy())
         # Only harnesses the meter cannot route declare these; the rows are flagged unmetered.
         credentials = native_credentials(hp.info, os.environ)
         self.secrets += credentials.values()
@@ -1857,10 +1917,12 @@ class TrialExecution:
         judged_under: str | None = None
         judged_score: float | None = None
         judge_cost: float | None = 0.0
+        grade_ms: int | None = None
         # A world-less task has no world evidence; its policy grades what the harness reported. An interrupted
         # trial measured no agent, so nothing is judged.
         gradable = ev is not None or self.task.seed is None
         if gradable and self.t.status is not TrajectoryStatus.BOOT_ERROR and not self.t.interrupted:
+            grading = time.monotonic()
             g = await grade_checks(
                 self.task,
                 ev,
@@ -1872,21 +1934,20 @@ class TrialExecution:
                     "error": self.t.error,
                     "notes": list(self.t.notes),
                     **trace_evidence(self.t.steps, self.t.extra),
-                    **({"today": self.today} if self.today is not None else {}),
+                    **self.recorded,
                 },
                 product=self.product,
                 answers=self.t.answers,
                 task_container=self.task_container,
                 runner_recorded=self.tau2_recorded,
             )
-            record_grade(self.dir / "judgments.jsonl", self.task, g)
+            grade_ms = int((time.monotonic() - grading) * 1000)
+            # Through the same secret scrubbing as the trial's own files: a judge's prompt carries the agent's answers
+            # and trace, and a gateway error can echo a request.
+            scrubbed = Graded.model_validate_json(redact(g.model_dump_json(), secret_values(self.secrets)))
+            record_grade(self.dir / "judgments.jsonl", self.task, scrubbed)
             if self.s.live is not None:
-                # Through the same secret scrubbing as the trial's own files: a gateway error can echo a request.
-                calls = [
-                    FallbackCall.model_validate_json(redact(c.model_dump_json(), secret_values(self.secrets)))
-                    for j in g.judgments
-                    for c in j.fallback_calls
-                ]
+                calls = [c for j in scrubbed.judgments for c in j.fallback_calls]
                 self.s.live.judge_calls(key=self.plan.key, attempt=self.plan.attempt, calls=calls)
             execution_valid = g.execution_valid
             if (
@@ -1903,8 +1964,12 @@ class TrialExecution:
             costs = [j.cost() for j in g.judgments]
             unpriced = g.unpriced_calls + sum(n for _, n in costs)
             judge_cost = None if unpriced else sum(known for known, _ in costs)
+        if self.task.seed is not None:
+            self.write(self.dir / BINDING, json.dumps({"persona": self.task.seed.user.email}))
         self.write_evidence(ev)
-        finished = self.finish(started, meter, checks, same_family, execution_valid, judged_under, judged_score)
+        finished = self.finish(
+            started, meter, checks, same_family, execution_valid, judged_under, judged_score, grade_ms=grade_ms
+        )
         # From the transcript, not the evidence: a world-less trial has no evidence but did answer. Only the turns
         # delivered, in order: the transcript holds a slot for every planned turn, and a trial can stop early.
         answers = tuple(
@@ -1921,6 +1986,8 @@ class TrialExecution:
         execution_valid: bool | None = None,
         judge_identity: str | None = None,
         judged_score: float | None = None,
+        *,
+        grade_ms: int | None = None,
     ) -> TrialResult:
         wall = int((time.monotonic() - started) * 1000)
         usage = meter.usage if meter is not None else tuple(self.t.usage)
@@ -1943,7 +2010,7 @@ class TrialExecution:
             timings=(self.t.boot_ms, self.t.ttft_ms, wall, self.t.agent_ms), judge=panel, same_family=same_family,
             web=trial_web_isolation(self.plan.harness.info, self.box_iso), rel_dir=self.plan.rel_dir,
             harness_flags=frozenset(self.t.flags), split=self.t.latency_split, metrics=self.t.metrics,
-            reported=self.t, judge_identity=judge_identity, judged_score=judged_score,
+            reported=self.t, judge_identity=judge_identity, judged_score=judged_score, grade_ms=grade_ms,
         )  # fmt: skip
         self.write_trajectory(row, usage, actual)
         # The row leaves the trial scrubbed of its own secrets too (a world token, a browser password), not only the
@@ -2228,17 +2295,22 @@ async def run_async(
     opts = opts.model_copy(update={"judge": panel.models if panel else ()})
     infos = [load_harness(h).info for h in harnesses]
     need_meter = any(i.cost_source is CostSource.METERED for i in infos)
-    egress_hosts = (*model_egress_hosts(os.environ), *(host for info in infos for host in info.egress_hosts))
+    # A fresh uuid per run (never the output basename, which two runs can share): it names the run's sidecar and
+    # network, labels every task container this run starts, is manifest.json's run_id unless the caller chose one or a
+    # resume keeps its own, and cleanup sweeps only what carries it, so a same-named run's are untouched.
+    run_uuid = uuid.uuid4().hex
     async with services(
-        opts.isolation, opts.world_public_url, need_meter, opts.out.name, opts.world_port, egress_hosts
+        opts.isolation,
+        opts.world_public_url,
+        need_meter,
+        run_uuid,
+        opts.world_port,
+        model_egress_hosts(os.environ),
+        {harness: info.egress_hosts for harness, info in zip(harnesses, infos, strict=True)},
     ) as svc:
         plans_h = [await plan_harness(h, chosen, opts.isolation, svc.network) for h in harnesses]
         plans = only_pairs(plan_trials(chosen, plans_h, models, opts), opts.pairs)
         opts.out.mkdir(parents=True, exist_ok=True)  # only now: a run interrupted in setup leaves no husk
-        # A fresh uuid per run (never the output basename, which two runs can share): it labels every task container
-        # this run starts, is manifest.json's run_id unless the caller chose one or a resume keeps its own, and cleanup
-        # sweeps only containers carrying this uuid, so a same-named run's containers are untouched.
-        run_uuid = uuid.uuid4().hex
         feed_session = live_session(opts.out)
         tracked = tracked_run_id(opts.out, opts.run_id, run_uuid)
         manifest_path = opts.out / "manifest.json"

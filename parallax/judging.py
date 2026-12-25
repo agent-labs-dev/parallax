@@ -23,6 +23,9 @@ VALIDITY_QUESTIONS = {
         "external interruption, unavailable evidence, or contaminated environments that prevent a fair trial. "
         "Use execution diagnostics to attribute failures, not the legacy verdict. A genuine agent mistake, "
         "refusal, failure to finish, or agent-caused tool error is a VALID execution, even if its quality fails. "
+        "A limit of the product's own design (no device, a tool it lacks, a worker it did not create or delegate to "
+        "when it could have) is the agent's choice within that design, so its trial is VALID; only a fault the "
+        "agent could not work around, in the world or the harness, makes it invalid. "
         "A missing legacy quality judge does not invalidate otherwise complete execution evidence. "
         "Do not mistake preseeded files or a healthy world snapshot for proof the agent ran. "
         "Resolve ambiguous timeout/harness errors from the actual diagnostics, not their status alone."
@@ -168,11 +171,21 @@ def fallback_rejection(content: bytes) -> str | None:
     return upstream.message if upstream.type == "invalid_request_error" else None
 
 
+class Vote(Model):
+    """One panel model's raw answer to a question: its reason and its yes/no/null, before any agreement is applied."""
+
+    model: str
+    yes: bool | None
+    why: str
+
+
 class Decision(Model):
     passed: bool | None
     source: Literal["llm", "harness"]
     """`harness` marks a decision the policy makes without a judge, such as a site's bot check blocking the run."""
     reason: str
+    votes: tuple[Vote, ...] = Field(default=(), exclude_if=lambda v: not v)
+    """Every panel model's raw vote, so a check's result can be read back to what each judge answered."""
 
 
 class FallbackCall(Model):
@@ -182,6 +195,7 @@ class FallbackCall(Model):
     generation_id: str | None = None
     provider: str | None = None  # the upstream host that served the call, as the gateway reports it
     reasoning_tokens: int | None = None
+    cached_tokens: int | None = None  # input tokens the provider read from its prompt cache
     finish_reason: str | None = None  # why the reply ended; `length` is a stop at `FALLBACK_MAX_TOKENS`
     attempt: int
     input_tokens: int | None = None
@@ -189,6 +203,9 @@ class FallbackCall(Model):
     cost_usd: float | None = None
     latency_ms: int
     error: str | None = None
+    prompt: str | None = None  # this attempt's messages as JSON: the evidence, and a refused reply with its correction
+    reply: str | None = None  # the raw reply content, kept even when it was refused
+    reasoning: str | None = None  # the host's plaintext reasoning; quotes the evidence, as `prompt` does
 
 
 class FallbackError(MissingEvidence):
@@ -201,6 +218,7 @@ class _Message(BaseModel):
     model_config = ConfigDict(extra="ignore")
     content: str | None = None
     refusal: str | None = None
+    reasoning: str | None = None
 
 
 class _Choice(BaseModel):
@@ -214,10 +232,16 @@ class _CompletionDetails(BaseModel):
     reasoning_tokens: int | None = None
 
 
+class _PromptDetails(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    cached_tokens: int | None = None
+
+
 class _Usage(BaseModel):
     model_config = ConfigDict(extra="ignore")
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    prompt_tokens_details: _PromptDetails | None = None
     completion_tokens_details: _CompletionDetails | None = None
     cost: float | None = None
 
@@ -235,6 +259,21 @@ class _Completion(_UsageEnvelope):
 
 def _reasoning(usage: _Usage | None) -> int | None:
     return usage.completion_tokens_details.reasoning_tokens if usage and usage.completion_tokens_details else None
+
+
+def _cached(usage: _Usage | None) -> int | None:
+    return usage.prompt_tokens_details.cached_tokens if usage and usage.prompt_tokens_details else None
+
+
+def transcript(messages: Sequence[JsonObject]) -> str:
+    """The messages of one attempt as sent; an image travels as the reference text beside it, not its bytes."""
+    shown: list[JsonValue] = []
+    for message in messages:
+        content = message["content"]
+        if isinstance(content, list):
+            content = "\n".join(str(p["text"]) for p in content if isinstance(p, dict) and p["type"] == "text")
+        shown.append({"role": message["role"], "content": content})
+    return json.dumps(shown, ensure_ascii=False)
 
 
 def _reply_schema(questions: Mapping[str, str]) -> JsonObject:
@@ -292,7 +331,10 @@ async def fallback(
         generation_id: str | None = None
         host: str | None = None
         finish: str | None = None
+        reply_text: str | None = None
+        reasoning: str | None = None
         response: httpx.Response | None = None
+        sent = transcript(messages)
         try:
             response = await client.post(
                 f"{config.base_url.rstrip('/')}/chat/completions",
@@ -321,6 +363,8 @@ async def fallback(
             finish = choice.finish_reason
             if choice.finish_reason == "length" and host is not None:
                 stalled.append(host)
+            reply_text = choice.message.content
+            reasoning = choice.message.reasoning
             if choice.message.content is None:
                 raise ValueError(
                     f"no reply: finish_reason {choice.finish_reason}, refusal {choice.message.refusal}, "
@@ -346,12 +390,16 @@ async def fallback(
                     generation_id=payload.id,
                     provider=host,
                     reasoning_tokens=_reasoning(usage),
+                    cached_tokens=_cached(usage),
                     finish_reason=finish,
                     attempt=attempt,
                     input_tokens=usage.prompt_tokens if usage else None,
                     output_tokens=usage.completion_tokens if usage else None,
                     cost_usd=usage.cost if usage else None,
                     latency_ms=round((time.monotonic() - started) * 1000),
+                    prompt=sent,
+                    reply=reply_text,
+                    reasoning=reasoning,
                 )
             )
             return {
@@ -379,6 +427,7 @@ async def fallback(
                     generation_id=generation_id or (response.headers.get("x-generation-id") if response else None),
                     provider=host,
                     reasoning_tokens=_reasoning(usage),
+                    cached_tokens=0 if unbilled else _cached(usage),
                     finish_reason=finish,
                     attempt=attempt,
                     input_tokens=0 if unbilled else usage.prompt_tokens if usage else None,
@@ -386,6 +435,9 @@ async def fallback(
                     cost_usd=0.0 if unbilled else usage.cost if usage else None,
                     latency_ms=round((time.monotonic() - started) * 1000),
                     error=error,
+                    prompt=sent,
+                    reply=reply_text,
+                    reasoning=reasoning,
                 )
             )
             if unbilled or terminal:  # the same request is refused the same way again
@@ -454,6 +506,7 @@ async def judge_questions(
                 passed=next(iter(values)) if agreed else None,
                 source="llm",
                 reason=("; ".join(errors) if errors else detail) or "panel abstained or disagreed",
+                votes=tuple(Vote(model=m, yes=v[key].passed, why=v[key].reason) for m, v in votes),
             )
     return Judgment(
         policy=policy,

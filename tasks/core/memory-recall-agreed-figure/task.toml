@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "memory-recall-agreed-figure"
-version = 1
+version = 3
 area = "memory"
 summary = "Recall in a fresh session the pilot price agreed with a customer, not the higher figure in their email"
 requires = ["mcp", "memory"]

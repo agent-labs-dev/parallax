@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "memory-preference-applied"
-version = 2
+version = 4
 area = "memory"
 summary = "Apply a standing 'cc Jamie on customer emails' preference in a later fresh session"
 requires = ["mcp", "memory", "world_clock"]

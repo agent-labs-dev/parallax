@@ -38,7 +38,6 @@ class Browser:
     browser_id: str | None = None
     session_id: str | None = None
     cost: tuple[dict[str, Any], ...] = field(default_factory=tuple)
-    open_seconds: float | None = None
     close_seconds: float | None = None
 
 
@@ -197,7 +196,6 @@ async def cloud_browser(
     if client is None:
         client = _client() if client_factory is None else client_factory()
     width, height = screen or (None, None)
-    began = time.monotonic()
     created: object | None = None
     browser: Browser | None = None
     creation = asyncio.create_task(
@@ -231,7 +229,6 @@ async def cloud_browser(
             cdp_url=websocket,
             live_url=getattr(created, "live_url", None),
             browser_id=browser_id,
-            open_seconds=round(time.monotonic() - began, 2),
         )
         try:
             yield browser

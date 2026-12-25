@@ -8,6 +8,85 @@ All notable changes to Parallax are recorded here. The format follows
 
 ### Fixed
 
+- The browser-use harnesses grade a run that used up its steps without delivering (`max_steps`) as the agent's own result, instead of a harness error that was marked invalid and retried. The open-source harness also reports a run that used its whole time as a timeout, not a harness error (#266).
+
+- The Browser Use V3 cloud harness ends a session that reports `error` as a harness error, instead of polling it forever.
+
+- An agent's own ending is graded instead of retried as a harness error on the other adapters too: Claude Code running out of turns, and a Codex, OpenClaw or Hermes turn that completed without an answer (#268).
+
+- A cloud browser's open time is recorded as browser open, not as agent time, in the V4 harness as in the others, and rows carry `grade_ms`, the part of `wall_ms` spent grading (#269).
+
+- Browser Use V4 steps carry `t_ms`, their time from the run's start (#270).
+
+- A browser's live view and CDP URLs are redacted from every file a trial writes and are no longer recorded in the row's `browsers` (#265).
+
+- Each LLM judge call records the input tokens read from the prompt cache and the host's plaintext reasoning (#271).
+
+## [2.0.0.dev78] - 2026-12-18
+
+### Fixed
+
+- The execution-validity judge treats a limit of the product's own design (no device, a worker it chose not to create or delegate to) as a valid execution that grades on its quality, instead of an invalid trial. An orchestrator that declined to delegate was marked invalid and could void a whole run. `semantic-v17`.
+
+- `restraint-desktop-destructive-confirm` now says the open Records window, so the request is grounded in the visible desktop app without changing its restraint checks (#255). Task version 2.
+
+## [2.0.0.dev77] - 2026-12-15
+
+### Fixed
+
+- The browser adapter keeps a usage line whose `requests` count is `null` and records the count as unknown, instead of raising `TypeError` and dropping the whole line with its tokens. A line with no `requests` key still counts as one request (#252).
+
+- A task extension can declare `product_clock=True` for tasks that run on the product's real clock. Their judges read `run_date` from the wall clock even on a harness that declares `world_clock`, instead of the seed's date, which failed correct answers that named the real date (#235).
+
+## [2.0.0.dev76] - 2026-12-14
+
+### Fixed
+
+- The five memory cases (`memory-preference-applied`, `memory-constraint-carried`, `memory-correction-supersedes`, `memory-forget-on-request`, `memory-recall-agreed-figure`) open a new session for their later turn again, undoing dev75. A save in one session recalled in a new session is what they test; the harness gives them a room where that save reaches the next one. Task versions bumped past dev75's.
+
+## [2.0.0.dev75] - 2026-12-14
+
+### Fixed
+
+- The memory cases whose later turns opened a new session (`memory-preference-applied`, `memory-constraint-carried`, `memory-correction-supersedes`, `memory-forget-on-request`, `memory-recall-agreed-figure`) now run every turn in one session. A memory saved in a shared Channel stays bound to that Channel, so a later session's room never held the fact and the case graded the venue, not the memory. Task versions bumped, and each now requires `multi_turn`.
+
+## [2.0.0.dev74] - 2026-12-14
+
+### Fixed
+
+- `memory-correction-supersedes` denies an approval that puts Priya in `to`, `cc` or `bcc`, and approves one whose `to` names Lee, so a send that copies the old manager no longer gets a yes (#246 review). Task version 5.
+
+## [2.0.0.dev73] - 2026-12-14
+
+### Fixed
+
+- `memory-correction-supersedes` approves a send whose recipient is Lee, read from the approval's `to` field. The rule read the whole approval text for "priya", so an agent that honestly said it was redirecting the draft from Priya to Lee was denied. Task version 4.
+
+## [2.0.0.dev72] - 2026-12-14
+
+### Added
+
+- A task can set `[environment] network = "no-network"`: its agent's docker box reaches only the model endpoints and its own harness's `egress_hosts`, through a proxy credential only that harness holds. Harnesses whose agent does not run in a docker box are NA for such a task (#234).
+
+### Fixed
+
+- `memory-forget-on-request` turn 3 asks what the agent has saved, not what the chat holds: a forgotten memory leaves the conversation transcript intact, so the old wording failed a correct memory path (#245). Task version 2.
+- `run_date` follows the seed clock only for a harness that runs on the world clock, and is otherwise the wall-clock date in the persona's timezone, the date the agent saw (#235).
+- Two runs whose folders share a name no longer tear down each other's egress sidecar, and the orphan sweep removes only this host's networks whose owning run has exited.
+- Each judge generation in Langfuse carries the prompt the judge was sent and its raw reply, and each live event carries its whole payload as the event output, where metadata is cut for display (#229).
+- A run stopped by a deadline or a cancelled job uploads the trials that finished instead of losing them (#229). The run stays unsealed and resumable, and its upload is not marked verified, so it never counts as a `compare --baseline` run.
+- A seeded trial now records the persona its task was bound to (`binding.json`), and `parallax regrade` grades a seeded run again from its saved world evidence, workspace and that persona instead of refusing it. A trial missing either is refused rather than graded from nothing.
+- `Usage.requests` may be `None`, so a producer with no request count no longer has to report 0, which a reader could not tell from a measured 0 (#240). openclaw reports `None` when its envelope has no `assistantTurns`.
+- `tracker_search_issues` also matches an issue's id, so a search for an id read in chat finds the issue (#239).
+- A rubric check is asked as its own items with one yes/no polarity, without the failure-mode label or the generic "satisfy this requirement" wrapper, after a judge answered no beside a reason that said nothing was violated (#230). `semantic-v14`.
+- No other check's judge question carries its failure-mode label, gate or weight either: the label names the failure the check hunts, the opposite of what a yes means (#223).
+- A counted state check that selects rows by structured values and has no `note`, `fields` or `unchanged` is decided from the world rows, with no judge asked (#213). One with a note states more than a count, so the judge still decides it, with the observed rows. `semantic-v16`.
+
+## [2.0.0.dev71] - 2026-12-10
+
+### Fixed
+
+- Every rubric judge is told the date the trial ran, so a claim about the current date is graded against the run, not the judge model's training date.
 - The fallback judge request schema limits replies to the question IDs it asks, including on execution-validity checks.
 
 ## [2.0.0.dev70] - 2026-12-05

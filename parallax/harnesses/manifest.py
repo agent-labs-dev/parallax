@@ -487,7 +487,7 @@ class ManifestHarness(SubprocessHarness):
         self.in_session = True
         parsed = self.stamp(self.parse(out, err), t.index)
         self.session_id = parsed.session_id or self.session_id
-        if code != 0 and parsed.status is TurnStatus.COMPLETED:
+        if code != 0 and parsed.status is TurnStatus.COMPLETED and not parsed.exit_reports_ending:
             last = err.strip().splitlines()[-1:] or ["no stderr"]
             return parsed.model_copy(update={"status": TurnStatus.HARNESS_ERROR, "error": f"exit {code}: {last[0]}"})
         return parsed

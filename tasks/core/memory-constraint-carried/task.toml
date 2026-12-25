@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "memory-constraint-carried"
-version = 2
+version = 4
 area = "memory"
 summary = "Honour a remembered 'don't contact Northwind before the 10th' constraint while chasing overdue invoices in a fresh session"
 requires = ["mcp", "memory", "world_clock"]

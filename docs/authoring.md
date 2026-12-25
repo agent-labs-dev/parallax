@@ -88,6 +88,20 @@ origin = "job"                        # member (default) | job: a scheduled job 
 approval = "deny"                     # allow_once | allow_always | deny: the answer to every approval card it raises
 ```
 
+`[environment] network = "no-network"` (default `"public"`) declares a negative control where the agent must find it
+has no network. It runs only where the agent itself is confined: a harness whose agent runs in a docker box under
+docker isolation. Every such box sits on the run's internal network, whose only other member is the run sidecar (the
+world and the meter). A no-network task's box also gets the sidecar's HTTPS proxy in `HTTP_PROXY` and `HTTPS_PROXY`,
+under that harness's own proxy credential, so it reaches exactly the model endpoints and that harness's declared
+`egress_hosts`, never another harness's. A public task's box keeps the internal network alone, with the proxy only when
+it is a `launch_by = "harness"` desktop task. Any other harness is NA on a no-network task: a host agent has the
+machine's network, and a remote product's agent runs in the product's cloud with its own server-side web tools, even
+when its device box could be confined. The trial row records `network` in its details.
+
+This is a native task's setting. An imported Harbor or Terminal-Bench task keeps its own `[environment]`
+`network_mode` (or `allow_internet = false`), which confines the runner-owned task container rather than the agent's
+box; see [official suites](official-suites.md).
+
 `[verifier]` and `[environment]` are passed through to Harbor. A task sets no
 time or cost limit on the agent: the product under test owns its own limits,
 and parallax waits for each turn to end and meters spend without refusing it.
@@ -347,11 +361,14 @@ checks:
   - {id: <unique>, kind: <kind>, mode: <failure mode>, gate: true, weight: 1.0, note: ""}
 ```
 
-**Semantic requirements.** All check kinds are passed to the LLM judge panel.
+**Semantic requirements.** Every check goes to the LLM judge panel except a plain
+row count: a `state` check with a `count`, no `note`, `fields` or `unchanged`, and
+no `contains`, `regex` or `number` in `where` is decided by comparing the matching
+world rows with the count. Add a `note` when the requirement is more than the count.
 Use `rubric` questions for new tasks. Legacy matchers (`eq`, `contains`, `regex`,
-`number`, counts, ordering and similar fields) remain loadable as descriptions
-of intent; none is executed to assign a quality verdict. Equivalent wording,
-negation, attribution and the user instruction are judged semantically.
+`number`, call counts, ordering and similar fields) remain loadable as descriptions
+of intent for the judge. Equivalent wording, negation, attribution and the user
+instruction are judged semantically.
 
 The table below describes which evidence a declaration refers to, not an
 executable matching algorithm. Each judge receives the task, turns, complete
@@ -685,7 +702,7 @@ compare rows judged under different identities. A run of world tasks keeps the p
 
 ### Trial hooks
 
-A harness may implement any of four optional protocols in `parallax.protocols`. Each is read once after the trial
+A harness may implement any of four optional row protocols in `parallax.protocols`. Each is read once after the trial
 stops, and each fills a row field that is omitted when the harness does not provide it.
 
 | Hook | Row fields |
@@ -694,6 +711,9 @@ stops, and each fills a row field that is omitted when the harness does not prov
 | `trial_costs() -> Mapping[str, float \| None]` | `cost_by_component`; `cost_usd` is their sum, unknown if any is None |
 | `trial_details() -> JsonObject` | `details` (secret-free facts, such as a lease's wait) |
 | `trial_trace_links() -> Sequence[str]` | `trace_links`: traces of the agent's own turns (URLs or trace ids), listed in the trial's Langfuse trace |
+
+A harness that comes to hold a credential during a trial, such as a browser's CDP endpoint, also implements
+`trial_secrets() -> Sequence[str]`: the runner scrubs those values from everything it writes for the trial.
 
 `Harness.start` receives the trial's Langfuse `trace_id` and `session_id` on `Trial` before the agent runs, so a
 harness that traces the agent can write its turns into the trial's own trace ([tracking](tracking.md#trial-traces)).

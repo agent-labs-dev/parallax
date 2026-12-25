@@ -17,7 +17,7 @@ import pytest
 from parallax import browser_evidence, extensions, runner, semantic
 from parallax.browser_evidence import BrowserEvidence, BrowserPage, BrowserStep, parts
 from parallax.judge import JudgeConfig, JudgePanel
-from parallax.judging import Decision, JudgePolicy, combined, identity
+from parallax.judging import Decision, FallbackCall, JudgePolicy, Judgment, combined, identity
 from parallax.models import (
     ENVIRONMENT_INTERRUPTION,
     Area,
@@ -28,6 +28,8 @@ from parallax.models import (
     Isolation,
     JsonObject,
     RunManifest,
+    Step,
+    StepKind,
     TaskRecord,
     Timing,
     Trial,
@@ -110,6 +112,9 @@ class Browsing:
 
     def trial_details(self) -> JsonObject:
         return {"lease_wait_ms": 120}
+
+    def trial_secrets(self) -> tuple[str, ...]:
+        return ()
 
     def trial_trace_links(self) -> list[str]:
         return ["https://langfuse.test/project/p/traces/agent-turn-1"]
@@ -224,11 +229,32 @@ async def test_a_world_less_trial_mounts_no_world_and_its_hooks_reach_the_row(
     assert (row.timing_basis, row.timing_breakdown) == ("agent-run", {"browser_start": 800.0, "agent": 4000.0})
     assert row.cost_by_component == {"agent": 0.25, "browser": 0.05}
     assert row.cost_usd == pytest.approx(0.30)
-    assert row.details == {"lease_wait_ms": 120, "today": datetime.now(UTC).date().isoformat()}
+    today = datetime.now(UTC).date()
+    assert row.details == {"lease_wait_ms": 120, "run_date": f"{today:%A} {today.isoformat()}"}
     assert row.judge_identity is not None and row.judge_identity.startswith("browser-evidence-v2:")
     # No judge is configured offline, so the policy abstains: unjudged, never a pass or a fail.
     assert row.verdict is Verdict.INVALID
     assert row.dir is not None and not (run_dir / row.dir / "world_evidence.json").exists()
+
+
+async def test_a_harness_held_credential_is_scrubbed_from_everything_the_trial_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    endpoint = "wss://browser.test/devtools?token=browser-control"
+
+    class Holding(Browsing):
+        def trial_details(self) -> JsonObject:
+            return {"error": f"connect failed: {endpoint}"}
+
+        def trial_secrets(self) -> tuple[str, ...]:
+            return (endpoint,)
+
+    step = Step(turn=1, kind=StepKind.TOOL_RESULT, name="shell", output=f"BU_CDP_WS={endpoint}", t_ms=0)
+    output = TurnOutput(status=TurnStatus.COMPLETED, answer=f"at {endpoint}", session_id=None, steps=(step,))
+    run_dir = await run_browsing(tmp_path, monkeypatch, Holding([output]))
+    written = {p.name: p.read_text() for p in run_dir.rglob("*") if p.is_file()}
+    assert {"results.jsonl", "trajectory.json", "result.json", "harness.log"} <= written.keys()
+    assert [name for name, text in written.items() if "browser-control" in text] == []
 
 
 @pytest.mark.parametrize("area", [Area.BROWSER, Area.RESEARCH])
@@ -253,7 +279,7 @@ async def test_today_is_substituted_at_start_but_the_template_hash_and_details_a
     assert row.details["today"] == today.isoformat()
 
 
-async def test_browser_trial_records_reference_date_without_a_placeholder(
+async def test_browser_trial_records_run_date_without_a_placeholder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task = task_from_record("shop", RECORD)
@@ -268,10 +294,11 @@ async def test_browser_trial_records_reference_date_without_a_placeholder(
     harness = Browsing()
     run_dir = await run_browsing(tmp_path, monkeypatch, harness, task=task)
     [row] = read_results(run_dir / "results.jsonl")
-    today = datetime.now(UTC).date().isoformat()
-    assert row.details["today"] == today
+    today = datetime.now(UTC).date()
+    run_date = f"{today:%A} {today.isoformat()}"
+    assert row.details["run_date"] == run_date and "today" not in row.details
     assert len(received) == 1
-    assert received[0]["today"] == today
+    assert received[0]["run_date"] == run_date
 
 
 async def test_missing_task_secret_is_invalid_before_the_harness_starts(
@@ -327,6 +354,32 @@ async def test_a_trials_own_secret_never_reaches_its_row_or_the_live_feed(
     [root] = client.roots
     assert root.updates["output"]["answers"] == ["logged in with [REDACTED]"]
     assert "kettle-pw-5521" not in json.dumps([root.updates, [p for _, p in client.sent]], default=str)
+
+
+async def test_a_judges_prompt_and_reply_are_scrubbed_of_the_trials_secret_in_its_journal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The judge's prompt carries the agent's answers and trace, so judgments.jsonl is scrubbed like the row."""
+    monkeypatch.setenv("PARALLAX_TEST_SHOP_PASSWORD", "kettle-pw-5521")
+    task = task_from_record(
+        "shop", RECORD.model_copy(update={"secrets": {"shop_password": "PARALLAX_TEST_SHOP_PASSWORD"}})
+    )
+    call = FallbackCall(
+        model="judge", attempt=1, latency_ms=1, prompt="the agent said kettle-pw-5521", reply="kettle-pw-5521"
+    )
+    judged = Judgment(policy="p", state_sha256="x", questions={}, fallback_calls=(call,))
+    grade_checks = runner.grade_checks
+
+    async def with_a_judgment(*args: object, **kwargs: object) -> semantic.Graded:
+        return (await grade_checks(*args, **kwargs)).model_copy(update={"judgments": (judged,)})  # type: ignore[arg-type]
+
+    monkeypatch.setattr(runner, "grade_checks", with_a_judgment)
+    harness = Browsing([TurnOutput(status=TurnStatus.COMPLETED, answer="done", session_id=None)])
+    run_dir = await run_browsing(tmp_path, monkeypatch, harness, task=task)
+    journals = list(run_dir.rglob("judgments.jsonl"))
+    assert journals
+    text = "".join(p.read_text() for p in journals)
+    assert "kettle-pw-5521" not in text and "the agent said [REDACTED]" in text
 
 
 @pytest.mark.parametrize(

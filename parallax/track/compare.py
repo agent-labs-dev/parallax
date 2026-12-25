@@ -126,8 +126,9 @@ def compare_rows(base: RunRecord, cand: RunRecord, *, seed: int = 0) -> RowCompa
     )
 
 
-def validity_conflict(base: RunRecord, cand: RunRecord) -> str | None:
-    for run in (base, cand):
+def validity_conflict(*sides: Sequence[RunRecord]) -> str | None:
+    """Why these sides cannot be compared, checking every experiment a side's run was recorded as."""
+    for run in (part for side in sides for part in side):
         if run.metadata.get("judge_stop"):
             return f"{run.name} stopped after the shared judge reached its daily limit"
         valid, invalid = run.scores.get("valid_trials"), run.scores.get("invalid_trials")
@@ -169,17 +170,25 @@ def baseline_for(
 ) -> RunRecord | None:
     """The newest earlier verified run of this row matching `where` that completed without a judge stop.
 
+    Never another experiment of `run`'s own run id: a run recorded as several experiments is one run.
+
     With `named`, the baseline must be one of those runs: a caller that named a run id or experiment name
     gets that run, not the newest one that happens to match the metadata filters.
     """
+    own = run.metadata.get("run_id")
+
+    def other(r: RunRecord) -> bool:
+        return r.id != run.id and (own is None or r.metadata.get("run_id") != own)
+
     if named:
-        pool = [r for r in named if r.row == run.row and r.id != run.id and VERIFIED in r.scores]
+        pool = [r for r in named if r.row == run.row and other(r) and VERIFIED in r.scores]
         pool = [r for r in pool if all(r.metadata.get(k) == v for k, v in where.items())]
         return max(pool, key=lambda r: r.started_at) if pool else None
     earlier = [
         r
         for r in runs
         if r.row == run.row
+        and other(r)
         and r.started_at < run.started_at
         and VERIFIED in r.scores
         and not r.metadata.get("judge_stop")

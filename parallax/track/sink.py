@@ -511,6 +511,21 @@ def load_tasks(client: Langfuse, run: RunRecord) -> RunRecord:
     return RunRecord(run.name, run.id, run.started_at, run.metadata, run.scores, tasks)
 
 
+def load_run(client: Langfuse, parts: Sequence[RunRecord]) -> RunRecord:
+    """One row of one run as a single record: a run recorded as several experiments (one per upload, each with its
+    own start time) holds its tasks across them, so the row's tasks are the union, under the newest part's identity."""
+    newest = max(parts, key=lambda r: r.started_at)
+    tasks: dict[str, TaskRecord] = {}
+    for part in sorted(parts, key=lambda r: r.started_at):
+        tasks.update(load_tasks(client, part).tasks)
+    return RunRecord(newest.name, newest.id, newest.started_at, newest.metadata, newest.scores, tasks)
+
+
+def run_parts(runs: Sequence[RunRecord], run: RunRecord) -> list[RunRecord]:
+    """Every experiment holding part of this run's row."""
+    return [r for r in runs if r.row == run.row and r.metadata.get("run_id") == run.metadata.get("run_id")]
+
+
 def find_runs(runs: Sequence[RunRecord], ref: str) -> list[RunRecord]:
     """Experiments by exact name or id, or every row of a Parallax run by its run id."""
     hits = [r for r in runs if ref in (r.name, r.id, r.metadata.get("run_id"))]

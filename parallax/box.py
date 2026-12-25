@@ -77,7 +77,6 @@ METER_PORT = 7802
 # Hyprland takes DRM master of the host's one vkms card, so a host runs one hyprland box at a time.
 VKMS_SEAT = asyncio.Lock()
 EGRESS_PORT = 7803  # the sidecar's allowlisting proxy to the model endpoints (parallax.egress)
-EGRESS_HOSTS_ENV = "PARALLAX_EGRESS_HOSTS"
 WORLD_ADMIN_ENV = "PARALLAX_WORLD_ADMIN_TOKEN"
 BOX_WORKSPACE = Path("/workspace")
 BOX_HOME = Path("/home/agent")
@@ -109,9 +108,12 @@ DESKTOP_READY_TIMEOUT_S = 200.0
 # Device boxes join docker's default bridge: the product's daemon inside must reach its API.
 DEVICE_NETWORK = "bridge"
 DEVICE_LABEL = "parallax.device-box"
-DEVICE_OWNER_HOST = "parallax.device-owner-host"
-DEVICE_OWNER_PID = "parallax.device-owner-pid"
-DEVICE_OWNER_STARTED = "parallax.device-owner-started"
+# The runner process that created a device box or a run or trial network: its host, its pid there, and that process's
+# start stamp. The docker daemon can be shared across hosts and pid namespaces (a remote DOCKER_HOST, a CI container
+# on the host's socket), so only a runner on the same host whose pid still carries the stamp owns the resource.
+OWNER_HOST_LABEL = "parallax.owner-host"
+OWNER_PID_LABEL = "parallax.owner-pid"
+OWNER_STARTED_LABEL = "parallax.owner-started"
 # Meter configuration the sidecar inherits by name from the runner's environment.
 UPSTREAM_ENV = (
     "PARALLAX_UPSTREAM_OPENAI",
@@ -183,8 +185,25 @@ async def process_start_stamp(pid: int) -> str | None:
     if result.code == 1 and not result.out.strip():
         return None
     if result.code != 0 or not result.out.strip():
-        raise BoxError(f"could not read device owner process {pid}: {result.err}")
+        raise BoxError(f"could not read owner process {pid}: {result.err}")
     return hashlib.sha256(result.out.strip().encode()).hexdigest()
+
+
+async def owner_labels() -> tuple[str, ...]:
+    """The `--label` arguments that mark a docker resource as this runner process's."""
+    started = await process_start_stamp(os.getpid())
+    if started is None:
+        raise BoxError("the runner process disappeared during setup")
+    return (
+        "--label", f"{OWNER_HOST_LABEL}={socket.gethostname()}",
+        "--label", f"{OWNER_PID_LABEL}={os.getpid()}",
+        "--label", f"{OWNER_STARTED_LABEL}={started}",
+    )  # fmt: skip
+
+
+async def owner_exited(owner_pid: str, started: str) -> bool:
+    """For a resource labelled on this host: whether its runner has exited (its pid is gone or reused)."""
+    return await process_start_stamp(int(owner_pid)) != started
 
 
 async def sweep_orphan_device_boxes() -> None:
@@ -195,46 +214,42 @@ async def sweep_orphan_device_boxes() -> None:
         "--filter",
         f"label={DEVICE_LABEL}",
         "--filter",
-        f"label={DEVICE_OWNER_HOST}={socket.gethostname()}",
+        f"label={OWNER_HOST_LABEL}={socket.gethostname()}",
         "--format",
-        '{{.ID}} {{.Label "' + DEVICE_OWNER_PID + '"}} {{.Label "' + DEVICE_OWNER_STARTED + '"}}',
+        '{{.ID}} {{.Label "' + OWNER_PID_LABEL + '"}} {{.Label "' + OWNER_STARTED_LABEL + '"}}',
     )
     for row in rows.splitlines():
         container, owner_pid, started = row.split()
-        if await process_start_stamp(int(owner_pid)) != started:
+        if await owner_exited(owner_pid, started):
             logger.warning("removing orphan device box %s (runner %s exited)", container, owner_pid)
             await docker("rm", "-f", container)
 
 
-async def sweep_orphan_trial_networks() -> None:
-    """Remove trial networks whose creating runner process is no longer alive."""
-    rows = await docker("network", "ls", "--filter", "label=parallax.trial", "--format", "{{.Name}}")
-    for network in rows.splitlines():
-        try:
-            details = json.loads(await docker("network", "inspect", "--format", "{{json .}}", network))
-        except (BoxError, json.JSONDecodeError) as exc:
-            logger.warning("inspecting trial network %s failed: %s", network, exc)
-            continue
-        labels = details.get("Labels") if isinstance(details, dict) else None
-        owner_pid = labels.get("parallax.owner-pid") if isinstance(labels, dict) else None
-        try:
-            pid = int(owner_pid) if isinstance(owner_pid, str) else 0
-        except ValueError:
-            pid = 0
-        if pid <= 0:
-            logger.warning("keeping trial network %s without a valid owner pid", network)
-            continue
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            pass
-        except OSError:
-            logger.warning("keeping trial network %s with live owner pid %s", network, pid)
-            continue
-        else:
-            continue
-        logger.warning("removing orphan trial network %s", network)
+async def sweep_orphan_networks() -> None:
+    """Remove this host's run and trial networks whose creating runner exited, with every container on them. A network
+    labelled by another host, or without a whole owner label, is kept: its runner cannot be checked from here. A run
+    network goes first: its sidecar is also attached to each of that run's trial networks."""
+    rows = await docker(
+        "network",
+        "ls",
+        "--filter",
+        f"label={OWNER_HOST_LABEL}={socket.gethostname()}",
+        "--format",
+        '{{.Name}}\t{{.Label "' + OWNER_PID_LABEL + '"}}\t{{.Label "' + OWNER_STARTED_LABEL + '"}}'
+        '\t{{.Label "parallax.trial"}}',
+    )
+    orphans: list[tuple[bool, str]] = []
+    for row in rows.splitlines():
+        network, owner_pid, started, trial = row.split("\t")
+        if not owner_pid.isdigit() or not started:
+            logger.warning("keeping network %s without a whole owner label", network)
+        elif await owner_exited(owner_pid, started):
+            orphans.append((bool(trial), network))
+    for _trial, network in sorted(orphans):
+        logger.warning("removing orphan network %s", network)
         with contextlib.suppress(BoxError):
+            if ids := (await docker("ps", "-aq", "--filter", f"label=parallax.net={network}")).split():
+                await docker("rm", "-f", *ids, timeout_s=120)
             await docker("network", "rm", network)
 
 
@@ -533,9 +548,6 @@ class DockerBox:
         issued after the world's date would read as not yet valid. The product is told the world's
         clock over its own API instead."""
         await sweep_orphan_device_boxes()
-        started = await process_start_stamp(os.getpid())
-        if started is None:
-            raise BoxError("the device owner process disappeared during setup")
         name = f"px-device-{secrets.token_hex(4)}"
         run_args = (
             "--rm",
@@ -545,12 +557,7 @@ class DockerBox:
             "--init",
             "--label",
             DEVICE_LABEL,
-            "--label",
-            f"{DEVICE_OWNER_HOST}={socket.gethostname()}",
-            "--label",
-            f"{DEVICE_OWNER_PID}={os.getpid()}",
-            "--label",
-            f"{DEVICE_OWNER_STARTED}={started}",
+            *await owner_labels(),
             "--network",
             DEVICE_NETWORK,
             "--hostname",
@@ -1058,6 +1065,10 @@ def wait_for_port(port: int, deadline: float) -> bool:
     return False
 
 
+def normal_host(host: str) -> str:
+    return host.lower().rstrip(".")
+
+
 class Sidecar:
     """Per-run world+meter container and the internal network boxes are confined to.
 
@@ -1065,12 +1076,22 @@ class Sidecar:
     values come from the runner's environment and never appear in an argv.
     """
 
-    def __init__(self, world_admin_token: str, meter_admin_token: str, egress_hosts: Iterable[str] = ()) -> None:
+    def __init__(
+        self,
+        world_admin_token: str,
+        meter_admin_token: str,
+        egress_hosts: Iterable[str] = (),
+        egress_scopes: Mapping[str, Iterable[str]] | None = None,
+    ) -> None:
+        """`egress_hosts`: what every box reaches through the proxy (the model endpoints). `egress_scopes`: per proxy
+        credential, the hosts only a box holding it also reaches (one harness's own `egress_hosts`)."""
         self.world_admin_token = world_admin_token
         self.meter_admin_token = meter_admin_token
-        self.allowed_hosts = tuple(
-            sorted({*egress.ALLOWED_HOSTS, *(host.lower().rstrip(".") for host in egress_hosts)})
-        )
+        self.allowed_hosts = tuple(sorted({*egress.ALLOWED_HOSTS, *(normal_host(host) for host in egress_hosts)}))
+        self.egress_scopes = {
+            credential: tuple(sorted({normal_host(host) for host in hosts}))
+            for credential, hosts in (egress_scopes or {}).items()
+        }
         self.network: str | None = None
         self.container: str | None = None
         self.run_id: str | None = None
@@ -1079,12 +1100,10 @@ class Sidecar:
         net = f"px-{run_id}"
         name = f"{net}-sidecar"
         self.run_id = run_id
-        await sweep_orphan_trial_networks()
+        await sweep_orphan_networks()  # what a killed run left behind, its sidecar included
         image = await build_base_image()
-        self.network = net
-        await self.down()  # a resumed run reuses its id: clear what a killed attempt left behind
         self.network = net  # before the create: an interrupt mid-create must still leave it to `down`
-        await docker("network", "create", "--internal", "--label", f"parallax.net={net}", net)
+        await docker("network", "create", "--internal", "--label", f"parallax.net={net}", *await owner_labels(), net)
         env_names = [k for k in UPSTREAM_ENV if k in os.environ]
         serve = (
             f"python -m parallax.world serve --http 0.0.0.0:{WORLD_PORT} & "
@@ -1114,7 +1133,8 @@ class Sidecar:
             **os.environ,
             WORLD_ADMIN_ENV: self.world_admin_token,
             METER_ADMIN_ENV: self.meter_admin_token,
-            EGRESS_HOSTS_ENV: ",".join(self.allowed_hosts),
+            egress.HOSTS_ENV: ",".join(self.allowed_hosts),
+            egress.SCOPES_ENV: json.dumps(self.egress_scopes),
         }
         argv = [
             "docker",
@@ -1132,9 +1152,11 @@ class Sidecar:
             f"127.0.0.1::{METER_PORT}",
             "-p",
             f"127.0.0.1::{EGRESS_PORT}",
-            "-e",
-            EGRESS_HOSTS_ENV,
-            *(a for k in (WORLD_ADMIN_ENV, METER_ADMIN_ENV, *env_names) for a in ("-e", k)),
+            *(
+                a
+                for k in (egress.HOSTS_ENV, egress.SCOPES_ENV, WORLD_ADMIN_ENV, METER_ADMIN_ENV, *env_names)
+                for a in ("-e", k)
+            ),
             image,
             "sh",
             "-c",
@@ -1166,8 +1188,7 @@ class Sidecar:
             f"parallax.trial={trial_id}",
             "--label",
             f"parallax.run={self.run_id or 'unknown'}",
-            "--label",
-            f"parallax.owner-pid={os.getpid()}",
+            *await owner_labels(),
             net,
         )
         try:
