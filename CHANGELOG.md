@@ -22,6 +22,8 @@ All notable changes to Parallax are recorded here. The format follows
 
 - Each LLM judge call records the input tokens read from the prompt cache and the host's plaintext reasoning (#271).
 
+- `saas-vendor-overcharge-audit` asks for the outstanding Q3 balances and the unsent dispute drafts its checks require, instead of only whether any vendor overcharges (#214). Task version 2.
+
 ## [2.0.0.dev78] - 2026-12-18
 
 ### Fixed
