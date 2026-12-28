@@ -83,6 +83,7 @@ class CampaignBudget:
             raise ValueError(f"another process owns the campaign budget at {journal}") from None
         self.charges: dict[str, float] = {}  # hold -> what it currently commits
         self._active: set[str] = set()
+        self.failed: OSError | None = None  # the journal could not be written, so no further trial may start
         self._condition = asyncio.Condition()
         try:
             self._replay()
@@ -139,13 +140,15 @@ class CampaignBudget:
     async def reserve(self, trial: str) -> Hold:
         """Hold one trial's reservation before it starts; waits while trials in flight may free room."""
         async with self._condition:
-            while self.committed + self.reservation > self.limit + 1e-9:
+            while not self.failed and self.committed + self.reservation > self.limit + 1e-9:
                 if not self._active:
                     raise BudgetRefused(
                         f"${self.committed:.4f} of ${self.limit:.4f} is committed; "
                         f"another trial's ${self.reservation:.4f} reservation does not fit"
                     )
                 await self._condition.wait()
+            if self.failed:
+                raise BudgetRefused(f"the spend journal could not be written: {self.failed}")
             hold = Hold(id=secrets.token_hex(8), trial=trial, amount_usd=self.reservation)
             self._append(_BudgetReserve(hold=hold.id, trial=trial, amount_usd=hold.amount_usd))
             self.charges[hold.id] = hold.amount_usd
@@ -160,7 +163,13 @@ class CampaignBudget:
             if hold.id not in self._active:
                 raise ValueError(f"hold {hold.id} is not an open reservation")
             charge = hold.amount_usd if cost_usd is None else cost_usd
-            self._append(_BudgetSettle(hold=hold.id, charge_usd=charge, known=cost_usd is not None))
+            try:
+                self._append(_BudgetSettle(hold=hold.id, charge_usd=charge, known=cost_usd is not None))
+            except OSError as exc:
+                self.failed = exc
+                self._active.remove(hold.id)  # its full charge stays committed
+                self._condition.notify_all()
+                raise
             self.charges[hold.id] = charge
             self._active.remove(hold.id)
             self._condition.notify_all()

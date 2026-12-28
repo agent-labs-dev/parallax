@@ -175,8 +175,8 @@ async def kill(task: Task, oracle: Evidence, m: Mutation) -> MutantOutcome:
     if isinstance(named, str):
         return MutantOutcome(id=m.id, expect=m.expect, ok=False, detail=named)
     with TemporaryDirectory(prefix=f"px-mutant-{m.id}-") as tmp:
-        ws = mutate_files(task, oracle.workspace, m, Path(tmp))
         try:
+            ws = mutate_files(task, oracle.workspace, m, Path(tmp))
             changed = {
                 "world": mutate_world(oracle.world, m),
                 "answers": mutate_answers(oracle.answers, m),
