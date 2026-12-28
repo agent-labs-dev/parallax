@@ -39,7 +39,7 @@ async def sender(trial, stopped: bool = False):
             if stopped:
                 raise LimitExceededError("time", value=2, limit=1)
             state.messages += [
-                ChatMessageAssistant(content="", tool_calls=[call]),
+                ChatMessageAssistant(content="Let me tell Priya.", tool_calls=[call]),  # never shown to the user
                 ChatMessageTool(content=str(result), tool_call_id="1"),
                 ChatMessageAssistant(content="Told Priya we chose Vendor B."),
             ]

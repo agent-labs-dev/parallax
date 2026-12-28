@@ -26,7 +26,7 @@ from inspect_ai.tool import Tool, ToolDef, ToolError, ToolParams
 from inspect_ai.util import SandboxEnvironmentType, store
 from pydantic import JsonValue
 
-from parallax.harnesses.parsers import canonical_tool_name, turn_answer
+from parallax.harnesses.parsers import canonical_tool_name
 from parallax.models import Fire, JsonObject, Step, StepKind, Task, TurnInput, WorldEvidence, WorldPatch
 from parallax.task import load_patch, load_task, run_date
 from parallax.world.core import World
@@ -56,7 +56,8 @@ class TurnContext:
     new_session: bool
 
 
-# A harness opens its product for one sample and yields the Inspect agent that answers each turn.
+# A harness opens its product for one sample and yields the Inspect agent that answers each turn. The agent's output is
+# what the user was shown, and is the answer that is graded; what it wrote on the way there belongs in its messages.
 Harness = Callable[[Trial], AbstractAsyncContextManager[Agent]]
 
 
@@ -159,8 +160,7 @@ async def converse(state: TaskState, task: Task, world: World, agent: Agent) -> 
         state.messages, state.output = result.messages, result.output
         seen = {m.id for m in history}
         new = [m for m in result.messages if m.id not in seen]
-        said = turn_answer(m.text for m in new if isinstance(m, ChatMessageAssistant))
-        turns[-1] |= {"answer": said or result.output.completion, "steps": steps(new, index)}
+        turns[-1] |= {"answer": result.output.completion, "steps": steps(new, index)}
         store().set(TURNS, turns)
 
     for turn in task.turns:
