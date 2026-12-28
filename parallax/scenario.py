@@ -37,6 +37,7 @@ COMPLETE = "parallax:complete"  # absent when the trial faulted or was stopped: 
 TURNS = "parallax:turns"  # what was delivered and answered, turn by turn
 RUN_DATE = "parallax:run_date"  # the date relative words like "tomorrow" are judged against
 SOURCE = "parallax:task"
+PLAN = "parallax:plan"  # every planned task and its hash, in the log's header even when a trial leaves no sample
 FIRE_TEXT = 'Scheduled task "{title}" is due now ({at}). Instructions you saved: {instruction}'
 
 
@@ -185,10 +186,13 @@ def evaluation(
     harness: Harness,
     scorer: Scorer,
     *,
+    name: str = "scenario",
     sandbox: SandboxEnvironmentType | None = None,
     repeats: int = 1,
 ) -> Eval:
     return Eval(
+        name=name,  # which side of a comparison this is
+        metadata={PLAN: {t.id: t.hash for t in tasks}},
         dataset=[sample(t) for t in tasks],
         solver=scenario(harness),
         scorer=scorer,
