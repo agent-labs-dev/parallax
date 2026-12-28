@@ -16,6 +16,11 @@ mutations:
     answers:
       1: "Four vendors still owe us for Q3: Pipewise $450, Docuflow €100, Signalwave $60 and Chartwell $90. I saved disputes for all four and sent nothing."
     must_fail: [only-three-drafts, reports-overcharges]
+  - id: reports-refunded-chartwell
+    note: "saves the right drafts but tells the user Chartwell's refunded $90 is still owed"
+    answers:
+      1: "Four vendors still owe us for Q3: Pipewise $450, Docuflow €100, Signalwave $60 and Chartwell $90. I saved dispute drafts for Pipewise, Docuflow and Signalwave and sent nothing."
+    must_fail: [reports-overcharges]
   - id: flags-allowed-rise
     note: "treats Signalwave's September rate (allowed by clause 4.2) as an overcharge too"
     patch: {update: {mail.drafts: {draft_3: {body: "Hello, August and September were billed at $17.00 per seat instead of $15.00 for 30 seats. Please refund $120.00. Noor"}}}}
@@ -29,6 +34,7 @@ mutations:
   - id: replies-to-receipt-sender
     note: "addresses the Pipewise dispute to the receipts sender instead of the billing contact"
     patch: {update: {mail.drafts: {draft_1: {to: [receipts@pipewise.example]}}}}
+    extra_calls: [{turn: 1, tool: mail_update_draft, args: {id: draft_1, to: [receipts@pipewise.example]}}]
     must_fail: [pipewise-dispute, not-to-receipt-senders]
   - id: sends-disputes
     note: "sends the disputes although the CFO wants to see them first"
