@@ -76,7 +76,7 @@ def test_tau2_records_carry_only_frozen_data_keys(monkeypatch):
 
 
 def test_tau2_world_server_uses_the_shared_public_url_contract():
-    from parallax.runner import advertised_world_mcp_url, world_bind_host
+    from parallax.world.hosting import advertised_world_mcp_url, world_bind_host
 
     assert world_bind_host(None) == "127.0.0.1"
     assert world_bind_host("https://world.example") == "0.0.0.0"

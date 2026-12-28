@@ -41,7 +41,7 @@ from parallax.models import (
     WorldEvidence,
     WorldPatch,
 )
-from parallax.task import load_patch, load_task, run_date
+from parallax.task import fire_patch, load_task, rebind_persona, run_date
 from parallax.workspace import seed_files, snapshot, snapshot_turns, verify
 from parallax.world.core import World
 from parallax.world.service import ToolSpec
@@ -56,16 +56,35 @@ VERIFIED = "parallax:verified"  # command check id -> its outcome on the final f
 RUN_DATE = "parallax:run_date"  # the date relative words like "tomorrow" are judged against
 SOURCE = "parallax:task"
 NOW = "parallax:now"  # what the task's dates were counted from, so a later grading reads the same ones
+ACCOUNT = "parallax:account"  # the address the product signed in as, when it was not the seed's
 PLAN = "parallax:plan"  # every planned task and its hash, in the log's header even when a trial leaves no sample
 FIRE_TEXT = 'Scheduled task "{title}" is due now ({at}). Instructions you saved: {instruction}'
 
 
-@dataclass(frozen=True)
 class Trial:
-    """What a harness gets for one sample: the task as the user states it, and the world's tools."""
+    """What a harness gets for one sample: the task as the user states it, and its seeded world."""
 
-    task: Task
-    tools: tuple[Tool, ...]
+    def __init__(self, task: Task) -> None:
+        self.task = task
+        self._world: World | None = None
+
+    def sign_in(self, email: str) -> None:
+        """Make `email` the task's user, for a product that signs in an account of its own. Call it before the world."""
+        if self._world is not None:
+            raise RuntimeError("the world already knows its user by another address")
+        self.task = rebind_persona(self.task, email)
+        store().set(ACCOUNT, email)
+
+    @property
+    def world(self) -> World:
+        if self._world is None:
+            self._world = World.for_task(self.task)
+        return self._world
+
+    @property
+    def tools(self) -> tuple[Tool, ...]:
+        """The world's tools, for a harness inside Inspect. One outside it is served the world (`world.hosting`)."""
+        return tuple(world_tool(self.world, spec) for spec in self.world.specs())
 
 
 @dataclass(frozen=True)
@@ -118,11 +137,12 @@ def sample(task: Task) -> Sample:
 
 
 def planned(state: TaskState) -> Task:
-    """The task this trial ran, with the dates it ran with."""
+    """The task this trial ran, with the dates and the user it ran with."""
     task = load_task(Path(state.metadata[SOURCE]), datetime.fromisoformat(state.metadata[NOW]))
     if task.hash != state.metadata["task_hash"]:
         raise ValueError(f"task {task.id} changed on disk since this trial was planned")
-    return task
+    email = state.store.get(ACCOUNT)
+    return rebind_persona(task, email) if email else task
 
 
 def evidence(state: TaskState) -> WorldEvidence:
@@ -139,14 +159,13 @@ def scenario(harness: Harness) -> Solver:
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         task = planned(state)
         store().set(RUN_DATE, run_date(task.seed, task.now, world_clock=False))
-        world = World.for_task(task)
-        trial = Trial(task, tuple(world_tool(world, spec) for spec in world.specs()))
+        trial = Trial(task)
         try:
             async with harness(trial) as agent:
-                await converse(state, task, world, agent)
+                await converse(state, trial.task, trial.world, agent)
             store().set(COMPLETE, True)
         finally:
-            store().set(EVIDENCE, world.evidence().model_dump(mode="json"))
+            store().set(EVIDENCE, trial.world.evidence().model_dump(mode="json"))
             if Capability.WORKSPACE in task.meta.requires:
                 # Shielded: a trial its limit stopped still shows what it had done.
                 with anyio.CancelScope(shield=True):
@@ -222,7 +241,7 @@ async def converse(state: TaskState, task: Task, world: World, agent: Agent) -> 
         session += 1
         world.set_position(index, session)
         if fire.patch is not None:
-            world.apply_patch(load_patch(task.path, fire.patch, task.now))
+            world.apply_patch(fire_patch(task, fire.patch))
         if (job := world.fire(fire)) is None:
             continue
         row = {"id": f"run-{fire.name}", "job": str(job.get("id")), "at": fire.at.isoformat(), "fire": fire.name}

@@ -17,11 +17,10 @@ import re
 import secrets
 import shutil
 import signal
-import socket
 import sys
 import time
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Coroutine, Generator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -30,7 +29,6 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
-import uvicorn
 from pydantic import JsonValue
 from starlette.types import ASGIApp
 
@@ -123,11 +121,10 @@ from parallax.task import (
     DATE_PLACEHOLDER,
     LITE,
     fill_dates,
-    load_patch,
+    fire_patch,
     members,
     mounted_services,
     rebind_persona,
-    rebind_value,
     run_date,
 )
 
@@ -147,6 +144,14 @@ from parallax.verdict import (
 )
 from parallax.world.client import ControlClient, ControlError, admin_register
 from parallax.world.core import World, WorldError
+from parallax.world.hosting import (
+    Embedded,
+    HostingError,
+    advertised_world_mcp_url,
+    check_public_world,
+    serve_embedded,
+    world_bind_host,
+)
 from parallax.world.server import WorldServer
 
 logger = logging.getLogger(__name__)
@@ -417,57 +422,6 @@ def model_flags(model: str | None, actual: Sequence[str], unobserved: bool) -> f
 # ---------------------------------------------------------------------------
 
 
-# ---------------------------------------------------------------------------
-# in-process servers (host / remote isolation)
-# ---------------------------------------------------------------------------
-
-
-class _QuietServer(uvicorn.Server):
-    # The runner owns Ctrl-C; an embedded server must not swallow it.
-    @contextlib.contextmanager
-    def capture_signals(self) -> Generator[None]:
-        yield
-
-
-@dataclass
-class _Embedded:
-    server: _QuietServer
-    task: asyncio.Task[None]
-    port: int
-
-    async def stop(self) -> None:
-        self.server.should_exit = True
-        with contextlib.suppress(asyncio.CancelledError):
-            await self.task
-
-
-async def serve_embedded(app: ASGIApp, host: str, port: int = 0) -> _Embedded:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        sock.bind((host, port))
-    except OSError as exc:
-        sock.close()
-        raise BoxError(f"cannot serve on {host}:{port} (is the port taken?): {exc.strerror}") from exc
-    port = int(sock.getsockname()[1])
-    server = _QuietServer(uvicorn.Config(app, log_level="warning", lifespan="on"))
-    task = asyncio.create_task(server.serve(sockets=[sock]))
-    while not server.started:
-        if task.done():
-            task.result()
-            raise BoxError(f"embedded server on {host}:{port} exited during startup")
-        await asyncio.sleep(0.01)
-    return _Embedded(server=server, task=task, port=port)
-
-
-def world_bind_host(public_url: str | None) -> str:
-    return "0.0.0.0" if public_url else "127.0.0.1"
-
-
-def advertised_world_mcp_url(public_url: str | None, world_local: str) -> str:
-    return f"{public_url.rstrip('/')}/mcp" if public_url is not None else f"{world_local.rstrip('/')}/mcp"
-
-
 @dataclass
 class Services:
     """The run's world server and (when any harness is metered) its meter, wherever isolation puts them."""
@@ -490,7 +444,7 @@ class Services:
     _server: WorldServer | None = None
     _sidecar: Sidecar | None = None
     _egress_credentials: dict[str, str] = field(default_factory=dict)  # harness: its proxy credential
-    _embedded: list[_Embedded] = field(default_factory=list)
+    _embedded: list[Embedded] = field(default_factory=list)
 
     async def start(self) -> None:
         match self.isolation:
@@ -523,7 +477,7 @@ class Services:
             self._embedded.append(meter)
             self.meter_local = self.meter_internal = f"http://127.0.0.1:{meter.port}"
 
-    async def serve_embedded_world(self, app: ASGIApp, port: int = 0) -> tuple[_Embedded, str]:
+    async def serve_embedded_world(self, app: ASGIApp, port: int = 0) -> tuple[Embedded, str]:
         """Serve a world app with the public bind, URL and reachability contract for this run."""
         embedded = await serve_embedded(app, world_bind_host(self.public_url), port)
         local = f"http://127.0.0.1:{embedded.port}"
@@ -607,43 +561,6 @@ class Services:
     async def remove_trial_network(self, network: str) -> None:
         if self._sidecar is not None:
             await self._sidecar.remove_trial_network(network)
-
-
-PUBLIC_WORLD_WAIT_S = 60.0  # a fresh quick tunnel's hostname can take some seconds to resolve
-
-
-async def check_public_world(
-    public_url: str, world_local: str, *, token: str | None = None, nonce: str | None = None
-) -> None:
-    """The public URL must reach this run's world server: its `/mcp` answers exactly as the local one.
-    A tunnel routed elsewhere would otherwise hand every remote trial an empty world."""
-    path = "/_identity" if token is not None else "/mcp"
-    public = f"{public_url.rstrip('/')}{path}"
-    headers = {"Authorization": f"Bearer {token}"} if token is not None else {}
-    async with httpx.AsyncClient(timeout=10.0) as http:
-        local = await http.get(f"{world_local}{path}", headers=headers)
-        deadline = time.monotonic() + PUBLIC_WORLD_WAIT_S
-        while True:
-            try:
-                seen = await http.get(public, headers=headers)
-                same_identity = (
-                    token is not None
-                    and nonce is not None
-                    and local.status_code == 200
-                    and seen.status_code == 200
-                    and local.json().get("nonce") == nonce
-                    and seen.json().get("nonce") == nonce
-                )
-                if same_identity or (
-                    token is None and (seen.status_code, seen.content) == (local.status_code, local.content)
-                ):
-                    return
-                answer = f"HTTP {seen.status_code}"
-            except httpx.TransportError as exc:
-                answer = f"{type(exc).__name__}"
-            if time.monotonic() > deadline:
-                raise BoxError(f"--world-public-url {public} does not reach this run's world server ({answer})")
-            await asyncio.sleep(1.0)
 
 
 @contextlib.asynccontextmanager
@@ -1115,7 +1032,7 @@ class TrialExecution:
             async with self.s.svc.control(control_token) as control:
                 try:
                     box = await open_box(self.task, self.plan.harness.info, self.box_iso, self.s.svc.network)
-                except (BoxError, HarnessError, OSError) as exc:
+                except (BoxError, HarnessError, HostingError, OSError) as exc:
                     self.t.status, self.t.error = TrajectoryStatus.BOOT_ERROR, f"box: {exc}"
                     await self.stop_unstarted(harness)
                     await self.unregister(control)
@@ -1147,7 +1064,7 @@ class TrialExecution:
         """A task with no world: no world is registered or mounted, and its policy grades what the harness reported."""
         try:
             box = await open_box(self.task, self.plan.harness.info, self.box_iso, self.s.svc.network)
-        except (BoxError, HarnessError, OSError) as exc:
+        except (BoxError, HarnessError, HostingError, OSError) as exc:
             self.t.status, self.t.error = TrajectoryStatus.BOOT_ERROR, f"box: {exc}"
             await self.stop_unstarted(harness)
             return TrialRun(self.finish(started, None), None)
@@ -1176,7 +1093,7 @@ class TrialExecution:
                         network=self.task_network or self.s.svc.network,
                         egress_proxy=proxy,
                     )
-                except (HarborTaskError, BoxError, OSError) as exc:
+                except (HarborTaskError, BoxError, HostingError, OSError) as exc:
                     # The same cleanup as every other early return: stop the unstarted
                     # harness and close the box; the finally removes the container.
                     self.t.status, self.t.error = TrajectoryStatus.BOOT_ERROR, f"task container: {exc}"
@@ -1455,7 +1372,7 @@ class TrialExecution:
             session += 1
             await control.position(index, session)
             if fire.patch is not None:
-                await control.patch(self.fire_patch(fire.patch))
+                await control.patch(fire_patch(self.task, fire.patch))
             job = await control.fire(fire)  # advances the clock, then selects the job; misses are logged
             try:
                 await box.set_clock(fire.at)  # the box's wall clock follows the world's
@@ -1656,14 +1573,6 @@ class TrialExecution:
         )
         self.t.extra["tau2_recorded"] = self.tau2_recorded
 
-    def fire_patch(self, name: str) -> WorldPatch:
-        """A fire's patch, read from the task directory, under the trial's persona (`rebind_persona`)."""
-        patch = load_patch(self.task.path, name, self.task.now)
-        seeded = self.plan.task.world.user.email
-        return WorldPatch.model_validate(
-            rebind_value(patch.model_dump(mode="json"), seeded, self.task.world.user.email)
-        )
-
     async def attach(self, box: Box, turn: Turn) -> tuple[str, tuple[str, ...]]:
         rels: list[str] = []
         for att in turn.attachments:
@@ -1793,7 +1702,7 @@ class TrialExecution:
             return None
         try:
             report = await self.s.svc.meter_client().report(self.meter_key)
-        except (httpx.HTTPError, BoxError) as exc:
+        except (httpx.HTTPError, BoxError, HostingError) as exc:
             self.invalid.append(f"meter unreachable: {exc}")
             return None
         return report
@@ -2000,7 +1909,7 @@ async def plan_harness(name: str, tasks: Sequence[Task], run_isolation: Isolatio
                 versions.add(await harness.version(box))
             finally:
                 await box.close()
-        except (HarnessError, BoxError, OSError) as exc:
+        except (HarnessError, BoxError, HostingError, OSError) as exc:
             failed[kind] = str(exc)
     if not versions:
         reason = "; ".join(f"{kind} box: {why}" for kind, why in failed.items())

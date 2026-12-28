@@ -31,13 +31,14 @@ from parallax import provenance
 from parallax.ci import write_workflow
 from parallax.cli import OK, main
 from parallax.models import CostSource, Isolation, Verdict
-from parallax.runner import RunOptions, latest_results, run_async, serve_embedded
+from parallax.runner import RunOptions, latest_results, run_async
 from parallax.task import resolve
 from parallax.track.compare import VERIFIED
 from parallax.track.projection import TrackedRun, project
 from parallax.track.rows import load_run
 from parallax.track.sink import EPOCH, EVIDENCE, connect, experiment_id_for, list_runs, metadata_value, root_ids
 from parallax.track.upload import SEAL, pending, seal
+from parallax.world.hosting import serve_embedded
 from tests.smoke.judge_replay import JudgeReplay
 from tests.smoke.langfuse_stack import Stack, langfuse_stack, remaining
 from tests.smoke.test_controls import FALLBACK_MODEL, TASK

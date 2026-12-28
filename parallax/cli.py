@@ -23,6 +23,7 @@ from parallax.models import Isolation, Task, TrialResult, Verdict
 from parallax.task import SelectError, TaskError, discover, lint, lint_suites, rebind_persona, resolve, suite_roots
 from parallax.track.projection import DEFAULT_DATASET
 from parallax.track.sink import LANGFUSE_ERRORS, TrackError
+from parallax.world.hosting import HostingError
 
 if TYPE_CHECKING:
     from langfuse import Langfuse
@@ -632,7 +633,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (UsageError, TaskError, SelectError, JudgeConfigError, ValueError, FileExistsError) as exc:
         print(f"parallax: {exc}", file=sys.stderr)
         return USAGE
-    except (BoxError, HarnessError, *LANGFUSE_ERRORS) as exc:
+    except (BoxError, HarnessError, HostingError, *LANGFUSE_ERRORS) as exc:
         print(f"parallax: environment: {exc}", file=sys.stderr)
         return ENVIRONMENT
     except KeyboardInterrupt:
