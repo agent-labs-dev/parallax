@@ -1,14 +1,14 @@
 [project]
 name = "parallax-evals"
 dynamic = ["version"]
-description = "Agent evaluations on seeded MCP worlds, recorded and compared in Langfuse."
+description = "Compare agent harnesses on the same tasks in seeded MCP worlds."
 readme = "README.md"
 requires-python = ">=3.13"
 license = "MIT AND CC-BY-4.0"
 # THIRD_PARTY.md is listed so both archives carry the provenance the notices point to.
 license-files = ["LICENSE", "LICENSE-DATA", "NOTICE", "THIRD_PARTY.md"]
 dependencies = [
-    # 2.12 for `Field(exclude_if=...)` (HarnessInfo.remote_box).
+    # 2.12 for `Field(exclude_if=...)`.
     "pydantic>=2.14.3",
     # Pinned to the 2.x line: the world server uses only the low-level Server, the
     # streamable-HTTP app and the client.
@@ -19,13 +19,9 @@ dependencies = [
     "starlette",
     "uvicorn",
     "pyyaml",
-    "genai-prices",
     "croniter",
     # Persona and scheduler timezones resolve through zoneinfo; slim images ship no tz database.
     "tzdata",
-    # Langfuse holds every result; 5.1 for caller-supplied experiment ids.
-    "langfuse>=5.2.0,<6",
-    "opentelemetry-sdk",
     # Runs tasks: samples, sandboxes, limits, scoring and logs (`parallax.scenario`).
     "inspect-ai>=0.3.298,<0.4",
     # Inspect's sandbox bridge needs openai to start, and anthropic for the wire that keeps reasoning apart from text.
@@ -33,52 +29,12 @@ dependencies = [
     "anthropic>=2.25,<3",
 ]
 
-[project.optional-dependencies]
-browser = [
-    "browser-use-sdk==3.12.1",
-    # BU Bench ships its tasks Fernet-encrypted upstream (`parallax.official_suites`).
-    "cryptography>=43",
-    "websockets>=17.4,<18",
-]
-
-[project.entry-points."parallax.harnesses"]
-browser-use-cloud = "parallax.harnesses.browser:BrowserHarnessCloud"
-browser-use-oss = "parallax.harnesses.browser:BrowserHarnessOSS"
-browser-use-1 = "parallax.harnesses.browser:BrowserHarnessBrowserUse1"
-browser-use-1-luna = "parallax.harnesses.browser:BrowserHarnessLuna"
-browser-harness = "parallax.harnesses.browser:BrowserHarnessRunner"
-browser-harness-claude-code = "parallax.harnesses.browser:BrowserHarnessClaudeCode"
-agent-browser = "parallax.harnesses.browser:AgentBrowserRunner"
-cua-codex = "parallax.harnesses.browser:CuaCodexHarness"
-
-[project.entry-points."parallax.browser_observers"]
-plain-cdp = "parallax.harnesses.browser.observer:PlainCDPObserver"
-
-[project.entry-points."parallax.task_sources"]
-bu-bench = "parallax.official_suites:bu_tasks"
-online-mind2web = "parallax.official_suites:mind2web_tasks"
-live-web = "parallax.live_web:task_records"
-terminal-bench-2 = "parallax.harbor_tasks:terminal_bench_tasks"
-terminal-bench-2-corrected = "parallax.harbor_tasks:corrected_terminal_bench_tasks"
-tau2 = "parallax.official_suites:tau2_tasks"
-
-[project.entry-points."parallax.task_extensions"]
-official-bu-bench = "parallax.official_suites:BU_POLICY_EXTENSION"
-official-online-mind2web = "parallax.official_suites:MIND2WEB_POLICY_EXTENSION"
-official-terminal-bench-2 = "parallax.harbor_tasks:TB2_POLICY_EXTENSION"
-official-terminal-bench-2-corrected = "parallax.harbor_tasks:TB2_CORRECTED_EXTENSION"
-official-tau2 = "parallax.official_suites:TAU2_POLICY_EXTENSION"
-
 [dependency-groups]
 # What a task's command checks import when trusted verify runs them on the host (`web_isolation=flags`):
 # `python -m pytest` there is the runner venv's interpreter. parallax/verify.Dockerfile holds the same.
 verify = ["pytest"]
 dev = [
     { include-group = "verify" },
-    # The browser harness tests build the hosted SDK's own response models.
-    "parallax-evals[browser]",
-    # The judge bridge meters this SDK. The upstream judges pin older majors (1.x, 2.x); the hook it wraps is the same.
-    "openai==3.59.0",
     "pytest-asyncio",
     "pytest-xdist>=3.8.0",
     "ruff",
@@ -104,7 +60,6 @@ packages = ["parallax"]
 # Non-Python package data. Hatch ships every file under a listed package unless
 # VCS-ignored; the explicit include documents what the runtime reads from disk.
 artifacts = [
-    "parallax/harnesses/manifests/*.toml",
     "parallax/*.Dockerfile",
     "parallax/agents/*.Dockerfile",
     "parallax/agents/*.yaml",
@@ -118,13 +73,12 @@ testpaths = ["tests/core", "tests/world", "tests/harnesses"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 # importlib mode lets test dirs stay namespace dirs (no __init__.py) without basename clashes.
-addopts = "--import-mode=importlib -m 'not langfuse'"
+addopts = "--import-mode=importlib"
 # Shared test helpers, such as `dir_store`, import by module name.
 pythonpath = ["tests/core"]
 # Task fixtures ship their own verify-time tests (run inside the task box), not suite tests.
 norecursedirs = [".*", "__pycache__", "fixtures"]
 markers = [
-    "langfuse: starts a throwaway self-hosted Langfuse in Docker; opt in with `-m langfuse`",
     "docker: needs a working docker daemon; skipped when `docker info` fails",
 ]
 

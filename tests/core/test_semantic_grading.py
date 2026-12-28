@@ -285,27 +285,6 @@ async def test_large_evidence_is_sent_whole() -> None:
     assert graded.checks[0].passed is True
 
 
-def test_judge_configuration_changes_resume_identity(monkeypatch: pytest.MonkeyPatch) -> None:
-    from parallax.semantic import policy_identity
-
-    monkeypatch.delenv("PARALLAX_JUDGE_BASE_URL", raising=False)
-    before = policy_identity()
-    monkeypatch.setenv("PARALLAX_JUDGE_BASE_URL", "https://other/v1")
-    assert policy_identity() != before
-
-
-def test_a_provider_pin_changes_resume_identity(monkeypatch: pytest.MonkeyPatch) -> None:
-    from parallax.judge import PROVIDERS_ENV
-    from parallax.semantic import policy_identity
-
-    monkeypatch.setenv("PARALLAX_JUDGE_API_KEY", "k")
-    monkeypatch.setenv("PARALLAX_JUDGE_BASE_URL", "https://openrouter.ai/api/v1")
-    monkeypatch.delenv(PROVIDERS_ENV, raising=False)
-    before = policy_identity()
-    monkeypatch.setenv(PROVIDERS_ENV, "deepinfra")
-    assert policy_identity() != before
-
-
 async def test_world_failure_is_execution_invalid_before_judging() -> None:
     from parallax.semantic import grade_checks
 
@@ -680,12 +659,9 @@ async def test_screenshots_reach_the_panel_as_images_once_each() -> None:
     assert "a request" in (images.over_limits(found, capped) or "")
 
 
-@pytest.mark.parametrize("named", [False, True])
-async def test_a_grading_policy_grades_its_checks_from_product_state(
-    monkeypatch: pytest.MonkeyPatch, named: bool
-) -> None:
+async def test_a_grading_policy_grades_its_checks_from_product_state(monkeypatch: pytest.MonkeyPatch) -> None:
     from parallax import extensions
-    from parallax.semantic import DIAGNOSTIC_SCOPE, grade_checks, policy_identity
+    from parallax.semantic import DIAGNOSTIC_SCOPE, grade_checks
     from pydantic import BaseModel
 
     outcome = RubricCheck(id="renamed", kind="rubric", mode="missing_action", items=("Was the channel renamed?",))
@@ -696,7 +672,6 @@ async def test_a_grading_policy_grades_its_checks_from_product_state(
     )
     ext = extensions.TaskExtension("fake", BaseModel, policy=policy)
     monkeypatch.setattr(extensions, "task_extensions", lambda: {"fake": ext})
-    monkeypatch.setattr(extensions, "grading_policies", lambda: {policy.id: policy})
     sent = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -704,8 +679,7 @@ async def test_a_grading_policy_grades_its_checks_from_product_state(
         sent.append(body)
         return httpx.Response(200, json=_votes(dict.fromkeys(body["questions"], True)))
 
-    selection = {"grading": policy.id} if named else {"extensions": {"fake": {}}}
-    task = TASK.model_copy(update={"checks": CheckSet(checks=(CHECK,)), **selection})
+    task = TASK.model_copy(update={"checks": CheckSet(checks=(CHECK,)), "extensions": {"fake": {}}})
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         graded = await grade_checks(
             task,
@@ -723,7 +697,7 @@ async def test_a_grading_policy_grades_its_checks_from_product_state(
     assert validity["diagnostic_scope"] == "Read final state for renames."
     assert quality["diagnostic_scope"] == {"policy": validity["diagnostic_scope"], "tool_trace": DIAGNOSTIC_SCOPE}
     assert validity["product"] == quality["product"] == {"channel": "renamed"}
-    assert "product-v1" in policy_identity()
+    assert {j.policy for j in graded.judgments} == {"product-v1:validity", "product-v1:quality"}
 
 
 def test_a_seeded_photo_is_judged_by_its_fingerprint(tmp_path: Path) -> None:
@@ -827,21 +801,13 @@ async def test_the_quality_judge_is_told_the_date_the_trial_ran() -> None:
     assert sent == ["Thursday 2026-12-10"]
 
 
-def test_the_run_date_is_the_clock_the_agent_saw_in_the_persona_timezone_else_utc() -> None:
+def test_the_run_date_is_the_day_the_trial_ran_in_the_users_timezone() -> None:
     from parallax.task import run_date
 
-    wall = datetime(2026, 12, 10, 23, 30, tzinfo=UTC)
-    seed = TASK.world.model_copy(
-        update={
-            "now": datetime(2026, 12, 10, 23, 30, tzinfo=UTC),
-            "user": TASK.world.user.model_copy(update={"timezone": "Asia/Tokyo"}),
-        }
-    )
-    assert run_date(seed, wall, world_clock=True) == "Friday 2026-12-11"
-    assert run_date(None, wall, world_clock=True) == "Thursday 2026-12-10"
-    # A harness on the real clock was shown the wall date, whatever the seed's clock says.
-    on_wall = seed.model_copy(update={"now": datetime(2026, 10, 14, 9, 0, tzinfo=UTC)})
-    assert run_date(on_wall, wall, world_clock=False) == "Friday 2026-12-11"
+    user = TASK.world.user.model_copy(update={"timezone": "Asia/Tokyo"})
+    ran = datetime(2026, 12, 10, 23, 30, tzinfo=UTC)
+    task = TASK.model_copy(update={"loaded_at": ran, "world": TASK.world.model_copy(update={"user": user})})
+    assert run_date(task) == "Friday 2026-12-11"
 
 
 async def test_every_panel_models_raw_vote_is_recorded_beside_the_decision() -> None:

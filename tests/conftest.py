@@ -1,4 +1,4 @@
-"""Shared test configuration for the v2 suites (tests/core, tests/world, tests/harnesses)."""
+"""Shared test configuration for the suites (tests/core, tests/world, tests/harnesses)."""
 
 from __future__ import annotations
 
@@ -34,5 +34,3 @@ def offline_judges(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for key in ("OPENROUTER_API_KEY", "PARALLAX_JUDGE_API_KEY", "PARALLAX_JUDGE_MODELS", "PARALLAX_JUDGE_PROVIDERS"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    for key in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
-        monkeypatch.delenv(key, raising=False)

@@ -1,6 +1,6 @@
 """World core: the stateful mock world one trial talks to.
 
-The world owns every table of every mounted service, the frozen clock, the fault
+The world owns every table of every mounted service, the world's clock, the fault
 schedule, the call log and the seed baseline the final state is diffed against.
 Services only ever see it through the `WorldState` protocol.
 """
@@ -98,20 +98,15 @@ class World:
         self._lock = asyncio.Lock()
 
     @classmethod
-    def for_task(cls, task: Task, *, mount_defaults: bool | None = None) -> World:
-        """Build the task world, mounting synthetic default services only for MCP tasks.
-
-        A sidecar uses the host's explicit `mount_defaults` decision; local callers resolve
-        extension defaults here. The MCP capability requirement applies in both cases.
-        """
+    def for_task(cls, task: Task) -> World:
+        """The task's world, with the default synthetic services only where the task asks for MCP and its extension
+        does not bring its own."""
         from parallax import extensions
         from parallax.models import Capability
         from parallax.world.services import DEFAULT_SERVICES
 
         mcp = Capability.MCP in task.meta.requires
-        if mount_defaults is None:
-            mount_defaults = mcp and extensions.default_services(task)
-        defaults = DEFAULT_SERVICES if mcp and mount_defaults else ()
+        defaults = DEFAULT_SERVICES if mcp and extensions.default_services(task) else ()
         names = tuple(dict.fromkeys((*defaults, *task.meta.services)))
         return cls(task.world, names, task.meta.faults)
 
@@ -164,7 +159,7 @@ class World:
         self._now = to
 
     def apply_patch(self, patch: WorldPatch) -> None:
-        # The baseline absorbs every runner patch too: the diff (and every `unchanged`
+        # The baseline absorbs every task patch too: the diff (and every `unchanged`
         # check) must describe what the agent did, not what the scenario injected.
         _apply_strict(self._baseline, patch)
         _apply_lenient(self._state, patch)

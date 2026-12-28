@@ -13,6 +13,11 @@ All notable changes to Parallax are recorded here. The format follows
 
 ### Removed
 
+- The execution engine: the box, the metering proxy, the sidecar, the frozen container clock, retry rounds and row files. Inspect runs, limits, logs and resumes trials.
+- The `openclaw`, `claude-code` and `codex` manifests and the browser harnesses. A harness is now a `parallax.agents.Product` in an installed package, and Hermes is the one built in. 2.0.0.dev80 is the last release with the others.
+- The Terminal-Bench 2, tau2, Online-Mind2Web, BU Bench and live-web task sources, the `parallax.task_sources`, `parallax.observers`, `parallax.provenance` and `parallax.run_artifacts` entry points, and world-less tasks. Inspect runs published benchmarks directly.
+- The desktop images and recorder. Tasks can still declare `desktop`, for an installed product that has one.
+- `python -m parallax.world`, and the `browser` extra.
 - `parallax report`, `upload`, `regrade`, `watch` and `ci init`, and the Langfuse record they kept. `inspect view` shows a run, and `inspect score` grades its logs again.
 
 ## [2.0.0.dev80] - 2026-12-28

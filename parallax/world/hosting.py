@@ -20,7 +20,7 @@ import uvicorn
 from starlette.types import ASGIApp
 
 from parallax.world.core import World
-from parallax.world.server import WorldServer
+from parallax.world.server import IDENTITY_PATH, MCP_PATH, WorldServer
 
 PUBLIC_URL = "PARALLAX_WORLD_PUBLIC_URL"  # where a product on another machine reaches this one's listener
 PORT = "PARALLAX_WORLD_PORT"  # the port that URL leads to
@@ -68,48 +68,26 @@ async def serve_embedded(app: ASGIApp, host: str, port: int = 0) -> Embedded:
     return Embedded(server=server, task=task, port=port)
 
 
-def world_bind_host(public_url: str | None) -> str:
-    return "0.0.0.0" if public_url else "127.0.0.1"
-
-
-def advertised_world_mcp_url(public_url: str | None, world_local: str) -> str:
-    return f"{public_url.rstrip('/')}/mcp" if public_url is not None else f"{world_local.rstrip('/')}/mcp"
-
-
 PUBLIC_WORLD_WAIT_S = 60.0  # a fresh quick tunnel's hostname can take some seconds to resolve
 
 
-async def check_public_world(
-    public_url: str, world_local: str, *, token: str | None = None, nonce: str | None = None
-) -> None:
-    """The public URL must reach this run's world server: its `/mcp` answers exactly as the local one.
-    A tunnel routed elsewhere would otherwise hand every remote trial an empty world."""
-    path = "/_identity" if token is not None else "/mcp"
-    public = f"{public_url.rstrip('/')}{path}"
-    headers = {"Authorization": f"Bearer {token}"} if token is not None else {}
-    async with httpx.AsyncClient(timeout=10.0) as http:
-        local = await http.get(f"{world_local}{path}", headers=headers)
+async def check_public_world(public: str, local: str, token: str) -> None:
+    """The public URL must reach this run's world server: a tunnel routed elsewhere would otherwise hand every remote
+    trial a world nobody reads."""
+    headers = {"Authorization": f"Bearer {token}"}
+    async with httpx.AsyncClient(timeout=10.0, headers=headers) as http:
+        ours = (await http.get(f"{local}{IDENTITY_PATH}")).raise_for_status().content
         deadline = time.monotonic() + PUBLIC_WORLD_WAIT_S
         while True:
             try:
-                seen = await http.get(public, headers=headers)
-                same_identity = (
-                    token is not None
-                    and nonce is not None
-                    and local.status_code == 200
-                    and seen.status_code == 200
-                    and local.json().get("nonce") == nonce
-                    and seen.json().get("nonce") == nonce
-                )
-                if same_identity or (
-                    token is None and (seen.status_code, seen.content) == (local.status_code, local.content)
-                ):
+                seen = await http.get(f"{public}{IDENTITY_PATH}")
+                if seen.content == ours:
                     return
                 answer = f"HTTP {seen.status_code}"
             except httpx.TransportError as exc:
-                answer = f"{type(exc).__name__}"
+                answer = type(exc).__name__
             if time.monotonic() > deadline:
-                raise HostingError(f"the public world URL {public} does not reach this run's world server ({answer})")
+                raise HostingError(f"{PUBLIC_URL}={public} does not reach this run's world server ({answer})")
             await asyncio.sleep(1.0)
 
 
@@ -134,24 +112,23 @@ _turnstile = anyio.Lock()
 async def served(world: World) -> AsyncGenerator[Served]:
     """`world` over HTTP while the block runs. The first trial in opens the listener and the last one out closes it."""
     global _listener
-    public = os.environ.get(PUBLIC_URL) or None
+    public = os.environ.get(PUBLIC_URL, "").rstrip("/")
     async with _turnstile:
         if _listener is None:
             server = WorldServer()
-            _listener = Listener(
-                server, await serve_embedded(server.app(), world_bind_host(public), int(os.environ.get(PORT) or 0))
-            )
+            host = "0.0.0.0" if public else "127.0.0.1"
+            _listener = Listener(server, await serve_embedded(server.app(), host, int(os.environ.get(PORT) or 0)))
         listener = _listener
         listener.users += 1
     try:
-        token, control = listener.server.register(world)
+        token = listener.server.register(world)
         try:
-            local = f"http://127.0.0.1:{listener.embedded.port}"
-            if public is not None:
-                await check_public_world(public, local, token=token, nonce=listener.server.nonce_for(token))
-            yield Served(advertised_world_mcp_url(public, local), token)
+            base = f"http://127.0.0.1:{listener.embedded.port}"
+            if public:
+                await check_public_world(public, base, token)
+            yield Served(f"{public or base}{MCP_PATH}", token)
         finally:
-            listener.server.unregister(control)
+            listener.server.unregister(token)
     finally:
         with anyio.CancelScope(shield=True):
             async with _turnstile:

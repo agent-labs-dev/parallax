@@ -53,7 +53,7 @@ def rules_hit(root: Path, *, tree: bool = True, docker: bool = False) -> set[str
         ("staging/x/README.md", "x", Rule.STAGING_PATH),
         ("runs/20260101T000000Z/manifest.json", "{}", Rule.RUN_OUTPUT),
         ("docs/results.jsonl", "{}", Rule.RUN_OUTPUT),
-        ("examples/upload.json", "{}", Rule.RUN_OUTPUT),
+        ("examples/run.eval", "{}", Rule.RUN_OUTPUT),
         ("docs/big.json", "[" + "0," * 200_000 + "0]", Rule.RUN_OUTPUT),
         ("docs/a.md", "ran it in " + "Fast" + "browse", Rule.PRIVATE_TERM),
         ("docs/results/fixture.json", "{}", Rule.PRIVATE_REPORT),

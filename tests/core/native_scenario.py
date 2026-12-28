@@ -1,6 +1,6 @@
 """Run one task natively on Inspect AI with a scripted control in a Docker sandbox, and print what the log holds.
 
-A script, not a test module: `test_scenario.py` starts it in a fresh process, where importing the Parallax runner fails.
+A script, not a test module: `test_scenario.py` starts it in a fresh process.
 """
 
 from __future__ import annotations
@@ -11,39 +11,21 @@ import subprocess
 import sys
 from contextlib import asynccontextmanager
 from functools import partial
-from importlib.abc import MetaPathFinder
 from pathlib import Path
 
-BANNED = {f"parallax.{m}" for m in (
-    "runner", "trials", "scheduling", "inspect_ai", "services", "box", "meter", "egress", "lifecycle", "recording",
-    "controls", "planning")}  # fmt: skip
-
-
-class Guard(MetaPathFinder):
-    def find_spec(self, name, path=None, target=None):
-        if name in BANNED:
-            raise ImportError(f"the native path imported the old engine: {name}")
-        return None
-
-
-sys.meta_path.insert(0, Guard())
-
-import yaml  # noqa: E402
-from inspect_ai import eval as run_eval  # noqa: E402
-from inspect_ai import score as rescore  # noqa: E402
-from inspect_ai.agent import AgentState, BridgedToolsSpec, agent, sandbox_agent_bridge  # noqa: E402
-from inspect_ai.log import read_eval_log  # noqa: E402
-from inspect_ai.model import ModelOutput  # noqa: E402
-from inspect_ai.scorer import Score, Target, accuracy, scorer  # noqa: E402
-from inspect_ai.util import sandbox  # noqa: E402
-from parallax import extensions  # noqa: E402
-from parallax.harnesses.oracle import substitute  # noqa: E402
-from parallax.scenario import COMPLETE, SOURCE, Trial, evaluation, evidence  # noqa: E402
-from parallax.task import load_task  # noqa: E402
+import yaml
+from inspect_ai import eval as run_eval
+from inspect_ai import score as rescore
+from inspect_ai.agent import AgentState, BridgedToolsSpec, agent, sandbox_agent_bridge
+from inspect_ai.log import read_eval_log
+from inspect_ai.model import ModelOutput
+from inspect_ai.scorer import Score, Target, accuracy, scorer
+from inspect_ai.util import sandbox
+from parallax.agents.controls import substitute
+from parallax.scenario import COMPLETE, SOURCE, Trial, evaluation, evidence
+from parallax.task import load_task
 
 COMPOSE = Path(__file__).parent / "fixtures" / "native-compose.yaml"
-# The bundled benchmark extensions import the runner's box and egress code; no task here uses one.
-extensions.task_extensions = dict
 
 
 @asynccontextmanager
@@ -152,7 +134,6 @@ def main(task: str, out: str, fault: str = "") -> None:
         "rescored": [str(s.scores["world_rows"].value) for s in again.samples if s.scores],
         "receipt": saved.samples[0].scores["world_rows"].metadata if saved.samples and saved.samples[0].scores else None,
         "left_behind": sorted(containers() - before),
-        "old_engine_loaded": sorted(BANNED & set(sys.modules)),
     }, indent=1))  # fmt: skip
 
 

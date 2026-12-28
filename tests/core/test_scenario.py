@@ -26,7 +26,7 @@ def native(task: Path, out: Path, fault: str = "") -> dict:
     )  # fmt: skip
     assert done.returncode == 0, done.stderr
     report = json.loads(done.stdout[done.stdout.index("{\n") :])
-    assert report["left_behind"] == [] and report["old_engine_loaded"] == []
+    assert report["left_behind"] == []
     return report
 
 

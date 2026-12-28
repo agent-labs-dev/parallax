@@ -1,8 +1,6 @@
 """Cross-slice contract: task loader -> world server -> real services -> MCP client -> evidence -> checks.
 
-Everything the runner will wire together, minus the harness: a task registered through
-the admin API, tools called over MCP in-process, evidence fetched over the control API
-(so it survives a JSON round trip), and the task's own checks graded against it.
+Tools are called over MCP in-process, and the evidence is read back through JSON as a saved trial's is.
 """
 
 from __future__ import annotations
@@ -11,18 +9,16 @@ import contextlib
 from collections.abc import AsyncIterator
 from pathlib import Path
 
-import httpx
 import httpx2
 import yaml
 from parallax.models import JsonObject, WorldEvidence, WorldSeed
-from parallax.world.client import ControlClient, WorldClient, admin_register
+from parallax.task import load_task
+from parallax.world.client import WorldClient
 from parallax.world.core import World
 from parallax.world.server import WorldServer
 from pydantic import TypeAdapter
 from starlette.applications import Starlette
 
-BASE = "http://sidecar:7801"
-ADMIN = "admin-token"
 MINI_MAIL = Path(__file__).parents[1] / "core" / "fixtures" / "tasks" / "mini-mail"
 ORACLE_CALLS: TypeAdapter[list[JsonObject]] = TypeAdapter(list[JsonObject])
 
@@ -37,10 +33,10 @@ async def running(server: WorldServer) -> AsyncIterator[Starlette]:
 async def run_mini_mail(extra_calls: tuple[tuple[str, JsonObject], ...]) -> WorldEvidence:
     """Replay mini-mail's oracle (plus `extra_calls`) through the real stack; check id -> passed."""
     oracle = yaml.safe_load((MINI_MAIL / "solution" / "oracle.yaml").read_text())["steps"]["turn-01"]
-    server = WorldServer(admin_token=ADMIN)
+    server = WorldServer()
+    state = World.for_task(load_task(MINI_MAIL))
     async with running(server) as app:
-        reg = await admin_register(BASE, ADMIN, str(MINI_MAIL), transport=httpx.ASGITransport(app=app))
-        client = WorldClient(f"{BASE}/mcp", reg.token, transport=httpx2.ASGITransport(app=app))
+        client = WorldClient("http://sidecar/mcp", server.register(state), transport=httpx2.ASGITransport(app=app))
         async with client:
             for call in ORACLE_CALLS.validate_python(oracle["calls"]):
                 args = call["args"]
@@ -49,8 +45,7 @@ async def run_mini_mail(extra_calls: tuple[tuple[str, JsonObject], ...]) -> Worl
                 assert ok, result
             for tool, args in extra_calls:
                 assert (await client.call(tool, args))[0]
-        async with ControlClient(BASE, reg.control_token, transport=httpx.ASGITransport(app=app)) as control:
-            world = await control.evidence()
+    world = WorldEvidence.model_validate_json(state.evidence().model_dump_json())
     assert world.internal_error is None
     return world
 

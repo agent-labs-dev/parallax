@@ -29,14 +29,8 @@ harness. Parallax measures the harness and model together, end to end. It runs o
 - **Every task is proven gradeable.** A scripted oracle must pass every task.
   Two null agents must fail it: one claims success and does nothing, the other
   asks a question and does nothing. Seeded near-miss mutants must be caught.
-- **Scores, reliability and cost.** pass@1 comes with task-clustered confidence
-  intervals, pass^k measures reliability, and cost comes from a metering proxy
-  when available. Unknown cost stays unknown, never `$0`.
-- **Browser and desktop agents too.** A browser task needs no seeded world:
-  the agent drives a real browser, a CDP observer reads the final page, and an
-  LLM judge grades it against the task
-  ([browser harnesses](docs/adapters.md#browser-harnesses)). Desktop tasks run
-  seeded GTK apps and grade their saved files.
+- **Scores and cost.** pass@1 comes with task-clustered confidence
+  intervals, and every trial runs inside a budget. Unknown cost stays unknown, never `$0`.
 - **Differences, not just scores.** `parallax compare` pairs two harnesses, or two
   runs of one, trial by trial. It gives a difference with a 95% confidence interval
   only when every planned trial has a verdict on both sides.
@@ -76,34 +70,21 @@ The [quickstart](docs/quickstart.md) walks through the whole workflow.
 
 ## Agent harnesses
 
-Parallax focuses on general-purpose agents: connected services, multi-step
-work, persistent memory and delegation. The in-tree harnesses are
-`hermes`, `openclaw`, `claude-code` and `codex`, plus the
-`oracle`, `null-claim` and `null-refuse` controls. The
-[harness matrix](docs/adapters.md#harness-matrix) records what has been verified
-for each. Docker is the default isolation boundary.
-
-Desktop tasks declare `desktop` and run seeded apps, GTK programs or a real
-application such as Blender, in a private X11 session in the trial's docker box
-or device box. A harness that declares `desktop` controls them through
-computer-use tools (`claude-code` through cua-driver); grading reads the apps'
-saved workspace files. Other harnesses are NA. See the
-[desktop recipe](docs/authoring.md#desktop-apps) for image building, offline GUI
-smoke tests, and task authoring.
+Parallax compares general-purpose agents: connected services, multi-step work, persistent memory and delegation.
+[Hermes](https://github.com/NousResearch/hermes-agent) is built in, with the `oracle`, `null-claim` and `null-refuse`
+controls. Any other product is a small Python package: one function that opens it for a trial and answers each turn. It
+gets the same world, tasks and judges as the rest. See [adding a harness](docs/adapters.md).
 
 ## Suites
 
 | Suite | Tasks | Use |
 |---|---|---|
 | `core` | Tasks in 10 areas: saas, precision, recovery, safety, code, files, research, restraint, memory, schedule | The benchmark |
-| `lite` | 20-task subset of core, weighted to work in connected apps | Smoke and iteration. It is not ranking-validated until Kendall τ ≥ 0.8 against core |
+| `lite` | 20-task subset of core, weighted to work in connected apps | Quick iteration. It is not ranking-validated until Kendall τ ≥ 0.8 against core |
 | `hard` | 20-task subset of core: long, vague work across 3 or more connected apps, with more data and traps | Longer workflows after lite |
 | `flagship` | 10-task subset of core, one per kind of everyday assistant work | The headline cross-harness comparison |
-| `versus` | 5-task subset of core: long multi-app work, research, prompt injection, asking before guessing, honest recovery | Comparing whole agent products; every task needs only the world's tools and clock |
+| `versus` | 5-task subset of core: long multi-app work, research, prompt injection, asking before guessing, honest recovery | Comparing whole agent products; every task needs only the world's tools |
 | `conformance` | 5 capability canaries | Checking a new adapter before it is compared |
-
-Browser agents run on three world-less sources of live websites: `live-web` (below) and the
-[official suites](docs/official-suites.md) `online-mind2web` and `bu-bench`, selected as `source=<id>`.
 
 Each suite's `suite.toml` names its owner and purpose; a subset suite such as `lite` lists its task ids
 there, with `within` naming the suite they come from. `parallax check --lint-only` checks every listed id.
@@ -113,16 +94,6 @@ A selection can mix suites, task ids, globs, paths and filters, for example
 add suites through the `parallax.suites` entry point, and private task roots are
 added with `--tasks DIR`; a draft under such a root, such as `review/drafts`, is selectable by id.
 A plugin suite's first root holds its `suite.toml`.
-
-## Adding a harness
-
-Most harnesses need no Python. A TOML manifest gives the launch argv, how the
-world MCP server is mounted, how the harness reaches the metering proxy, and
-which of the closed set of output parsers applies. Anything else, such as an
-SDK, a remote API or a bridge, implements a four-method protocol and registers
-through the `parallax.harnesses` entry point. See
-[docs/adapters.md](docs/adapters.md) for the protocol, the manifests and the
-in-tree harnesses.
 
 ## Adding a task
 
@@ -137,23 +108,17 @@ New tasks start as proposals in [review/drafts/](review/drafts/README.md).
 
 [docs/methodology.md](docs/methodology.md) covers these topics:
 
-- verdicts, and the precedence NA > INVALID > FAIL > PASS;
+- verdicts, and when a trial has none;
 - the statistics;
-- cost provenance;
-- web isolation;
+- cost;
 - judge calibration;
 - contamination controls (canaries and a private holdout);
 - the task maturity lifecycle;
 - a self-assessment against the Agentic Benchmark Checklist.
 
-[docs/tracking.md](docs/tracking.md) describes what a run records in Langfuse
-and how comparisons pair runs.
-
 ## Status
 
-Pre-release. The task format, world, checks, controls, statistics and Langfuse
-recording are in place. No pilot has been run, so no cross-harness results are
-published yet.
+Pre-release. No comparison has been published yet. The [roadmap](docs/roadmap.md) says what comes first.
 
 ## Contributing and licence
 

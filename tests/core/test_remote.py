@@ -108,5 +108,7 @@ async def test_a_public_url_that_leads_elsewhere_is_refused_and_closes_the_liste
 def test_an_entry_point_that_is_not_a_product_or_not_installed_is_refused(monkeypatch):
     with pytest.raises(ValueError, match="0 installed packages"):
         load("nowhere")
+    entry = SimpleNamespace(name="other", value="pkg:thing", load=object)
+    monkeypatch.setattr(agents, "entry_points", lambda group: [entry])
     with pytest.raises(ValueError, match="not a parallax.agents.Product"):
-        load("browser-use-oss")
+        load("other")

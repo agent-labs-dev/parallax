@@ -1,4 +1,4 @@
-"""Task extensions validate plugin metadata blocks and impose lane rules; provenance sources add fields."""
+"""Task extensions validate plugin metadata blocks and impose lane rules."""
 
 from __future__ import annotations
 
@@ -8,14 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from parallax import extensions, plugins, provenance
+from parallax import cli, extensions, plugins
 from parallax.extensions import LaneRules, TaskExtension, check_lanes
-from parallax.models import Capability, Isolation, Model, Task
-from parallax.runner import RunOptions, run_async
+from parallax.models import Capability, Model, Task
 from parallax.task import TaskError, lint, load_task, mounted_services
 
 TASKS = Path(__file__).parent / "fixtures" / "tasks"
-R1 = Path(__file__).parent / "fixtures" / "runs" / "r1"
 
 
 class FakeBlock(Model):
@@ -54,11 +52,11 @@ def test_an_unknown_namespace_is_a_load_error(tmp_path: Path, fake_registered: N
         load_task(_task_with(tmp_path, "[metadata.other]\nlevel = 1"))
 
 
-async def test_extension_lane_rules_block_a_disallowed_harness(tmp_path: Path, fake_registered: None) -> None:
-    task = load_task(_task_with(tmp_path, "[metadata.fake]\nlevel = 1"))
-    options = RunOptions(out=tmp_path / "r", isolation=Isolation.HOST, quiet=True)
-    with pytest.raises(ValueError, match="^Fake collection requires only remote and --concurrency 1$"):
-        await run_async([task], ["oracle"], [None], options)
+def test_extension_lane_rules_block_a_disallowed_harness(tmp_path: Path, fake_registered: None, capsys) -> None:
+    root = _task_with(tmp_path, "[metadata.fake]\nlevel = 1")
+    task = load_task(root)
+    assert cli.main(["run", str(root), "--harness", "oracle", "--budget", "1", "--reserve", "1"]) == cli.USAGE
+    assert "Fake collection requires only remote and --concurrency 1" in capsys.readouterr().err
     check_lanes([task], ["remote"], concurrency=1)
 
 
@@ -125,21 +123,6 @@ def test_only_a_real_account_extension_may_name_real_addresses(tmp_path: Path, m
         assert len(found) == problems
 
 
-def test_provenance_sources_are_merged_under_their_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    run = tmp_path / "run"
-    run.mkdir()
-    shutil.copy(R1 / "manifest.json", run / "manifest.json")
-    assert "extra" not in provenance.collect(run, {}).model_dump()
-    monkeypatch.setattr(provenance, "sources", lambda: {"fake": lambda run_dir: {"head": run_dir.name}})
-    p = provenance.collect(run, {})
-    assert p.extra == {"fake.head": "run"}
-    provenance.write(run, p)
-    assert provenance.read(run) == p
-    monkeypatch.setattr(provenance, "sources", lambda: {"a.b": lambda _: {"c": "1"}, "a": lambda _: {"b.c": "2"}})
-    with pytest.raises(ValueError, match="recorded twice"):
-        provenance.collect(run, {})
-
-
 @dataclass(frozen=True)
 class FakeEntryPoint:
     name: str
@@ -180,15 +163,6 @@ def test_the_loader_rejects_a_bad_entry_point(
     entry_points[extensions.ENTRY_POINT_GROUP] = registered
     with pytest.raises(error):
         extensions.task_extensions()
-
-
-def test_the_provenance_loader_rejects_a_repeated_source(entry_points: dict[str, list[FakeEntryPoint]]) -> None:
-    source = FakeEntryPoint("fake", lambda _: {})
-    entry_points[provenance.ENTRY_POINT_GROUP] = [source]
-    assert provenance.sources() == {"fake": source.target}
-    entry_points[provenance.ENTRY_POINT_GROUP] = [source, source]
-    with pytest.raises(ValueError, match="registered twice"):
-        provenance.sources()
 
 
 def test_a_task_without_a_parallax_table_is_a_load_error(tmp_path: Path) -> None:

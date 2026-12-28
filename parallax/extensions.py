@@ -2,13 +2,13 @@
 
 A plugin registers a `TaskExtension` under the `parallax.task_extensions` entry-point group. Core
 validates the block with the extension's model and enforces its lane rules without knowing the lane.
-Kept dependency-light: it must be importable from models, task and runner.
+Kept dependency-light: it must be importable from models and task.
 """
 
 from __future__ import annotations
 
 import functools
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -17,16 +17,9 @@ from pydantic import BaseModel, JsonValue
 from parallax import plugins
 
 if TYPE_CHECKING:
-    import httpx
-
-    from parallax.judge import JudgeConfig, JudgePanel
-    from parallax.judging import JudgePolicy
     from parallax.models import Check, Evidence, JsonObject, Task
-    from parallax.semantic import Graded
-    from parallax.track.rows import LoadedRun
 
 ENTRY_POINT_GROUP = "parallax.task_extensions"
-RUN_ARTIFACTS_GROUP = "parallax.run_artifacts"
 RESERVED = "parallax"  # the core `[metadata.parallax]` table
 
 
@@ -55,27 +48,6 @@ class LaneRules:
 
 
 @dataclass(frozen=True)
-class GradeRequest:
-    """Everything a policy's own `grade` may read of one trial; nothing here is a secret."""
-
-    task: Task
-    evidence: Evidence | None  # None for a world-less task
-    answers: tuple[str, ...]  # one per delivered turn
-    product: JsonObject | None  # the harness's `trial_metadata`, None when it reported none
-    execution: dict[str, JsonValue]  # status, error, notes and tool diagnostics, as the validity judge reads them
-    harness_model: str | None
-    panel: JudgePanel | None
-    judge_config: JudgeConfig | None
-    client: httpx.AsyncClient
-    # The task container parallax started and recorded for this trial, never a harness-reported
-    # name; None when the task needed none.
-    task_container: str | None = None
-    # Evidence parallax itself recorded during the trial (a tau2 transcript and termination
-    # reason from its own simulator/tool loop), never harness-reported; None when it recorded none.
-    runner_recorded: JsonObject | None = None
-
-
-@dataclass(frozen=True)
 class GradingPolicy:
     """Grades the extension's tasks from product state its harness reported, not the world alone."""
 
@@ -84,14 +56,6 @@ class GradingPolicy:
     # The judge's evidence from the world evidence and the harness's `trial_metadata` (None when it
     # reported none); raises `judge.MissingEvidence` when they cannot support a grade.
     evidence: Callable[[Task, Evidence, JsonObject | None], dict[str, JsonValue]]
-    # The policy grades the trial itself instead of the core judge flow over `evidence`: required for a
-    # world-less task, which has no world evidence. It returns one result per check in `checks`.
-    grade: Callable[[GradeRequest], Awaitable[Graded]] | None = None
-    # What its judge uses, when the policy declares it: its identity is recorded on every row it grades.
-    judge: JudgePolicy | None = None
-    # Source-owned identities may include a configured upstream model without changing the shared judge route.
-    identity: Callable[[], str] | None = None
-    uses_shared_judge: bool = True  # false if the grading policy works without the run's judge credential
 
 
 @dataclass(frozen=True)
@@ -111,9 +75,6 @@ class TaskExtension:
     # True when the block's task acts on real accounts it owns, so its addresses are real by design and
     # exempt from the synthetic-address lint. The secret lint still applies.
     real_accounts: bool = False
-    # True when the block's task runs on the product's own clock, so its agent sees the real date even on a harness
-    # that declares `world_clock`.
-    product_clock: bool = False
     policy: GradingPolicy | None = None
 
 
@@ -167,61 +128,8 @@ def real_accounts(task: Task) -> bool:
     return any(task_extensions()[ns].real_accounts for ns in task.extensions)
 
 
-def product_clock(task: Task) -> bool:
-    return any(task_extensions()[ns].product_clock for ns in task.extensions)
-
-
-@dataclass(frozen=True)
-class RunArtifact:
-    """A file a plugin adds to every finished run it can describe, such as a campaign ledger or a summary table.
-
-    `build` reads the run back and returns the file's bytes. It must be deterministic: the file is written into the run
-    directory when the run is sealed, so the seal hashes it, every item's evidence zip carries it, and the upload
-    rebuilds it and refuses a run whose rebuild differs from what was sealed. `path` is relative to the run directory,
-    outside `trials/`, and never one of Parallax's own files.
-    """
-
-    path: str
-    build: Callable[[LoadedRun], bytes]
-
-
-def run_artifacts() -> tuple[RunArtifact, ...]:
-    """Every `parallax.run_artifacts` entry point's artifact, by entry point name; paths must be distinct."""
-    found: list[RunArtifact] = []
-    for ep in plugins.entry_points_in(RUN_ARTIFACTS_GROUP):
-        artifact = ep.load()
-        if not isinstance(artifact, RunArtifact):
-            raise TypeError(f"run artifact {ep.value!r} is a {type(artifact).__name__}, not a RunArtifact")
-        found.append(artifact)
-    paths = [a.path for a in found]
-    if len(set(paths)) != len(paths):
-        raise ValueError(f"two run artifacts share a path: {sorted(paths)}")
-    return tuple(found)
-
-
-@functools.cache
-def grading_policies() -> Mapping[str, GradingPolicy]:
-    """Every grading policy a task source's record may name: Parallax's own and each extension's."""
-    from parallax.browser_evidence import BROWSER_EVIDENCE  # lazy: it imports the judge, which imports models
-
-    found: dict[str, GradingPolicy] = {BROWSER_EVIDENCE.id: BROWSER_EVIDENCE}
-    for ext in task_extensions().values():
-        if ext.policy is not None:
-            if ext.policy.id in found and found[ext.policy.id] is not ext.policy:
-                raise ValueError(f"grading policy {ext.policy.id!r} is registered twice")
-            found[ext.policy.id] = ext.policy
-    return found
-
-
 def grading_policy(task: Task) -> GradingPolicy | None:
     found = [p for ns in task.extensions if (p := task_extensions()[ns].policy) is not None]
-    if task.grading is not None:
-        policy = grading_policies().get(task.grading)
-        if policy is None:
-            raise ValueError(
-                f"task {task.meta.id} names grading policy {task.grading!r}; known: {sorted(grading_policies())}"
-            )
-        found.append(policy)
     if len(found) > 1:
         raise ValueError(f"task {task.meta.id} has {len(found)} grading policies; an extension owns at most one")
     return found[0] if found else None

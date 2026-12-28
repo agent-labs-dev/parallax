@@ -1,4 +1,4 @@
-"""Scheduler: the user's own jobs. The runner delivers each due job back to the agent as a new turn.
+"""Scheduler: the user's own jobs. Each due job is delivered back to the agent as a new turn.
 
 Tables:
 - jobs: {id, kind, spec, tz, title, instruction, active, created}

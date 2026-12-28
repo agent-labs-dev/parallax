@@ -65,8 +65,8 @@ def test_single_turn_task_loads_with_canary_stripped_and_seed_folded() -> None:
     assert [t.name for t in task.turns] == ["turn-01"]
     assert "canary" not in task.turns[0].text
     assert task.turns[0].text.endswith("Vendor B.\n")
-    assert set(task.seed.services) == {"mail", "contacts"}
-    assert task.seed.services["mail"]["messages"][0]["id"] == "m1"
+    assert set(task.world.services) == {"mail", "contacts"}
+    assert task.world.services["mail"]["messages"][0]["id"] == "m1"
     assert [m.id for m in task.mutations.mutations] == ["never-sent", "archives-lunch", "double-send"]
 
 
@@ -78,7 +78,7 @@ def test_date_placeholders_are_filled_from_one_moment_in_every_file(tmp_path: Pa
     saturday = datetime(2028, 2, 26, 23, 30, tzinfo=UTC)  # the week's last days, and a leap day ahead
     task = load_task(root, saturday)
     assert task.turns[0].text == "Due 2 March, cycle 2028-02-21 to 2028-02-27.\n"
-    assert (task.seed.now, task.now) == (saturday, saturday)
+    assert (task.world.now, task.now) == (saturday, saturday)
     assert load_task(root, saturday + timedelta(days=9)).hash == task.hash
 
 
@@ -497,8 +497,8 @@ def test_legacy_suite_compatibility_does_not_accept_invalid_metadata(tmp_path: P
 def test_rebinding_the_persona_moves_every_whole_address_and_keeps_the_task_identity() -> None:
     task = load_task(FIXTURES / "mini-mail")
     rebound = rebind_persona(task, "px-1@product.test")
-    assert rebound.seed.user.email == "px-1@product.test"
-    messages = rebound.seed.services["mail"]["messages"]
+    assert rebound.world.user.email == "px-1@product.test"
+    messages = rebound.world.services["mail"]["messages"]
     assert {tuple(m["to"]) for m in messages} == {("px-1@product.test",)}
     assert (rebound.hash, rebound.path, rebound.checks) == (task.hash, task.path, task.checks)  # no check names Alex
     assert rebind_persona(task, "ALEX@northwind.test") is task
