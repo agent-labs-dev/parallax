@@ -331,6 +331,11 @@ select a row with a quoted `harness|model` argument. Each side must
 resolve to one verified experiment. Use `parallax compare`
 for changes to the same harness over time.
 
+For an offline comparison, use `parallax pair --local RUN_DIR LEFT RIGHT`.
+Parallax reads `manifest.json` and the last attempt for each trial key in
+`results.jsonl`. Local reports are unverified and require no Langfuse connection.
+Both modes exclude validity controls and check the same task and judge evidence.
+
 The report estimates the difference in pass@1 (left minus right) between
 products as run. A request for the same model does not establish that both
 products used it. Inspect the observed models, cost sources, tools, network

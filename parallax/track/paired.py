@@ -1,13 +1,44 @@
-"""Compare two verified product rows from a single tracked run."""
+"""Compare two products from one local or verified tracked run."""
 
 import json
 from collections import Counter
 from collections.abc import Sequence
+from pathlib import Path
 
 from parallax.models import Verdict
 from parallax.paired import Outcome, TrialKey, compare
 from parallax.track.compare import VERIFIED, RunRecord
-from parallax.track.projection import ItemInput, ItemOutput, planned_task_sha256
+from parallax.track.projection import ItemInput, ItemOutput, planned_task_sha256, project
+from parallax.track.rows import load_run
+
+
+def product(runs: Sequence[RunRecord], name: str) -> RunRecord:
+    matches = [r for r in runs if r.metadata.get("harness") == name or r.row == name]
+    if len(matches) != 1:
+        raise ValueError(f"expected one experiment for {name}, found {len(matches)}")
+    return matches[0]
+
+
+def local_report(path: Path, left: str, right: str) -> str:
+    """Use the selected local attempts without claiming upload verification."""
+    try:
+        loaded = load_run(path)
+    except OSError as exc:
+        raise ValueError(f"cannot read local run: {exc}") from exc
+    projected = project(loaded)
+    runs = []
+    traces = {}
+    for spec in projected.runs:
+        meta = {k: v if isinstance(v, str) else json.dumps(v) for k, v in spec.metadata.items()}
+        runs.append(RunRecord(spec.name, spec.row, projected.created_at, meta, {}, {}))
+        traces[spec.row] = spec.traces
+
+    def items(row: RunRecord) -> list[tuple[ItemInput, ItemOutput]]:
+        return [(trace.input, trace.output) for trace in traces[row.row]]
+
+    a, b = product(runs, left), product(runs, right)
+    report = _report(a, b, items(a), items(b))
+    return f"Local run {projected.run_id} (unverified)\n{report}"
 
 
 def _summary(run: RunRecord, items: Sequence[tuple[ItemInput, ItemOutput]], total: int) -> str:
@@ -28,10 +59,23 @@ def paired_report(
     left_items: Sequence[tuple[ItemInput, ItemOutput]],
     right_items: Sequence[tuple[ItemInput, ItemOutput]],
 ) -> str:
-    """Reconstruct every planned repeat, including repeats missing from both uploads."""
+    """Require upload verification for both tracked experiments."""
     for row in (left, right):
-        if row.scores.get(VERIFIED) != 1 or row.metadata.get("validity_control") != "false":
+        if row.scores.get(VERIFIED) != 1:
             raise ValueError(f"{row.name} is not a verified product experiment")
+    return _report(left, right, left_items, right_items)
+
+
+def _report(
+    left: RunRecord,
+    right: RunRecord,
+    left_items: Sequence[tuple[ItemInput, ItemOutput]],
+    right_items: Sequence[tuple[ItemInput, ItemOutput]],
+) -> str:
+    """Reconstruct every planned repeat, including repeats missing on both sides."""
+    for row in (left, right):
+        if row.metadata.get("validity_control") != "false":
+            raise ValueError(f"{row.name} is not a product experiment")
     meta = left.metadata
     if not meta.get("harness") or not right.metadata.get("harness") or meta["harness"] == right.metadata["harness"]:
         raise ValueError("choose two different harnesses")

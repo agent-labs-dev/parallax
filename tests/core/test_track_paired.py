@@ -4,13 +4,34 @@ from pathlib import Path
 import pytest
 from parallax.models import Verdict
 from parallax.track.compare import VERIFIED, RunRecord
-from parallax.track.paired import paired_report
+from parallax.track.paired import local_report, paired_report
 from parallax.track.projection import ItemInput, ItemOutput, project
 from parallax.track.rows import load_run
 
+RUN = Path(__file__).parent / "fixtures/runs/r1"
+
+
+def test_local_report(tmp_path: Path) -> None:
+    report = local_report(RUN, "alpha|m1", "beta")
+    assert "Local run r1 (unverified)" in report
+    assert "paired 7/8" in report and "delta withheld" in report
+    with pytest.raises(ValueError, match="product experiment"):
+        local_report(RUN, "alpha", "oracle")
+    with pytest.raises(ValueError, match="expected one experiment"):
+        local_report(RUN, "alpha", "absent")
+    loaded = load_run(RUN)
+    (tmp_path / "manifest.json").write_text(loaded.manifest.model_dump_json())
+    with pytest.raises(ValueError, match="trial journal"):
+        local_report(tmp_path, "alpha", "beta")
+    (tmp_path / "results.jsonl").write_text(
+        "\n".join(r.model_dump_json() for r in loaded.results if r.task_id != "saas-a")
+    )
+    with pytest.raises(ValueError, match="missing task"):
+        local_report(tmp_path, "alpha", "beta")
+
 
 def _row(name: str) -> tuple[RunRecord, list[tuple[ItemInput, ItemOutput]]]:
-    tracked = project(load_run(Path(__file__).parent / "fixtures/runs/r1"))
+    tracked = project(load_run(RUN))
     spec = next(run for run in tracked.runs if run.harness == name)
     meta = {k: v if isinstance(v, str) else json.dumps(v) for k, v in spec.metadata.items()}
     run = RunRecord(spec.name, spec.name, tracked.created_at, meta, {VERIFIED: 1}, {})
@@ -82,6 +103,10 @@ def test_pair_command_requires_two_verified_products(
             SimpleNamespace(input=i.model_dump(mode="json"), output=o.model_dump(mode="json")) for i, o in data[id_]
         ],
     )
+    with monkeypatch.context() as patch:
+        patch.setattr(sink, "connect", lambda **kwargs: pytest.fail("unexpected tracking connection"))
+        assert cli.main(["pair", "--local", str(RUN), "alpha", "beta"]) == cli.OK
+        assert "unverified" in capsys.readouterr().out
     argv = ["pair", "r1", "alpha", "beta"]
     left.scores.clear()
     assert cli.main(argv) == cli.USAGE
@@ -99,7 +124,7 @@ def test_sparse_plans_use_only_the_models_planned_tasks() -> None:
 
     from parallax.track.projection import planned_task_sha256
 
-    loaded = load_run(Path(__file__).parent / "fixtures/runs/r1")
+    loaded = load_run(RUN)
     task, digest = loaded.manifest.tasks[0]
     manifest = loaded.manifest.model_copy(update={"tasks_by_model": {"m1": (task,)}})
     subset = tuple(r for r in loaded.results if r.task_id == task and r.model == "m1")
