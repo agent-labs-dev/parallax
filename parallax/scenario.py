@@ -8,6 +8,7 @@ world's own evidence, saved in the sample store so any scorer can read it back f
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import anyio
 from inspect_ai import Epochs
 from inspect_ai import Task as Eval
 from inspect_ai.agent import Agent, AgentState, run
@@ -27,14 +29,30 @@ from inspect_ai.util import SandboxEnvironmentType, store
 from pydantic import JsonValue
 
 from parallax.harnesses.parsers import canonical_tool_name, turn_answer
-from parallax.models import Fire, JsonObject, Step, StepKind, Task, TurnInput, WorldEvidence, WorldPatch
+from parallax.models import (
+    Capability,
+    CommandCheck,
+    Fire,
+    JsonObject,
+    Step,
+    StepKind,
+    Task,
+    TurnInput,
+    WorldEvidence,
+    WorldPatch,
+)
 from parallax.task import load_patch, load_task, run_date
+from parallax.workspace import seed_files, snapshot, snapshot_turns, verify
 from parallax.world.core import World
 from parallax.world.service import ToolSpec
+
+logger = logging.getLogger(__name__)
 
 EVIDENCE = "parallax:evidence"
 COMPLETE = "parallax:complete"  # absent when the trial faulted or was stopped: never a plain failure
 TURNS = "parallax:turns"  # what was delivered and answered, turn by turn
+FILES = "parallax:files"  # turn -> the workspace after it; "final" is how the trial left it
+VERIFIED = "parallax:verified"  # command check id -> its outcome on the final files
 RUN_DATE = "parallax:run_date"  # the date relative words like "tomorrow" are judged against
 SOURCE = "parallax:task"
 PLAN = "parallax:plan"  # every planned task and its hash, in the log's header even when a trial leaves no sample
@@ -81,12 +99,11 @@ def world_tool(world: World, spec: ToolSpec) -> Tool:
 
 
 def sample(task: Task) -> Sample:
-    files = task.path / "environment" / "files"
     return Sample(
         id=task.id,
         input=task.turns[0].text,
         metadata={SOURCE: str(task.path), "task_hash": task.hash, "task_version": task.meta.version},
-        files={p.relative_to(files).as_posix(): str(p) for p in sorted(files.rglob("*")) if p.is_file()},
+        files=seed_files(task),
     )
 
 
@@ -115,6 +132,10 @@ def scenario(harness: Harness) -> Solver:
             store().set(COMPLETE, True)
         finally:
             store().set(EVIDENCE, world.evidence().model_dump(mode="json"))
+            if Capability.WORKSPACE in task.meta.requires:
+                # Shielded: a trial its limit stopped still shows what it had done.
+                with anyio.CancelScope(shield=True):
+                    await keep_files(task)
         return state
 
     return solve
@@ -145,6 +166,17 @@ def steps(messages: Sequence[ChatMessage], turn: int) -> list[JsonValue]:
     return [s.model_dump(mode="json") for s in found]
 
 
+async def keep_files(task: Task) -> None:
+    try:
+        files = await snapshot()
+    except Exception as exc:  # never hides the fault that ended the trial; the checks then lack their evidence
+        logger.warning("%s: %s", task.id, exc)
+        return
+    store().set(FILES, {**store().get(FILES, {}), "final": files})
+    commands = [c for c in task.checks.checks if isinstance(c, CommandCheck)]
+    store().set(VERIFIED, {k: v.model_dump(mode="json") for k, v in (await verify(files, commands)).items()})
+
+
 async def converse(state: TaskState, task: Task, world: World, agent: Agent) -> None:
     session = 1
     turns: list[JsonObject] = []
@@ -162,6 +194,8 @@ async def converse(state: TaskState, task: Task, world: World, agent: Agent) -> 
         said = turn_answer(m.text for m in new if isinstance(m, ChatMessageAssistant))
         turns[-1] |= {"answer": said or result.output.completion, "steps": steps(new, index)}
         store().set(TURNS, turns)
+        if index in snapshot_turns(task):
+            store().set(FILES, {**store().get(FILES, {}), str(index): await snapshot()})
 
     for turn in task.turns:
         session += turn.index > 1 and turn.new_session

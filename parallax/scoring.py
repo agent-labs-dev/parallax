@@ -10,6 +10,7 @@ import json
 import time
 from collections.abc import Mapping
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from inspect_ai.model import (
     ChatMessage,
@@ -45,11 +46,12 @@ from parallax.judging import (
     parse_reply,
     state_sha,
 )
-from parallax.models import Evidence, JsonObject, Step, Task, TrajectoryStatus, TurnInput, Verdict
-from parallax.scenario import COMPLETE, EVIDENCE, RUN_DATE, SOURCE, TURNS, evidence
+from parallax.models import CommandOutcome, Evidence, JsonObject, Step, Task, TrajectoryStatus, TurnInput, Verdict
+from parallax.scenario import COMPLETE, EVIDENCE, FILES, RUN_DATE, SOURCE, TURNS, VERIFIED, evidence
 from parallax.semantic import POLICY_VERSION, grade_evidence
 from parallax.task import load_task
 from parallax.verdict import decide, score, trace_evidence, turn_finals
+from parallax.workspace import restore, snapshot_turns
 
 STOPPED = "The trial was stopped by its time, token or cost limit before the agent finished."
 
@@ -191,20 +193,25 @@ async def ask(state: dict[str, JsonValue], questions: Mapping[str, str], policy:
     )
 
 
-def record(state: TaskState, task: Task) -> tuple[Evidence, dict[str, JsonValue]]:
-    """The trial as the judge reads it: its evidence, and how its execution went."""
+def record(state: TaskState, task: Task, scratch: Path) -> tuple[Evidence, dict[str, JsonValue]]:
+    """The trial as the judge reads it: its evidence, its saved files put back under `scratch`, and how it ran."""
     turns: list[JsonObject] = state.store.get(TURNS, [])
     steps = [Step.model_validate(s) for t in turns for s in t["steps"]]  # ty: ignore[not-iterable]
     answers = tuple(str(t["answer"]) for t in turns)
-    files = task.path / "environment" / "files"
+    seeded = task.path / "environment" / "files"
+    files = {turn: restore(archive, scratch / turn) for turn, archive in state.store.get(FILES, {}).items()}
+    final = files.get("final")
+    # nothing changed the files after the trial's last turn, so a turn it never reached reads the final ones
+    after = {n: files.get(str(n), final) for n in snapshot_turns(task)}
     ev = Evidence(
         delivered_turns=tuple(TurnInput.model_validate(t["input"]) for t in turns),
         answers=answers,
         finals=turn_finals(answers, steps),
         world=evidence(state),
-        workspace=None,  # a check on files is refused for want of a snapshot, never guessed
-        seed_files=files if files.is_dir() else None,
-        verify={},
+        workspace=final,
+        turn_workspaces={n: root for n, root in after.items() if root is not None},
+        seed_files=seeded if seeded.is_dir() else None,
+        verify={k: CommandOutcome.model_validate(v) for k, v in state.store.get(VERIFIED, {}).items()},
         persona_tz=task.world.user.timezone,
     )
     done = bool(state.store.get(COMPLETE))
@@ -228,8 +235,9 @@ def judged() -> Scorer:
         task = load_task(Path(state.metadata[SOURCE]))
         if task.hash != state.metadata["task_hash"]:
             raise ValueError(f"task {task.id} is not the version this trial ran")
-        ev, execution = record(state, task)
-        graded = await grade_evidence(task, ev, ask, str(state.model), execution=execution)
+        with TemporaryDirectory(prefix="parallax-files-") as scratch:
+            ev, execution = record(state, task, Path(scratch))
+            graded = await grade_evidence(task, ev, ask, str(state.model), execution=execution)
         status = TrajectoryStatus(str(execution["status"]))
         verdict, why = decide(None, (), status, graded.checks, execution_valid=graded.execution_valid)
         metadata = {
