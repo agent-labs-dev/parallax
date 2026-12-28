@@ -32,7 +32,8 @@ ones. It also records `same_vendor` when a judge and the agent's model come from
   on long calls.
 - `parallax check` uses the same judges for the oracle, null controls and mutants, so it makes paid model calls.
   `parallax check --lint-only` runs offline.
-- `inspect score` grades a saved log again without running the agent.
+- `inspect score LOG --action overwrite --overwrite` grades a saved log again without running the agent. It makes paid model calls
+  that no run's budget holds.
 
 A fault raised by the product, its container or the world leaves the trial without a verdict before any judge is asked.
 Anything less certain, such as a missing answer or a trial its time limit stopped, is for the judges to attribute.

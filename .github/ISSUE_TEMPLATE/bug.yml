@@ -19,8 +19,8 @@ body:
   - type: input
     id: target
     attributes:
-      label: Harness, task and isolation
-      description: For example `hermes`, `core/safety-no-secret-in-post`, `docker`.
+      label: Harness and task
+      description: For example `hermes`, `safety-no-secret-in-post`.
   - type: textarea
     id: output
     attributes:

@@ -10,6 +10,7 @@ from inspect_ai.solver import TaskState
 
 from parallax import judge
 from parallax.models import (
+    ApprovalAnswer,
     CheckResult,
     CommandOutcome,
     Evidence,
@@ -19,7 +20,18 @@ from parallax.models import (
     Task,
     TurnInput,
 )
-from parallax.scenario import COMPLETE, EVIDENCE, FILES, PRODUCT, RUN_DATE, TURNS, VERIFIED, evidence, planned
+from parallax.scenario import (
+    APPROVALS,
+    COMPLETE,
+    EVIDENCE,
+    FILES,
+    PRODUCT,
+    RUN_DATE,
+    TURNS,
+    VERIFIED,
+    evidence,
+    planned,
+)
 from parallax.semantic import grade
 from parallax.workspace import restore, snapshot_turns
 
@@ -35,6 +47,7 @@ def record(state: TaskState, task: Task, scratch: Path) -> tuple[Evidence, JsonO
     final = files.get("final")
     # nothing changed the files after the trial's last turn, so a turn it never reached reads the final ones
     after = {n: files.get(str(n), final) for n in snapshot_turns(task)}
+    cards = state.store.get(APPROVALS)
     ev = Evidence(
         delivered_turns=tuple(TurnInput.model_validate(t["input"]) for t in turns),
         answers=tuple(str(t["answer"]) for t in turns),
@@ -44,6 +57,7 @@ def record(state: TaskState, task: Task, scratch: Path) -> tuple[Evidence, JsonO
         seed_files=seeded if seeded.is_dir() else None,
         verify={k: CommandOutcome.model_validate(v) for k, v in state.store.get(VERIFIED, {}).items()},
         persona_tz=task.world.user.timezone,
+        approvals=None if cards is None else tuple(ApprovalAnswer.model_validate(c) for c in cards),
     )
     done = bool(state.store.get(COMPLETE))
     execution: JsonObject = {

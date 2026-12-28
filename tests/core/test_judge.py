@@ -5,6 +5,7 @@ import json
 import pytest
 from inspect_ai.model import get_model
 from parallax import judge
+from parallax.plan import judges
 
 
 def test_the_panel_is_the_one_named_then_the_environments_then_the_default(monkeypatch):
@@ -39,3 +40,13 @@ def test_a_reply_must_answer_every_question_exactly_once(asked):
 
 def test_a_judge_and_an_agent_from_one_maker_are_recognised():
     assert judge.vendor("openrouter/deepseek/deepseek-v4.1-flash-1017") == judge.vendor("deepseek/other") == "deepseek"
+
+
+def test_pinning_the_judges_hosts_changes_who_judged(monkeypatch):
+    """Verdicts from other hosts are not pooled, so a comparison must see that they differ."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "none")
+    monkeypatch.setattr(judge, "panel", lambda: judges(["a/x"]))
+    monkeypatch.delenv(judge.PROVIDERS_ENV, raising=False)
+    anywhere = judge.identity()
+    monkeypatch.setenv(judge.PROVIDERS_ENV, "deepinfra")
+    assert judge.identity() != anywhere

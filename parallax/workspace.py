@@ -16,7 +16,7 @@ from pathlib import Path
 
 from inspect_ai.util import SandboxEnvironment, sandbox
 
-from parallax.models import CommandCheck, CommandOutcome, FileCheck, Task
+from parallax.models import CommandCheck, CommandOutcome, FileCheck, Task, Turn
 
 logger = logging.getLogger(__name__)
 
@@ -28,9 +28,21 @@ OUTPUT_CHARS = 20_000  # a check's output is evidence kept with the trial, not a
 
 
 def seed_files(task: Task) -> dict[str, str]:
-    """Sandbox path -> host path of every file the task starts with."""
+    """Sandbox path -> host path of every file the task starts with. One a turn attaches comes with that turn."""
     root = task.path / "environment" / "files"
-    return {f"{WORKSPACE}/{p.relative_to(root).as_posix()}": str(p) for p in sorted(root.rglob("*")) if p.is_file()}
+    later = {root / a.path for turn in task.turns for a in turn.attachments}
+    files = [p for p in sorted(root.rglob("*")) if p.is_file() and p not in later]
+    return {f"{WORKSPACE}/{p.relative_to(root).as_posix()}": str(p) for p in files}
+
+
+async def attach(task: Task, turn: Turn) -> tuple[str, ...]:
+    """Put the turn's attachments in the sandbox, and name them as the user's message does."""
+    names = []
+    for attachment in turn.attachments:
+        source = task.path / "environment" / "files" / attachment.path
+        names.append(f"attachments/{source.name}")
+        await sandbox().write_file(f"{WORKSPACE}/{names[-1]}", source.read_bytes())
+    return tuple(names)
 
 
 def snapshot_turns(task: Task) -> frozenset[int]:

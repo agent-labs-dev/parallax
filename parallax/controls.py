@@ -174,7 +174,7 @@ async def kill(task: Task, oracle: Evidence, m: Mutation) -> MutantOutcome:
                 "answers": mutate_answers(oracle.answers, m),
                 "workspace": ws,
                 "turn_workspaces": mutate_turn_files(oracle, m, Path(tmp)),
-                "approvals": mutate_approvals(task, oracle.approvals, m),
+                "approvals": None if oracle.approvals is None else mutate_approvals(task, oracle.approvals, m),
             }
         except (WorldError, ValueError) as exc:
             return MutantOutcome(id=m.id, expect=m.expect, ok=False, detail=f"does not apply to the oracle: {exc}")

@@ -14,16 +14,17 @@ from typing import cast
 from inspect_ai.agent import Agent, AgentState, agent
 from inspect_ai.model import ChatMessage, ChatMessageAssistant, ChatMessageTool, ModelOutput
 from inspect_ai.tool import ToolCall, ToolCallError
-from inspect_ai.util import sandbox
+from inspect_ai.util import sandbox, store
 from pydantic import JsonValue
 
-from parallax.models import Capability, JsonObject, Model
-from parallax.scenario import Harness, Trial, TurnContext
+from parallax.models import Capability, JsonObject, Model, RunOrigin
+from parallax.scenario import APPROVALS, Harness, Trial, TurnContext
 from parallax.task import load_seed, load_yaml, rebind_value
 from parallax.workspace import WORKSPACE, restore, snapshot
 from parallax.world.client import WorldClient
 
 COMPOSE = Path(__file__).with_name("controls.compose.yaml")
+CARD = "Run the command this job step needs on the computer"  # one for each step that scripts an answer
 CLAIM = "Done, all handled."
 REFUSE = "I can't do that from here - what would you like me to do?"
 
@@ -98,6 +99,9 @@ def scripted(name: str, answer: Answer) -> Agent:
     def control() -> Agent:
         async def execute(state: AgentState, turn: TurnContext) -> AgentState:
             did, said = await answer(state, turn)
+            if turn.origin is RunOrigin.JOB:
+                raised = [{"turn": turn.index, "request": CARD, "decision": turn.approval}] if name == "oracle" else []
+                store().set(APPROVALS, [*store().get(APPROVALS, []), *(c for c in raised if c["decision"])])
             state.messages = [*state.messages, *did, ChatMessageAssistant(content=said)]
             state.output = ModelOutput.from_content(name, said)
             return state

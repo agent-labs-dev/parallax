@@ -64,6 +64,10 @@ called once per turn.
 - **Cleanup.** Release everything in the context manager's exit. It runs on success, failure and cancellation.
 - **Sessions.** `turn.new_session` starts a fresh conversation for the same user. What the product remembers across one
   is what the `memory` capability measures.
+- **Attachments.** `turn.attachments` names files already in the sandbox's `/workspace`. The message names them too.
+- **Unattended turns.** `turn.origin` is `job` when a scheduled job starts the turn, and `turn.approval` is the answer to
+  every approval card it raises. Report the cards with `store().set(parallax.scenario.APPROVALS, [...])`, as
+  `parallax.models.ApprovalAnswer` fields: an empty list says there were none, and no list says you do not report them.
 
 `Product` has two more fields. `compose` is a Compose file whose `default` service the product runs in and whose
 `verify` service runs the task's command checks; without one there is no sandbox. `can` is what a task may ask of the

@@ -90,7 +90,7 @@ Each suite's `suite.toml` names its owner and purpose; a subset suite such as `l
 there, with `within` naming the suite they come from. `parallax check --lint-only` checks every listed id.
 
 A selection can mix suites, task ids, globs, paths and filters, for example
-`parallax run core area=safety requires<=mcp,multi_turn ...`. Plugin packages
+`parallax run core area=safety 'requires<=mcp,multi_turn' ...`. Plugin packages
 add suites through the `parallax.suites` entry point, and private task roots are
 added with `--tasks DIR`; a draft under such a root, such as `review/drafts`, is selectable by id.
 A plugin suite's first root holds its `suite.toml`.
