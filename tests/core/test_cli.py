@@ -514,3 +514,32 @@ def test_regrade_summary_counts_retried_trial_once(
     monkeypatch.setattr(cli, "tasks_for", lambda *_: [])
     assert main(["regrade", str(tmp_path), "--out", str(out)]) == OK
     assert "pass=1" in capsys.readouterr().out.splitlines()
+
+
+def test_registry_isolates_a_broken_plugin(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from parallax.harnesses import base
+
+    load = base.load_harness
+
+    def plugin(name: str) -> object:
+        if name == "bad":
+            raise RuntimeError("private configuration")
+        return load(name)
+
+    monkeypatch.setattr(base, "load_harness", plugin)
+    monkeypatch.setattr(base, "known_names", lambda: {"bad", "hermes"})
+    assert main(["harnesses"]) == OK
+    output = capsys.readouterr().out
+    assert "private configuration" not in output
+    assert "bad  unavailable" in output and "hermes  open" in output
+    assert main(["doctor", "bad"]) == ENVIRONMENT
+    assert main(["doctor", "missing"]) == USAGE
+    assert main(["doctor", ""]) == USAGE
+
+
+def test_doctor_checks_effective_clock_offline(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["doctor", "hermes"]) == OK
+    assert "eligible with docker isolation" in capsys.readouterr().out
+    assert main(["doctor", "hermes", "versus", "--isolation", "remote"]) == OK
+    report = capsys.readouterr().out
+    assert "eligible with remote isolation" in report and "requires world_clock" in report

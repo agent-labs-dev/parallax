@@ -92,6 +92,41 @@ def summary(results: Sequence[TrialResult]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def cmd_harnesses(a: argparse.Namespace) -> int:
+    from parallax.extensions import check_lanes
+    from parallax.harnesses.base import known_names, load_harness
+    from parallax.planning import harness_isolation, not_applicable, selected_tasks
+
+    names = sorted(known_names())
+    tasks = None
+    if a.harness is not None:
+        if a.harness not in names:
+            raise UsageError(f"unknown harness {a.harness!r}; see parallax harnesses")
+        names = [a.harness]
+        tasks = selected_tasks(tasks_for(a.select, a.tasks), include_xfail=False)
+        check_lanes(tasks, names, 1)
+    print("Declared capabilities only. Runtime and authentication untested.")
+    for name in names:
+        try:
+            info = load_harness(name).info
+        except Exception as exc:  # plugin errors can contain private configuration
+            print(f"{name}  unavailable ({type(exc).__name__})")
+            if tasks is not None:
+                return ENVIRONMENT
+            continue
+        caps = ", ".join(sorted(info.capabilities)) or "none"
+        print(f"{name}  {info.kind}  {info.cost_source}  {caps}")
+        if tasks is not None:
+            eligible = 0
+            for task in tasks:
+                if reason := not_applicable(task, info, a.isolation):
+                    print(f"  {task.id}  NA: {reason}")
+                else:
+                    eligible += 1
+            print(f"{eligible}/{len(tasks)} eligible with {harness_isolation(info, a.isolation)} isolation")
+    return OK
+
+
 def preview_run(
     tasks: Sequence[Task],
     harnesses: Sequence[str],
@@ -552,6 +587,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"parallax {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     run_parser(sub)
+
+    p = sub.add_parser("harnesses", help="list installed harness declarations")
+    p.set_defaults(func=cmd_harnesses, harness=None)
+
+    p = sub.add_parser("doctor", help="check declared capabilities against tasks")
+    p.add_argument("harness")
+    add_select(p)
+    p.add_argument("--isolation", type=Isolation, choices=list(Isolation), default=Isolation.DOCKER)
+    p.set_defaults(func=cmd_harnesses, select=["conformance"])
 
     p = sub.add_parser("show", help="recorded runs, newest first, or one run task by task")
     p.add_argument("run", nargs="?", help="run id or experiment name")

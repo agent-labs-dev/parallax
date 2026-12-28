@@ -355,6 +355,12 @@ its spend.
 
 ## Checking a new harness
 
+Run `parallax harnesses` to list installed adapters and their declared capabilities.
+Use `parallax doctor hermes versus --isolation remote` to see how many tasks
+qualify and why others do not. The default suite is `conformance`. These
+commands load trusted plugins locally and do not verify credentials, model
+access or the runtime in a box.
+
 Declared capabilities describe the intended surface. The `conformance` suite
 holds one canary per capability; run it before comparing a new harness or a
 new version of one:

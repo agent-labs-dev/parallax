@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import shutil
 import uuid
 from abc import ABC, abstractmethod
 from collections import deque
@@ -288,25 +287,3 @@ def known_names() -> set[str]:
     from parallax.harnesses.manifest import manifest_names
 
     return {*manifest_names(), *(ep.name for ep in entry_points(group=ENTRY_POINT_GROUP)), *CONTROLS}
-
-
-def available() -> dict[str, HarnessInfo | str]:
-    """Every known harness mapped to its info, or to the reason it cannot run on this host."""
-    from parallax.harnesses.manifest import ManifestError, load_manifest, manifest_path
-
-    out: dict[str, HarnessInfo | str] = {}
-    for name in sorted(known_names()):
-        if manifest_path(name).is_file():
-            try:
-                spec = load_manifest(manifest_path(name))
-            except ManifestError as exc:
-                out[name] = f"invalid manifest: {exc}"
-                continue
-            binary = spec.argv_first[0]
-            out[name] = spec.info if shutil.which(binary) else f"binary not on PATH: {binary}"
-            continue
-        try:
-            out[name] = load_harness(name).info
-        except Exception as exc:  # a probe: any failure to import or construct is the reason
-            out[name] = f"{type(exc).__name__}: {exc}"
-    return out
