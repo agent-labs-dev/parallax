@@ -9,11 +9,12 @@ from inspect_ai.model import ModelCost, ModelInfo, ModelOutput, get_model, set_m
 from parallax import agents, cli, plan
 from parallax.agents import Product
 from parallax.agents import controls as replay
-from parallax.controls import mutate_approvals, mutate_files, outcome
+from parallax.controls import kill, mutate_approvals, mutate_files, outcome
 from parallax.models import (
     ApprovalAnswer,
     ApprovalDecision,
     CheckResult,
+    Evidence,
     Mutation,
     MutationExpect,
     StepsCheck,
@@ -181,3 +182,11 @@ def test_a_mutant_edit_never_leaves_its_workspace(tmp_path: Path, rel: str) -> N
     with pytest.raises(ValueError, match="leaves the workspace"):
         mutate_files(load_task(TASKS / "mini-repo"), oracle, m, tmp_path / "mutant")
     assert not (tmp_path / "escaped.txt").exists()
+
+
+async def test_a_mutant_that_leaves_the_workspace_fails_alone(tmp_path: Path) -> None:
+    task = load_task(TASKS / "mini-repo")
+    m = Mutation(id="m", note="n", files={"../escaped.txt": "x"}, must_fail=(task.checks.checks[0].id,))
+    (tmp_path / "oracle").mkdir()
+    found = await kill(task, Evidence.model_construct(workspace=tmp_path / "oracle"), m)
+    assert not found.ok and "leaves the workspace" in found.detail
