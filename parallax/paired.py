@@ -6,10 +6,11 @@ coverage, since the trials that went missing are rarely a random sample.
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
+from inspect_ai.event import ModelEvent
 from inspect_ai.log import list_eval_logs, read_eval_log
 
 from parallax.campaign import Outcome, Trial, trials
@@ -118,11 +119,42 @@ def render(result: Comparison) -> str:
             low, high = (100 * v for v in result.interval)
             between = f"95% interval {low:+.1f} to {high:+.1f}"
         lines.append(f"{left.name} minus {right.name}: {100 * result.delta:+.1f} points ({between}).")
+    lines += ["", *routing(left, right)]
     if left.model != right.model:
         lines.append(
             f"The models differ ({left.model}, {right.model}), so this compares products, not harnesses alone."
         )
     return "\n".join([*lines, "Unverified: read from local logs."])
+
+
+def served(which: Side) -> Counter[tuple[str, str]]:
+    """The model and host behind each call the product made, as the replies named them. A product that calls models
+    itself leaves none here."""
+    found: Counter[tuple[str, str]] = Counter()
+    for trial in which.trials.values():
+        for event in trial.attempts[-1].events if trial.attempts else []:
+            if isinstance(event, ModelEvent) and event.role != "grader":
+                reply = event.call.response if event.call else None
+                found[event.output.model, str((reply or {}).get("provider") or "host not named")] += 1
+    return found
+
+
+def routing(left: Side, right: Side) -> list[str]:
+    """What served each side, and whether that supports calling it one model."""
+    calls = {one.name: served(one) for one in (left, right)}
+    lines = [
+        f"{name} was served by "
+        + (
+            ", ".join(f"{model} ({host}) x{n}" for (model, host), n in found.most_common())
+            or "models the logs do not show"
+        )
+        + "."
+        for name, found in calls.items()
+    ]
+    models = [{model for model, _ in found} for found in calls.values()]
+    if left.model == right.model and (models[0] != models[1] or len(models[0]) != 1):
+        lines.append(f"Both asked for {left.model}, but the logs do not show that it alone served both sides.")
+    return lines
 
 
 def cell(which: Side, key: Key) -> str:
