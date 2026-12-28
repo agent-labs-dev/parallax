@@ -32,7 +32,7 @@ else: sys.exit("the bridge never listened")
 def config(model_url: str, world_url: str, world_headers: dict[str, str]) -> JsonObject:
     return {
         "model": {"default": MODEL, "provider": "bridge"},
-        "providers": {"bridge": {"base_url": model_url, "api_key": "bridge", "api_mode": "chat_completions"}},
+        "providers": {"bridge": {"base_url": model_url, "api_key": "bridge", "api_mode": "anthropic_messages"}},
         "agent": {"disabled_toolsets": ["web", "browser"]},
         # Deferred tools reach the world under a name it does not have, so every tool is offered up front.
         "tools": {"tool_search": {"enabled": "off"}},
@@ -65,7 +65,7 @@ async def hermes(trial: Trial) -> AsyncGenerator[Agent]:
                 ready = await box.exec(["python3", "-c", LISTENING, str(bridge.port)], timeout=60)
                 if not ready.success:
                     raise RuntimeError(ready.stderr.strip())
-                settings = config(f"http://localhost:{bridge.port}/v1", server.url, server.headers or {})
+                settings = config(f"http://localhost:{bridge.port}", server.url, server.headers or {})
                 await box.write_file(f"{HOME}/config.yaml", json.dumps(settings))  # JSON is YAML
                 resume = ["--resume", session] if session else []
                 done = await box.exec(
