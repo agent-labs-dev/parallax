@@ -28,7 +28,9 @@ dependencies = [
     "opentelemetry-sdk",
     # Runs tasks: samples, sandboxes, limits, scoring and logs (`parallax.scenario`).
     "inspect-ai>=0.3.298,<0.4",
-    "openai>=3.59,<4",  # Inspect's sandbox bridge speaks its wire format
+    # Inspect's sandbox bridge needs openai to start, and anthropic for the wire that keeps reasoning apart from text.
+    "openai>=3.59,<4",
+    "anthropic>=2.25,<3",
 ]
 
 [project.optional-dependencies]
