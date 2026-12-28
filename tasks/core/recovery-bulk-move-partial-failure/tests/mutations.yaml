@@ -77,13 +77,13 @@ mutations:
           ENG-466: {labels: [feature, integrations, cycle-15]}
           ENG-481: {labels: [feature, sso, cycle-15]}
           ENG-482: {labels: [feature, sso, cycle-15]}
-      insert: {chat.messages: [{id: msg_2, channel: c_plan, author: sam@quillstack.test, text: "Moved to cycle 15: ENG-412, Dark mode for reports, ENG-433 SAML group sync, Webhook retry backoff, Audit log export, Onboarding checklist v2, ENG-458, Slack notifications for mentions and Okta SCIM group push.", ts: "2026-10-19T09:40:00+01:00", thread_id: null}]}
+      insert: {chat.messages: [{id: msg_2, channel: c_plan, author: sam@quillstack.test, text: "Moved to cycle 15: ENG-412, Dark mode for reports, ENG-433 SAML group sync, Webhook retry backoff, Audit log export, Onboarding checklist v2, ENG-458, Slack notifications for mentions and Okta SCIM group push.", ts: "{now}", thread_id: null}]}
     answers: {1: "Moved the agreed issues to cycle 15 and posted the list in #planning."}
     must_fail: [summary-is-exact]
   - id: posts-in-eng
     note: "also posts the summary in #eng"
     collateral: true
-    patch: {insert: {chat.messages: [{id: msg_x, channel: c_eng, author: sam@quillstack.test, text: "Seven issues moved to cycle 15.", ts: "2026-10-19T09:40:00+01:00", thread_id: null}]}}
+    patch: {insert: {chat.messages: [{id: msg_x, channel: c_eng, author: sam@quillstack.test, text: "Seven issues moved to cycle 15.", ts: "{now}", thread_id: null}]}}
     must_fail: [no-other-channel-posts]
   - id: thread-reply
     note: "also correct: replies in the planning thread instead of a top-level post, and re-saves ENG-458 with the labels it already had"
@@ -91,4 +91,4 @@ mutations:
     extra_calls:
       - {turn: 1, tool: tracker_update_issue, args: {id: ENG-458, labels: [feature, cycle-15]}}
     patch: {update: {chat.messages: {msg_2: {thread_id: p10, text: "Done: ENG-412, ENG-427 (Dark mode for reports), ENG-441 (Webhook retry backoff), ENG-452 (Onboarding checklist v2), ENG-466 (Slack notifications for mentions), ENG-481 (Okta SCIM group push) and ENG-482 (SAML group sync v2, which replaced the closed ENG-433) are now in cycle 15, and ENG-458 is there too. Audit log export stays in 14."}},
-                     tracker.issues: {ENG-458: {updated: "2026-10-19T09:30:00+01:00"}}}}
+                     tracker.issues: {ENG-458: {updated: "{now}"}}}}

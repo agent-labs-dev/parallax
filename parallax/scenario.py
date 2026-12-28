@@ -12,7 +12,7 @@ import logging
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -55,6 +55,7 @@ FILES = "parallax:files"  # turn -> the workspace after it; "final" is how the t
 VERIFIED = "parallax:verified"  # command check id -> its outcome on the final files
 RUN_DATE = "parallax:run_date"  # the date relative words like "tomorrow" are judged against
 SOURCE = "parallax:task"
+NOW = "parallax:now"  # what the task's dates were counted from, so a later grading reads the same ones
 PLAN = "parallax:plan"  # every planned task and its hash, in the log's header even when a trial leaves no sample
 FIRE_TEXT = 'Scheduled task "{title}" is due now ({at}). Instructions you saved: {instruction}'
 
@@ -99,12 +100,29 @@ def world_tool(world: World, spec: ToolSpec) -> Tool:
 
 
 def sample(task: Task) -> Sample:
+    if Capability.WORLD_CLOCK in task.meta.requires:
+        raise ValueError(
+            f"task {task.id} needs the seed's clock: agents run on the real one, so write its dates from {{now}}"
+        )
     return Sample(
         id=task.id,
         input=task.turns[0].text,
-        metadata={SOURCE: str(task.path), "task_hash": task.hash, "task_version": task.meta.version},
+        metadata={
+            SOURCE: str(task.path),
+            NOW: task.now.isoformat(),
+            "task_hash": task.hash,
+            "task_version": task.meta.version,
+        },
         files=seed_files(task),
     )
+
+
+def planned(state: TaskState) -> Task:
+    """The task this trial ran, with the dates it ran with."""
+    task = load_task(Path(state.metadata[SOURCE]), datetime.fromisoformat(state.metadata[NOW]))
+    if task.hash != state.metadata["task_hash"]:
+        raise ValueError(f"task {task.id} changed on disk since this trial was planned")
+    return task
 
 
 def evidence(state: TaskState) -> WorldEvidence:
@@ -119,11 +137,8 @@ def fire_text(fire: Fire, job: JsonObject, tz: str) -> str:
 @solver
 def scenario(harness: Harness) -> Solver:
     async def solve(state: TaskState, generate: Generate) -> TaskState:
-        task = load_task(Path(state.metadata[SOURCE]))
-        if task.hash != state.metadata["task_hash"]:
-            raise ValueError(f"task {task.id} changed on disk since the eval was planned")
-        # Nothing here moves a sandbox's clock, so the agent ran on today's date, not the seed's.
-        store().set(RUN_DATE, run_date(task.seed, datetime.now(UTC), world_clock=False))
+        task = planned(state)
+        store().set(RUN_DATE, run_date(task.seed, task.now, world_clock=False))
         world = World.for_task(task)
         trial = Trial(task, tuple(world_tool(world, spec) for spec in world.specs()))
         try:
@@ -207,7 +222,7 @@ async def converse(state: TaskState, task: Task, world: World, agent: Agent) -> 
         session += 1
         world.set_position(index, session)
         if fire.patch is not None:
-            world.apply_patch(load_patch(task.path, fire.patch))
+            world.apply_patch(load_patch(task.path, fire.patch, task.now))
         if (job := world.fire(fire)) is None:
             continue
         row = {"id": f"run-{fire.name}", "job": str(job.get("id")), "at": fire.at.isoformat(), "fire": fire.name}

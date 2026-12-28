@@ -11,10 +11,10 @@ from __future__ import annotations
 import inspect
 import re
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from pathlib import Path
 from typing import assert_never, cast
 
-import yaml
 from pydantic import JsonValue
 
 from parallax import __version__
@@ -36,7 +36,7 @@ from parallax.models import (
     TurnStatus,
 )
 from parallax.protocols import BoxHandle
-from parallax.task import load_seed, rebind_value
+from parallax.task import load_seed, load_yaml, rebind_value
 from parallax.world.client import WorldClient
 
 Solve = Callable[[str, str, WorldClient, Path], Awaitable[str]]
@@ -72,8 +72,8 @@ class OracleSpec(Model):
     steps: dict[str, OracleStep]
 
 
-def load_spec(path: Path) -> OracleSpec:
-    return OracleSpec.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+def load_spec(path: Path, now: datetime) -> OracleSpec:
+    return OracleSpec.model_validate(load_yaml(path, now))
 
 
 def load_solve(path: Path) -> Solve:
@@ -139,10 +139,10 @@ class OracleHarness:
             self._spec, self._solve = None, None
             return
         # A task rebound to the product's account (`rebind_persona`) replays, and answers, as that account.
-        self._persona = (load_seed(task.path / "world" / "seed.yaml").user.email, task.world.user.email)
+        self._persona = (load_seed(task.path / "world" / "seed.yaml", task.now).user.email, task.world.user.email)
         match task.oracle:
             case "yaml":
-                spec = load_spec(task.path / "solution" / "oracle.yaml")
+                spec = load_spec(task.path / "solution" / "oracle.yaml", task.now)
                 self._spec = OracleSpec.model_validate(rebind_value(spec.model_dump(mode="json"), *self._persona))
             case "py":
                 self._solve = load_solve(task.path / "solution" / "solve.py")

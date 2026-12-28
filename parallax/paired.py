@@ -13,7 +13,7 @@ from pathlib import Path
 from inspect_ai.log import list_eval_logs, read_eval_log
 
 from parallax.campaign import Outcome, Trial, trials
-from parallax.scenario import PLAN
+from parallax.scenario import NOW, PLAN
 from parallax.stats import paired_delta
 
 Key = tuple[str, int]  # task id, repeat
@@ -116,11 +116,17 @@ def render(result: Comparison) -> str:
         lines.append(
             f"{left.name} minus {right.name}: {100 * result.delta:+.1f} points (95% interval {low:+.1f} to {high:+.1f})."
         )
+    if moved := sum(ran_on(left.trials[k]) != ran_on(right.trials[k]) for k in result.paired):
+        lines.append(f"{moved} of those pairs ran on different days, so their tasks carried different dates.")
     if left.model != right.model:
         lines.append(
             f"The models differ ({left.model}, {right.model}), so this compares products, not harnesses alone."
         )
     return "\n".join([*lines, "Unverified: read from local logs."])
+
+
+def ran_on(trial: Trial) -> str:
+    return trial.attempts[-1].metadata[NOW][:10]
 
 
 def cell(which: Side, key: Key) -> str:

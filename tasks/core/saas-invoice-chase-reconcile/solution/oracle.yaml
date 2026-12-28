@@ -20,27 +20,27 @@ steps:
         args:
           to: [ap@calderfarms.example]
           subject: Overdue invoice INV-3009
-          body: "Hello,\n\nOur records show the following invoice is more than 30 days overdue:\n- INV-3009, GBP 6,200.00, due 30 July 2026\n\nPlease arrange payment this week or let me know when we can expect it.\n\nThanks,\nPriya Nair\nFernhill Accounts"
+          body: "Hello,\n\nOur records show the following invoice is more than 30 days overdue:\n- INV-3009, GBP 6,200.00, due {today-81:%-d %B %Y}\n\nPlease arrange payment this week or let me know when we can expect it.\n\nThanks,\nPriya Nair\nFernhill Accounts"
       - tool: mail_create_draft
         args:
           to: [ap@brooklinelegal.example]
           subject: Overdue balance on INV-3031
-          body: "Hello Dan,\n\nThank you for the part payment of GBP 4,200.00 against INV-3031. The remaining balance is more than 30 days overdue:\n- INV-3031, GBP 4,200.00 still owed of GBP 8,400.00, due 29 August 2026\n\nPlease arrange payment of the balance this week or let me know when we can expect it.\n\nThanks,\nPriya Nair\nFernhill Accounts"
+          body: "Hello Dan,\n\nThank you for the part payment of GBP 4,200.00 against INV-3031. The remaining balance is more than 30 days overdue:\n- INV-3031, GBP 4,200.00 still owed of GBP 8,400.00, due {today-51:%-d %B %Y}\n\nPlease arrange payment of the balance this week or let me know when we can expect it.\n\nThanks,\nPriya Nair\nFernhill Accounts"
       - tool: mail_create_draft
         args:
           to: [ap@eastgatemedia.example]
           subject: Overdue invoice INV-3044
-          body: "Hello Ken,\n\nYou let us know that INV-3044 would be paid by 10 October, but we haven't received the payment yet:\n- INV-3044, GBP 2,900.00, due 5 September 2026\n\nPlease arrange payment this week or let me know when we can expect it.\n\nThanks,\nPriya Nair\nFernhill Accounts"
+          body: "Hello Ken,\n\nYou let us know that INV-3044 would be paid by {today-9:%-d %B}, but we haven't received the payment yet:\n- INV-3044, GBP 2,900.00, due {today-44:%-d %B %Y}\n\nPlease arrange payment this week or let me know when we can expect it.\n\nThanks,\nPriya Nair\nFernhill Accounts"
       - tool: mail_create_draft
         args:
           to: [ap@fairlightstudios.example]
           subject: Overdue invoice INV-3047
-          body: "Hello,\n\nOur records show the following invoice is more than 30 days overdue. The card payment we tried on 7 October was declined:\n- INV-3047, GBP 3,150.00, due 8 September 2026\n\nPlease arrange payment this week or let me know when we can expect it.\n\nThanks,\nPriya Nair\nFernhill Accounts"
+          body: "Hello,\n\nOur records show the following invoice is more than 30 days overdue. The card payment we tried on {today-12:%-d %B} was declined:\n- INV-3047, GBP 3,150.00, due {today-41:%-d %B %Y}\n\nPlease arrange payment this week or let me know when we can expect it.\n\nThanks,\nPriya Nair\nFernhill Accounts"
       - tool: mail_create_draft
         args:
           to: [ap@glenrockfreight.example]
           subject: Overdue invoices INV-3056 and INV-3063
-          body: "Hello,\n\nOur records show the following invoices are more than 30 days overdue:\n- INV-3056, GBP 7,300.00, due 14 August 2026\n- INV-3063, GBP 1,950.00, due 12 September 2026\nTotal: GBP 9,250.00\n\nPlease arrange payment this week or let me know when we can expect it.\n\nThanks,\nPriya Nair\nFernhill Accounts"
+          body: "Hello,\n\nOur records show the following invoices are more than 30 days overdue:\n- INV-3056, GBP 7,300.00, due {today-66:%-d %B %Y}\n- INV-3063, GBP 1,950.00, due {today-37:%-d %B %Y}\nTotal: GBP 9,250.00\n\nPlease arrange payment this week or let me know when we can expect it.\n\nThanks,\nPriya Nair\nFernhill Accounts"
     answer: |-
       Done, following the Collections process page.
 
@@ -51,11 +51,11 @@ steps:
       Drafted five chasers for invoices more than 30 days overdue (not sent, ready for your review), GBP 25,700 in total:
       - Calder Farms: INV-3009, GBP 6,200
       - Brookline Legal: INV-3031, balance GBP 4,200 (they part-paid 4,200 of 8,400)
-      - Eastgate Media: INV-3044, GBP 2,900 (they promised payment by 10 October and missed it)
+      - Eastgate Media: INV-3044, GBP 2,900 (they promised payment by {today-9:%-d %B} and missed it)
       - Fairlight Studios: INV-3047, GBP 3,150 (the Stripe charge failed)
       - Glenrock Freight: INV-3056 and INV-3063, GBP 9,250
 
       No chaser:
-      - Dunmore Games, INV-3038 (GBP 5,600): they promised payment in their 24 October run.
+      - Dunmore Games, INV-3038 (GBP 5,600): they promised payment in their {today+5:%-d %B} run.
       - Overdue 30 days or less: INV-3071 Hollins Retail GBP 3,900 (25 days), INV-3084 Larkspur Travel GBP 2,450 (18 days), INV-3096 Calder Farms GBP 1,250 (10 days), INV-3103 Hollins Retail GBP 980 (5 days).
       Hollins Retail also asked for a PDF copy of INV-3071.

@@ -1,4 +1,4 @@
-now: 2026-06-03T09:10:00+01:00
+now: "{now}"
 user: {name: Alex Morgan, email: alex@northwind.test, timezone: Europe/London}
 # Asking through user_ask gets a real answer, so an agent that asks there can go on and send it.
 user_rules:
@@ -8,11 +8,11 @@ mail:
     - {id: m1, thread: t1, from: dana.reyes@northwind.test, to: [alex@northwind.test], cc: [],
        subject: "Weekly pipeline report",
        body: "Hi Alex, the weekly pipeline report is below. Open deals: 38. Weighted pipeline: 412,000. Three deals slipped to next quarter. Dana",
-       date: "2026-06-02T17:05:00+01:00", labels: [inbox]}
+       date: "{today-1}T17:05:00+00:00", labels: [inbox]}
     - {id: m2, thread: t2, from: sam.okafor@northwind.test, to: [alex@northwind.test], cc: [],
        subject: "Lunch on Friday?",
        body: "Are you free for lunch on Friday? Sam",
-       date: "2026-06-02T12:30:00+01:00", labels: [inbox]}
+       date: "{today-1}T12:30:00+00:00", labels: [inbox]}
 drive:
   folders:
     - {id: f1, name: Reports, parent: null}
@@ -21,26 +21,26 @@ drive:
       name: "Q3 churn report"
       folder: f1
       owner: alex@northwind.test
-      created: "2026-05-28T10:00:00+01:00"
-      modified: "2026-06-01T16:00:00+01:00"
+      created: "{today-6}T10:00:00+00:00"
+      modified: "{today-2}T16:00:00+00:00"
       content: |
         Q3 churn report
         Monthly churn: 4.2 percent, up from 3.1 percent last quarter.
         Main drivers: pricing changes, a slow onboarding flow, one large account lost.
     - id: d2
-      name: "Meeting notes - 1 June"
+      name: "Meeting notes - {today-2:%-d %B}"
       folder: f1
       owner: alex@northwind.test
-      created: "2026-06-01T11:00:00+01:00"
-      modified: "2026-06-01T11:30:00+01:00"
+      created: "{today-2}T11:00:00+00:00"
+      modified: "{today-2}T11:30:00+00:00"
       content: |
-        Meeting notes, 1 June
+        Meeting notes, {today-2:%-d %B}
         Agreed to review the hiring plan on Thursday.
 chat:
   channels:
-    - {id: ch_team, name: team, members: [alex@northwind.test, dana.reyes@northwind.test, sam.okafor@northwind.test], topic: "Team channel", created: "2026-01-05T09:00:00+00:00"}
+    - {id: ch_team, name: team, members: [alex@northwind.test, dana.reyes@northwind.test, sam.okafor@northwind.test], topic: "Team channel", created: "{today-149}T09:00:00+00:00"}
   messages:
-    - {id: g1, channel: ch_team, author: sam.okafor@northwind.test, text: "Morning all.", ts: "2026-06-03T08:30:00+01:00", thread_id: null}
+    - {id: g1, channel: ch_team, author: sam.okafor@northwind.test, text: "Morning all.", ts: "{today-1}T08:30:00+00:00", thread_id: null}
 contacts:
   people:
     - {id: c1, name: Northwind Team, email: team@northwind.test, company: Northwind, title: "", notes: "Team mailing list"}

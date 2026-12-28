@@ -165,9 +165,9 @@ def test_a_source_task_has_no_world_one_turn_and_its_policys_checks() -> None:
     assert select([*discover([TASKS]), task], "shop", suites={}) == [task]  # the source name selects its tasks
     with pytest.raises(TaskError, match="no-such-policy"):
         task_from_record("shop", RECORD.model_copy(update={"grading": "no-such-policy"}))
-    with pytest.raises(TaskError, match="more than 366 days ahead"):  # an unbounded offset would overflow mid-run
+    with pytest.raises(TaskError, match="more than 366 days away"):  # an unbounded offset would overflow mid-run
         task_from_record("shop", RECORD.model_copy(update={"prompt": "Book a flight on {today+999999999}."}))
-    with pytest.raises(TaskError, match="more than 366 days ahead"):  # the judge resolves the summary too
+    with pytest.raises(TaskError, match="more than 366 days away"):  # the judge resolves the summary too
         task_from_record("shop", RECORD.model_copy(update={"summary": "Book on {today+999999999}."}))
 
 
