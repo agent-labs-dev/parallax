@@ -143,6 +143,16 @@ def test_a_product_that_dies_without_a_bill_is_charged_its_maximum(tmp_path):
     assert bill == {"agent": 1} and '"charge_usd":2.0' in rows[-1]
 
 
+def test_a_changed_task_never_inherits_its_old_verdict(tmp_path, monkeypatch):
+    bill: Counter[str] = Counter()
+    go(tmp_path, bill)
+    changed = load_task(TASK).model_copy(update={"hash": "b" * 64})
+    monkeypatch.setitem(globals(), "load_task", lambda _: changed)
+    with pytest.raises(ValueError, match="other versions"):
+        go(tmp_path, bill)
+    assert bill == {"agent": 1, "judge": 1}
+
+
 @pytest.mark.parametrize(("reason", "outcome"), [(NOT_APPLICABLE, Outcome.NA), ("judge_abstained", Outcome.INVALID)])
 def test_a_trial_without_a_verdict_is_never_a_zero(tmp_path, reason, outcome):
     (trial,) = go(tmp_path, Counter(), reason=reason)

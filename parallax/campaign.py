@@ -33,7 +33,7 @@ from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import LimitExceededError, store
 
 from parallax.budget import CampaignBudget, Hold
-from parallax.scenario import COMPLETE
+from parallax.scenario import COMPLETE, PLAN
 
 ADMITTED = "parallax:admitted"
 NOT_APPLICABLE = "not_applicable"  # a scorer's `Score.unscored` reason when the task does not apply to the harness
@@ -184,6 +184,12 @@ def run(
     global _campaign
     if not 0 <= judge_usd < reserve_usd:
         raise ValueError("the judge's share must be smaller than the trial's reservation")
+    evals = list(evals)
+    plans = {e.name: (e.metadata or {}).get(PLAN) for e in evals}
+    for info in list_eval_logs(str(log_dir)) if log_dir.exists() else []:
+        saved = read_eval_log(info, header_only=True).eval
+        if saved.task in plans and (saved.metadata or {}).get(PLAN) != plans[saved.task]:  # Inspect compares ids alone
+            raise ValueError(f"{log_dir} ran other tasks, or other versions of them; start a new directory")
     if _campaign is not None:
         raise RuntimeError("a campaign is already running in this process")
     with CampaignBudget(budget_usd, reserve_usd, log_dir / "budget.jsonl") as budget, sigterm_as_interrupt():

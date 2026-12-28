@@ -36,7 +36,7 @@ class Comparison:
     paired: tuple[Key, ...]  # planned trials with a verdict on both sides
     planned: int
     delta: float | None  # left's pass rate minus right's, each task weighing the same; None unless all are paired
-    interval: tuple[float, float] | None  # 95%, resampling whole tasks
+    interval: tuple[float, float] | None  # 95%, resampling whole tasks; None on a single task
 
 
 def passed(trial: Trial) -> tuple[bool, str]:
@@ -98,7 +98,8 @@ def compare(left: Side, right: Side) -> Comparison:
         a[key[0]].append(passed(left.trials[key])[0])
         b[key[0]].append(passed(right.trials[key])[0])
     delta, interval = paired_delta(a, b)
-    return Comparison(left, right, both, len(planned), delta, interval)
+    # One task shows nothing about how tasks vary, so resampling it would give an interval of no width.
+    return Comparison(left, right, both, len(planned), delta, interval if len(left.plan) > 1 else None)
 
 
 def render(result: Comparison) -> str:
@@ -109,13 +110,14 @@ def render(result: Comparison) -> str:
         for n in range(1, left.repeats + 1):
             lines.append(f"| {task} #{n} | {cell(left, (task, n))} | {cell(right, (task, n))} |")
     lines += ["", f"{len(result.paired)} of {result.planned} planned trials have a verdict on both sides."]
-    if result.delta is None or result.interval is None:
+    if result.delta is None:
         lines.append("No difference is given, because the comparison is incomplete.")
     else:
-        low, high = (100 * v for v in result.interval)
-        lines.append(
-            f"{left.name} minus {right.name}: {100 * result.delta:+.1f} points (95% interval {low:+.1f} to {high:+.1f})."
-        )
+        between = "no interval from one task"
+        if result.interval is not None:
+            low, high = (100 * v for v in result.interval)
+            between = f"95% interval {low:+.1f} to {high:+.1f}"
+        lines.append(f"{left.name} minus {right.name}: {100 * result.delta:+.1f} points ({between}).")
     if left.model != right.model:
         lines.append(
             f"The models differ ({left.model}, {right.model}), so this compares products, not harnesses alone."
