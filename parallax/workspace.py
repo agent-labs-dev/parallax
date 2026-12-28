@@ -10,6 +10,7 @@ import base64
 import io
 import logging
 import tarfile
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -95,11 +96,15 @@ async def run_check(box: SandboxEnvironment, check: CommandCheck) -> CommandOutc
         ready = await box.exec(["sh", "-c", fresh], timeout=120)
         if not ready.success:
             return CommandOutcome(exit=None, stdout="", stderr="", error=f"no files to check: {ready.stderr.strip()}")
-        done = await box.exec(
-            list(check.run), cwd=WORKSPACE, user=CHECK_USER, timeout=check.timeout_s, timeout_retry=False
-        )
-    except TimeoutError:
-        return CommandOutcome(exit=None, stdout="", stderr=f"[timeout after {check.timeout_s}s]", error=None)
+        started = time.monotonic()
+        try:
+            done = await box.exec(
+                list(check.run), cwd=WORKSPACE, user=CHECK_USER, timeout=check.timeout_s, timeout_retry=False
+            )
+        except TimeoutError:
+            if time.monotonic() - started < check.timeout_s:  # the sandbox stopped answering, not the check
+                raise
+            return CommandOutcome(exit=None, stdout="", stderr=f"[timeout after {check.timeout_s}s]", error=None)
     except Exception as exc:
         return CommandOutcome(exit=None, stdout="", stderr="", error=f"check could not run: {exc}")
     return CommandOutcome(
