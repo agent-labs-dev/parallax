@@ -18,6 +18,8 @@ All notable changes to Parallax are recorded here. The format follows
 - The Terminal-Bench 2, tau2, Online-Mind2Web, BU Bench and live-web task sources, the `parallax.task_sources`, `parallax.observers`, `parallax.provenance` and `parallax.run_artifacts` entry points, and world-less tasks. Inspect runs published benchmarks directly.
 - The desktop images and recorder. Tasks can still declare `desktop`, for an installed product that has one.
 - `python -m parallax.world`, and the `browser` extra.
+- The judges' own HTTP client, with its AI Gateway routing, daily cap, endpoint and key settings, and image uploads. Judges are Inspect models on OpenRouter.
+- An answer check's `scope` and a mutant's `finals`: an answer is the one message the user was shown.
 - `parallax report`, `upload`, `regrade`, `watch` and `ci init`, and the Langfuse record they kept. `inspect view` shows a run, and `inspect score` grades its logs again.
 
 ## [2.0.0.dev80] - 2026-12-28

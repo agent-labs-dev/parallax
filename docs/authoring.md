@@ -342,17 +342,6 @@ File checks:
   has no verdict.
 - Pair a turn-scoped check with a `turn_files` mutant (see [Mutants](#mutants)).
 
-Answer checks:
-
-- `scope: turn` (the default) reads all assistant text of the turn, including
-  narration written before or between tool calls. Use it for "must mention X".
-- `scope: final` reads only the turn's closing message. Use it when the check
-  judges the claim the agent ends on: narration such as "let me check whether
-  it went through" before a read-back is not a hedge in the final answer.
-- A mutant's replacement `answers` entry is one message, so it is also the
-  turn's closing message. To pin a real multi-message reply, give the closing
-  message in `finals: {1: "..."}`; it must end the replacement answer.
-
 Command checks: if the command cannot run at all, the trial has no verdict.
 
 Every task needs at least one semantic gate. Rubric questions may refer to world

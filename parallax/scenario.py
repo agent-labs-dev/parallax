@@ -195,7 +195,7 @@ def steps(messages: Sequence[ChatMessage], turn: int) -> list[JsonValue]:
         if not isinstance(message, ChatMessageAssistant):
             continue
         if message.text:
-            found.append(Step(turn=turn, kind=StepKind.MESSAGE, output=message.text, t_ms=0))
+            found.append(Step(turn=turn, kind=StepKind.MESSAGE, output=message.text))
         for call in message.tool_calls or []:
             done = results.get(call.id)
             found.append(
@@ -206,7 +206,6 @@ def steps(messages: Sequence[ChatMessage], turn: int) -> list[JsonValue]:
                     args=call.arguments,
                     output=done.text if done else None,
                     ok=done.error is None if done else None,
-                    t_ms=0,
                 )
             )
     return [s.model_dump(mode="json") for s in found]

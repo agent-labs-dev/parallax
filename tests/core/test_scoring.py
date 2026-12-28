@@ -56,7 +56,7 @@ def judge(answer: Callable[[str], bool | None] = lambda q: True, *, name: str = 
     sent: list[dict] = []
 
     async def reply(input, tools, tool_choice, config):
-        asked = json.loads(input[1].content[0].text)
+        asked = json.loads(input[1].text)
         sent.append(asked | {"schema": config.response_schema, "turns": len(input)})
         items = [{"q": q, "why": f"because {q}", "yes": answer(q)} for q in asked["questions"]]
         text = "not json" if len(sent) <= garble else json.dumps({"items": items})
@@ -107,6 +107,15 @@ def test_a_split_panel_gives_no_verdict_and_keeps_both_votes(tmp_path):
     assert classify(sample)[0] is Outcome.INVALID and "says-sent" in score.explanation
     votes = score.metadata["judgments"][1]["decisions"]["says-sent"]["votes"]
     assert [(v["model"], v["yes"]) for v in votes] == [("mockllm/one", True), ("mockllm/two", False)]
+
+
+def test_a_judge_that_cannot_be_reached_is_not_outvoted_by_the_rest(tmp_path):
+    async def down(input, tools, tool_choice, config):
+        raise RuntimeError("no host is up")
+
+    (one, _), two = judge(), get_model("mockllm/two", custom_outputs=down, memoize=False)
+    _, sample, score = grade(tmp_path, one, two)
+    assert classify(sample)[0] is Outcome.INVALID and "no host is up" in score.explanation
 
 
 @pytest.mark.parametrize(("garble", "outcome"), [(1, Outcome.VALID), (2, Outcome.INVALID)])

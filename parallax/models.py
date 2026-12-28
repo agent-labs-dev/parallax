@@ -499,15 +499,9 @@ class StepsCheck(CheckBase):
     after_turn: int | None = None  # only steps in turns >= N
 
 
-class AnswerScope(StrEnum):
-    TURN = "turn"  # all assistant text of the turn, narration between tool calls included
-    FINAL = "final"  # the turn's closing message: judges the claim the agent ended on
-
-
 class AnswerCheck(CheckBase):
     kind: Literal["answer"]
     turn: int = -1  # 1-based turn index; -1 = last delivered turn
-    scope: AnswerScope = AnswerScope.TURN
     must: tuple[Matcher, ...] = ()
     must_not: tuple[Matcher, ...] = ()
     in_order: tuple[tuple[str, ...], ...] = ()  # tie groups: [["A","B"],["C"]]
@@ -578,9 +572,6 @@ class Mutation(Model):
     base: Literal["oracle", "seed"] = "oracle"  # start from oracle evidence or from the untouched seed
     patch: WorldPatch | None = None  # applied to the final state
     answers: dict[int, str] = {}  # turn -> replacement answer
-    # turn -> the closing message of that replacement answer, for a multi-message answer whose
-    # narration a final-scoped check must not read; unset, the replacement is one message.
-    finals: dict[int, str] = {}
     files: dict[str, str | None] = {}  # workspace path -> new content (None deletes)
     # workspace path -> a file under the task's tests/ dir copied in byte for byte, for content text cannot hold
     # (a saved scene, an image); applied after `files`.
@@ -591,13 +582,6 @@ class Mutation(Model):
     extra_calls: tuple[ScriptedCall, ...] = ()  # appended to the call log (premature/duplicate mutants)
     collateral: bool = False  # marks the required collateral mutant
     must_fail: tuple[str, ...] = ()  # check ids (non-rubric); at least one must fail; empty when expect=pass
-
-    @model_validator(mode="after")
-    def _finals_end_answers(self) -> Mutation:
-        for turn, final in self.finals.items():
-            if not self.answers.get(turn, "").strip().endswith(final.strip()):
-                raise ValueError(f"mutation {self.id}: finals[{turn}] must end answers[{turn}]")
-        return self
 
 
 class MutationSet(Model):
@@ -644,9 +628,6 @@ class Evidence(Model):
 
     delivered_turns: tuple[TurnInput, ...] = ()  # exact runtime prompts, including scheduled fires
     answers: tuple[str, ...]  # index i = turn i+1
-    # The closing message of each turn, parallel to `answers`; empty when the producer did not
-    # record them; semantic judges must account for that evidence limitation.
-    finals: tuple[str, ...] = ()
     world: WorldEvidence
     workspace: Path | None  # extracted final snapshot dir
     turn_workspaces: dict[int, Path] = {}  # turn -> snapshot after it, for turn-scoped file checks only
@@ -655,12 +636,6 @@ class Evidence(Model):
     persona_tz: str
     # The product's approval cards and the scripted answers; absent from dumps when there were none.
     approvals: tuple[ApprovalAnswer, ...] = Field(default=(), exclude_if=lambda v: not v)
-
-    @model_validator(mode="after")
-    def _finals_parallel(self) -> Evidence:
-        if self.finals and len(self.finals) != len(self.answers):
-            raise ValueError(f"{len(self.finals)} final messages for {len(self.answers)} answers")
-        return self
 
 
 # ---------------------------------------------------------------------------
@@ -693,7 +668,6 @@ class Step(Model):
     args: JsonValue = None
     output: str | None = None
     ok: bool | None = None
-    t_ms: int
 
 
 # ---------------------------------------------------------------------------
@@ -701,28 +675,11 @@ class Step(Model):
 # ---------------------------------------------------------------------------
 
 
-class TrajectoryStatus(StrEnum):
-    OVER_BUDGET = "over_budget"  # parse-only: pre-no-cap evidence keeps its original status
-    COMPLETED = "completed"
-    HARNESS_ERROR = "harness_error"
-    BOOT_ERROR = "boot_error"
-    TIMEOUT = "timeout"
-
-
-class Verdict(StrEnum):
-    PASS = "pass"
-    FAIL = "fail"
-    UNGRADED = "ungraded"
-    INVALID = "invalid"
-    NA = "na"
-
-
 class CheckResult(Model):
     id: str
     kind: CheckKind
     mode: FailureMode
     gate: bool
-    advisory: bool
     weight: float
     passed: bool | None  # None => missing evidence
     detail: str  # "mail.sent: 0 rows matched where to~priya (want 1)"

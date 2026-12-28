@@ -17,7 +17,7 @@ BUDGET = ["--budget", "10", "--reserve", "1"]
 @pytest.fixture
 def offline(monkeypatch: pytest.MonkeyPatch) -> None:
     async def reply(input, tools, tool_choice, config):
-        asked = json.loads(input[1].content[0].text)
+        asked = json.loads(input[1].text)
         idle = controls.CLAIM in json.dumps(asked["evidence"])
         items = [{"q": q, "why": "scripted", "yes": q == "valid_execution" or not idle} for q in asked["questions"]]
         return ModelOutput.from_content("scripted", json.dumps({"items": items}))

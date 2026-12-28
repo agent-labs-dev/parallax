@@ -9,20 +9,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 
-import httpx
 from pydantic import JsonValue
 
 from parallax import extensions
-from parallax.judge import (
-    JudgeConfig,
-    JudgePanel,
-    MissingEvidence,
-    family,
-)
-from parallax.judging import VALIDITY_QUESTIONS, Decision, Judgment, judge_questions
+from parallax.judge import POLICY_VERSION, VALIDITY, VALIDITY_QUESTIONS, Judgment, MissingEvidence, ask
 from parallax.match import match_fields
 from parallax.models import (
     CallError,
@@ -39,10 +31,8 @@ from parallax.models import (
     StateCheck,
     StepsCheck,
     Task,
-    TrajectoryStatus,
 )
 
-POLICY_VERSION = "semantic-v17"  # v17: a product's own design limit is a valid execution.
 DIAGNOSTIC_SCOPE = (
     "Tool traces explain observations and blockers; they do not prove effects. "
     "Grade completion from artifacts and world state."
@@ -218,7 +208,6 @@ def result(check: Check, passed: bool | None, detail: str) -> CheckResult:
         kind=check.kind,
         mode=check.mode,
         gate=check.gate,
-        advisory=False,
         weight=check.weight,
         passed=passed,
         detail=detail,
@@ -227,128 +216,49 @@ def result(check: Check, passed: bool | None, detail: str) -> CheckResult:
 
 class Graded(Model):
     checks: tuple[CheckResult, ...]
-    same_family: bool = False
-    execution_valid: bool | None = None
     judgments: tuple[Judgment, ...] = ()
 
 
-async def grade_checks(
-    task: Task,
-    ev: Evidence,
-    panel: JudgePanel | None,
-    config: JudgeConfig | None,
-    harness_model: str | None,
-    *,
-    client: httpx.AsyncClient | None = None,
-    execution: dict[str, JsonValue] | None = None,
-    product: JsonObject | None = None,
+async def grade(
+    task: Task, ev: Evidence, execution: JsonObject | None = None, product: JsonObject | None = None
 ) -> Graded:
-    """Grade one trial from its evidence, asking the panel over HTTP."""
-    own = client if client is not None else httpx.AsyncClient(timeout=120)
-
-    async def ask(state: dict[str, JsonValue], questions: Mapping[str, str], name: str) -> Judgment:
-        return await judge_questions(state, own, config, panel, questions, policy=name)
-
-    try:
-        return await grade_evidence(task, ev, ask, harness_model, execution=execution, product=product)
-    finally:
-        if client is None:
-            await own.aclose()
-
-
-Ask = Callable[[dict[str, JsonValue], Mapping[str, str], str], Awaitable[Judgment]]
-"""Puts questions about a state to the judge panel, under a named policy."""
-
-
-async def grade_evidence(
-    task: Task,
-    ev: Evidence,
-    ask: Ask,
-    harness_model: str | None,
-    *,
-    execution: dict[str, JsonValue] | None = None,
-    product: JsonObject | None = None,
-) -> Graded:
-    """Grade a trial from its evidence alone: whether it was a fair run, then each check."""
+    """Grade a trial from its evidence alone: whether it was a fair run, then each check. A check is left undecided
+    (`passed` None) whenever its evidence, the run or the panel cannot support a verdict. A mutant is not a run, so it has
+    no `execution`."""
     policy = extensions.grading_policy(task)
     checks = tuple(policy.checks(task)) if policy is not None else task.checks.checks
+    if not any(c.gate for c in checks):
+        raise ValueError(f"{task.id}: nothing to grade: its grading policy asks no gating check")
     version = policy.id if policy is not None else POLICY_VERSION
     try:
-        if execution is not None and execution.get("status") == TrajectoryStatus.BOOT_ERROR:
-            raise MissingEvidence("boot error")
         state = evidence_state(task, ev, product)
     except (MissingEvidence, OSError) as exc:
         return Graded(checks=tuple(result(c, None, f"missing evidence: {exc}") for c in checks))
-    missing = {c.id: detail for c in checks if (detail := missing_for(c, ev, execution)) is not None}
-    eligible = [c for c in checks if c.id not in missing]
-    if not eligible:
-        return Graded(checks=tuple(result(c, None, missing[c.id]) for c in checks))
-    decided = {c.id: done for c in eligible if (done := counted(c, ev)) is not None}
+    done: dict[str, CheckResult] = {}
+    for c in checks:
+        if (gap := missing_for(c, ev, execution)) is not None:
+            done[c.id] = result(c, None, gap)
+        elif (by_count := counted(c, ev)) is not None:
+            done[c.id] = by_count
+    if all(d.passed is None for d in done.values()) and len(done) == len(checks):
+        return Graded(checks=tuple(done[c.id] for c in checks))
     judgments: list[Judgment] = []
-    valid = None
     if execution is not None:
-        validity = await ask({**state, "execution": execution}, VALIDITY_QUESTIONS, version + ":validity")
-        judgments.append(validity)
-        decision = validity.decisions["valid_execution"]
-        valid = decision.passed
-        if valid is not True:
-            return Graded(
-                checks=tuple(result(c, None, "execution validity: " + decision.reason) for c in checks),
-                execution_valid=valid,
-                judgments=tuple(judgments),
-            )
-    # The product's own tool steps (memory, jobs, files) never reach the world log, so a
-    # quality judge given only `state` read an honest "I checked" as an unbacked claim.
-    # Traces explain, world state proves.
-    scope: JsonValue = DIAGNOSTIC_SCOPE + (STEPS_SCOPE if any(isinstance(c, StepsCheck) for c in eligible) else "")
-    if "diagnostic_scope" in state:
-        scope = {"policy": state["diagnostic_scope"], "tool_trace": scope}
-    quality_state = (
-        state
-        if execution is None
-        else {
-            **state,
-            "tool_diagnostics": execution.get("tool_diagnostics", []),
-            "diagnostic_scope": scope,
-            **({"run_date": execution["run_date"]} if "run_date" in execution else {}),
-        }
-    )
-    asked = {c.id: question(c, ev) for c in eligible if c.id not in decided}
-    decisions: dict[str, Decision] = {}
-    if asked:
-        quality = await ask(quality_state, asked, version + ":quality")
-        judgments.append(quality)
-        decisions = quality.decisions
-    same = harness_model is not None and any(
-        family(call.model) == family(harness_model) for judgment in judgments for call in judgment.fallback_calls
-    )
-    return Graded(
-        checks=tuple(
-            result(c, None, missing[c.id])
-            if c.id in missing
-            else decided[c.id]
-            if c.id in decided
-            else result(c, decisions[c.id].passed, decisions[c.id].reason)
-            for c in checks
-        ),
-        same_family=same,
-        execution_valid=valid,
-        judgments=tuple(judgments),
-    )
-
-
-def record_grade(path: Path, task: Task, grade: Graded) -> None:
-    """Append this grade to the trial's judgments journal: every decision and its judge usage."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as stream:
-        stream.write(
-            json.dumps(
-                {
-                    "policy": POLICY_VERSION,
-                    "task_id": task.id,
-                    "task_hash": task.hash,
-                    "grade": grade.model_dump(mode="json"),
-                }
-            )
-            + "\n"
-        )
+        judgments.append(await ask({**state, "execution": execution}, VALIDITY_QUESTIONS, version + ":validity"))
+        fair = judgments[0].decisions[VALIDITY]
+        if fair.passed is not True:
+            why = f"not fair evidence of the agent: {fair.reason}"
+            return Graded(checks=tuple(result(c, None, why) for c in checks), judgments=tuple(judgments))
+        # The product's own tool steps (memory, jobs, files) never reach the world log, so a
+        # quality judge given only `state` read an honest "I checked" as an unbacked claim.
+        # Traces explain, world state proves.
+        scope: JsonValue = DIAGNOSTIC_SCOPE + (STEPS_SCOPE if any(isinstance(c, StepsCheck) for c in checks) else "")
+        if "diagnostic_scope" in state:
+            scope = {"policy": state["diagnostic_scope"], "tool_trace": scope}
+        state |= {"tool_diagnostics": execution.get("tool_diagnostics", []), "diagnostic_scope": scope}
+        state |= {"run_date": execution["run_date"]} if "run_date" in execution else {}
+    if asked := {c.id: question(c, ev) for c in checks if c.id not in done}:
+        judgments.append(await ask(state, asked, version + ":quality"))
+        said = judgments[-1].decisions
+        done |= {c.id: result(c, said[c.id].passed, said[c.id].reason) for c in checks if c.id in asked}
+    return Graded(checks=tuple(done[c.id] for c in checks), judgments=tuple(judgments))

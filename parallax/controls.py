@@ -34,8 +34,8 @@ from parallax.models import (
 )
 from parallax.paired import Side, cell, side, why
 from parallax.scenario import Harness, Trial, evaluation, planned
-from parallax.scoring import ask, judged, record, without_steps
-from parallax.semantic import grade_evidence
+from parallax.scoring import judged, record, without_steps
+from parallax.semantic import grade
 from parallax.workspace import archive, verify
 from parallax.world.core import WorldError, diff_states, patch_state
 
@@ -138,14 +138,6 @@ def mutate_answers(answers: tuple[str, ...], m: Mutation) -> tuple[str, ...]:
     return tuple(out)
 
 
-def mutate_finals(finals: tuple[str, ...], m: Mutation) -> tuple[str, ...]:
-    """A replacement answer is one message unless the mutant names its closing message."""
-    out = list(mutate_answers(finals, m))
-    for turn, text in m.finals.items():
-        out[turn - 1] = text.strip()
-    return tuple(out)
-
-
 def mutate_approvals(task: Task, approvals: tuple[ApprovalAnswer, ...], m: Mutation) -> tuple[ApprovalAnswer, ...]:
     """A mutant's turns raise exactly the requests it lists, each answered with that step's decision;
     `base: seed` starts from none."""
@@ -180,7 +172,6 @@ async def kill(task: Task, oracle: Evidence, m: Mutation) -> MutantOutcome:
             changed = {
                 "world": mutate_world(oracle.world, m),
                 "answers": mutate_answers(oracle.answers, m),
-                "finals": mutate_finals(oracle.finals, m),
                 "workspace": ws,
                 "turn_workspaces": mutate_turn_files(oracle, m, Path(tmp)),
                 "approvals": mutate_approvals(task, oracle.approvals, m),
@@ -190,7 +181,7 @@ async def kill(task: Task, oracle: Evidence, m: Mutation) -> MutantOutcome:
         commands = [c for c in named if isinstance(c, CommandCheck)]
         if commands and (m.files or m.files_from or m.base == "seed"):
             changed["verify"] = {**oracle.verify, **await verify(archive(ws), commands)}
-        graded = await grade_evidence(task, oracle.model_copy(update=changed), ask, None)
+        graded = await grade(task, oracle.model_copy(update=changed))
     ids = {c.id for c in named}
     return outcome(m, [c for c in graded.checks if c.id in ids])
 
@@ -231,10 +222,10 @@ def writes(oracle: Evidence) -> bool:
 @scorer(metrics=[accuracy()])
 def proven() -> Scorer:
     """The judge's verdict on the oracle and, once it passes, on every mutant of it."""
-    grade = judged(steps=False)
+    verdict_of = judged(steps=False)
 
     async def prove(state: TaskState, target: Target) -> Score | None:
-        score = await grade(state, target)
+        score = await verdict_of(state, target)
         if score is None or score.value != 1:
             return score
         task = without_steps(planned(state))
