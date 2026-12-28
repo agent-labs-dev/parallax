@@ -1557,7 +1557,7 @@ verify = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", specifier = ">=2.25,<3" },
+    { name = "anthropic", specifier = ">=2.0,<3" },
     { name = "croniter" },
     { name = "httpx" },
     { name = "httpx2" },
