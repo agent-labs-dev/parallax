@@ -6,6 +6,10 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The browser competitor harnesses run the current releases: browser-use 1.0.12 (`browser-use-oss`, `browser-use-1-luna` and `browser-use-1`), browser-harness 0.1.16 and agent-browser 0.45.1, the last two under codex-cli 0.180.0. Rows measured on the earlier pins are not comparable with new ones.
+
 ## [2.0.0.dev79] - 2026-12-28
 
 ### Fixed

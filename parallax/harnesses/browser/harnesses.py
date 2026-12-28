@@ -1047,7 +1047,7 @@ class BrowserHarnessOSS(BrowserHarness):
         source_url="https://github.com/browser-use/browser-use",
         pins_model=True,
         credential_env=("BROWSER_USE_API_KEY",),
-        install="pip install --no-cache-dir 'browser-use==1.0.6'",
+        install="pip install --no-cache-dir 'browser-use==1.0.12'",
     )
 
     # The pins.json entry this arm's worker runs, and the worker script itself. An arm on another browser-use
@@ -1128,7 +1128,7 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
         pins_model=True,
         credentials=True,
         credential_env=("BROWSER_USE_API_KEY",),
-        install="pip install --no-cache-dir 'browser-use==1.0.8'",
+        install="pip install --no-cache-dir 'browser-use==1.0.12'",
     )
 
     pin = "browser-use-1"
@@ -1242,7 +1242,7 @@ class BrowserHarnessBrowserUse1(BrowserHarnessLuna):
         pins_model=True,
         credentials=True,
         credential_env=("BROWSER_USE_API_KEY",),
-        install="pip install --no-cache-dir 'browser-use==1.0.8'",
+        install="pip install --no-cache-dir 'browser-use==1.0.12'",
     )
 
     fixed_model = None
