@@ -11,6 +11,7 @@ import pytest
 from inspect_ai import eval as run_eval
 from inspect_ai.agent import agent
 from inspect_ai.log import read_eval_log, write_eval_log
+from inspect_ai.model import ModelOutput, get_model
 from inspect_ai.scorer import Score, accuracy, scorer
 from parallax.paired import compare, render, side
 from parallax.scenario import evaluation
@@ -25,6 +26,19 @@ async def idle(trial):
     @agent
     def control():
         async def execute(state, turn):
+            return state
+
+        return execute
+
+    yield control()
+
+
+@asynccontextmanager
+async def asking(trial):
+    @agent
+    def control():
+        async def execute(state, turn):
+            state.output = await get_model().generate("hello")
             return state
 
         return execute
@@ -121,3 +135,14 @@ def test_one_task_gives_a_difference_and_no_interval(tmp_path):
     result = compare(side(tmp_path, "a"), side(tmp_path, "b"))
     assert (result.delta, result.interval) == (0.5, None)
     assert "+50.0 points (no interval from one task)" in render(result)
+
+
+@pytest.mark.parametrize("other", ["vendor/model", "vendor/fallback"])
+def test_one_model_is_claimed_only_when_the_replies_show_it_served_both(tmp_path, other):
+    for name, served in (("a", "vendor/model"), ("b", other)):
+        model = get_model("mockllm/model", custom_outputs=[ModelOutput.from_content(served, "hi")] * 2, memoize=False)
+        planned = evaluation([load_task(TASKS / MAIL)], asking, scripted({}, "panel"), name=name, repeats=2)
+        run_eval(planned, model=model, log_dir=str(tmp_path), display="none")
+    text = render(compare(side(tmp_path, "a"), side(tmp_path, "b")))
+    assert f"b was served by {other} (host not named) x2." in text
+    assert ("do not show that it alone served both" in text) == (other != "vendor/model")
