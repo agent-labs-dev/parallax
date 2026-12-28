@@ -23,6 +23,12 @@ is.
 
 A run where more than 10% of trials have no verdict exits 1: it measured the environment, not the agent.
 
+## Containers are left behind
+
+An interrupted run removes its own containers. One killed outright cannot: `docker compose ls` names what it left, and
+`inspect sandbox cleanup docker NAME` removes that one. Without a name the command removes every run's, live ones
+included.
+
 ## `compare` gives no difference
 
 A pass-rate difference needs a verdict for every planned trial on both sides. `compare` names the trials that lack one.
