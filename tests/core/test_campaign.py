@@ -143,6 +143,46 @@ def test_a_product_that_dies_without_a_bill_is_charged_its_maximum(tmp_path):
     assert bill == {"agent": 1} and '"charge_usd":2.0' in rows[-1]
 
 
+def test_a_product_cut_off_mid_call_keeps_its_whole_hold(tmp_path):
+    def dies_after_one_bill():
+        with remote_spend(1) as reported:
+            reported.append(0.25)
+            raise TimeoutError
+
+    go(tmp_path, Counter(), act=dies_after_one_bill)
+    assert '"charge_usd":2.0' in (tmp_path / "budget.jsonl").read_text().splitlines()[-1]
+
+
+def test_logs_without_their_journal_are_not_resumed(tmp_path):
+    bill: Counter[str] = Counter()
+    go(tmp_path, bill)
+    (tmp_path / "budget.jsonl").unlink()
+    with pytest.raises(ValueError, match=r"budget\.jsonl"):
+        go(tmp_path, bill, repeats=2)
+    assert bill == {"agent": 1, "judge": 1}
+
+
+@pytest.mark.parametrize(("status", "charged"), [(429, 2.0), (503, 3.0)], ids=["refused", "maybe billed"])
+def test_a_retried_call_is_charged_again_only_if_it_may_have_been_billed(tmp_path, monkeypatch, status, charged):
+    class Refused(Exception):
+        status_code = status
+
+    failures = iter([True])
+    api = type(get_model("mockllm/agent").api)
+    generate = api.generate
+
+    async def flaky(self, *args, **kwargs):
+        if "agent" in self.model_name and next(failures, False):
+            raise Refused
+        return await generate(self, *args, **kwargs)
+
+    monkeypatch.setattr(api, "generate", flaky)
+    monkeypatch.setattr(api, "should_retry", lambda self, ex: isinstance(ex, Refused))
+    (trial,) = go(tmp_path, Counter())
+    assert trial.outcome is Outcome.VALID
+    assert f'"charge_usd":{charged}' in (tmp_path / "budget.jsonl").read_text().splitlines()[-1]
+
+
 @pytest.mark.parametrize(("reason", "outcome"), [(NOT_APPLICABLE, Outcome.NA), ("judge_abstained", Outcome.INVALID)])
 def test_a_trial_without_a_verdict_is_never_a_zero(tmp_path, reason, outcome):
     (trial,) = go(tmp_path, Counter(), reason=reason)
