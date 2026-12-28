@@ -195,10 +195,20 @@ def cmd_run(a: argparse.Namespace) -> int:
         opts.validate_budget()
         preview_run(tasks, harnesses, models, pinned, a, out)
         return OK
+    if a.scheduler == "inspect":
+        from importlib.util import find_spec
+
+        if find_spec("inspect_ai") is None:
+            raise HarnessError("--scheduler inspect requires inspect-ai (see docs/inspect.md)")
     # Refuse before spending anything: a run Langfuse cannot take has nowhere to go.
     connect(write=True)
     try:
-        run_dir = run(tasks, harnesses, models, opts)
+        if a.scheduler == "inspect":
+            from parallax.inspect_ai import schedule
+
+            run_dir = run(tasks, harnesses, models, opts, schedule=schedule)
+        else:
+            run_dir = run(tasks, harnesses, models, opts)
     except KeyboardInterrupt:
         # A deadline or a cancelled job ends the run after its teardown: the trials that finished are evidence too.
         # The run itself stays unsealed so `--resume` can finish it, and nothing here may replace the interrupt.
@@ -560,6 +570,7 @@ def run_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None
         help="the id compare, show and report select this run by (default: a resumed run's id, else a fresh uuid); reusing another run's id merges the two",
     )  # fmt: skip
     p.add_argument("--resume", type=Path, metavar="RUN_DIR", help="continue an interrupted run")
+    p.add_argument("--scheduler", choices=("local", "inspect"), default="local", help="trial scheduler")
     p.add_argument("--concurrency", type=int, default=4)
     p.add_argument("--isolation", type=Isolation, choices=list(Isolation), default=Isolation.DOCKER)
     p.add_argument("--world-public-url")

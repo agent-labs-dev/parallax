@@ -126,6 +126,7 @@ from parallax.planning import (
     trial_capabilities,
 )
 from parallax.protocols import Harness, TrialCosts, TrialDetails, TrialSecrets, TrialTiming, TrialTraceLinks
+from parallax.scheduling import Schedule, dispatch, local
 from parallax.semantic import Graded, grade_checks, policy_identity, record_grade
 from parallax.task import (
     BINDING,
@@ -2082,7 +2083,12 @@ def manifest_for(
 
 
 async def run_async(
-    tasks: Sequence[Task], harnesses: Sequence[str], models: Sequence[str | None], opts: RunOptions
+    tasks: Sequence[Task],
+    harnesses: Sequence[str],
+    models: Sequence[str | None],
+    opts: RunOptions,
+    *,
+    schedule: Schedule = local,
 ) -> Path:
     chosen = selected_tasks(tasks, include_xfail=opts.include_xfail)
     extensions.check_lanes(chosen, harnesses, opts.concurrency)
@@ -2141,8 +2147,9 @@ async def run_async(
 
         await sweep_run_containers(session.run_id)  # containers a crashed earlier run left behind
         try:
-            runs = {r.result.key: r for r in await execute_all(session, todo, opts, retries_left=opts.retry_invalid)}
-            runs = await retry_transient_invalid(session, todo, runs, opts)
+            initial = await execute_all(session, todo, opts, retries_left=opts.retry_invalid, schedule=schedule)
+            runs = {r.result.key: r for r in initial}
+            runs = await retry_transient_invalid(session, todo, runs, opts, schedule=schedule)
             if judge_config is not None and (reason := judge_config.daily_cap_reason) is not None:
                 stopped = JudgeStop(reason=reason, unstarted_trials=len(todo) - len(runs))
                 manifest_path.write_text(manifest.model_copy(update={"judge_stop": stopped}).model_dump_json(indent=2))
@@ -2184,7 +2191,12 @@ def blocked_by_judge(config: JudgeConfig | None, plan: TrialPlan) -> bool:
 
 
 async def retry_transient_invalid(
-    session: Session, plans: Sequence[TrialPlan], runs: dict[str, TrialRun], opts: RunOptions
+    session: Session,
+    plans: Sequence[TrialPlan],
+    runs: dict[str, TrialRun],
+    opts: RunOptions,
+    *,
+    schedule: Schedule = local,
 ) -> dict[str, TrialRun]:
     """Re-run every trial that ended INVALID for a transient execution fault, at most `retry_invalid` times.
 
@@ -2206,30 +2218,32 @@ async def retry_transient_invalid(
         wait = opts.retry_wait_s * 2**round_
         print(f"retrying {len(again)} transient-invalid trial(s) (round {round_ + 1}) in {wait:g}s", file=sys.stderr)
         await asyncio.sleep(wait)
-        retried = await execute_all(session, again, opts, retries_left=opts.retry_invalid - round_ - 1)
+        retried = await execute_all(
+            session, again, opts, retries_left=opts.retry_invalid - round_ - 1, schedule=schedule
+        )
         runs = {**runs, **{r.result.key: r for r in retried}}
     return runs
 
 
 async def execute_all(
-    session: Session, todo: Sequence[TrialPlan], opts: RunOptions, *, retries_left: int = 0
+    session: Session, todo: Sequence[TrialPlan], opts: RunOptions, *, retries_left: int = 0, schedule: Schedule = local
 ) -> list[TrialRun]:
     """Run `todo`; `retries_left` is how many more rounds `retry_transient_invalid` will run after this one."""
-    gate = asyncio.Semaphore(max(1, opts.concurrency))
+    plans = {p.key: p for p in todo}
     results_path = opts.out / RESULTS
-    finished: list[TrialRun] = []
+    finished: dict[str, TrialRun] = {}
 
-    async def one(plan: TrialPlan) -> TrialRun | None:
-        async with gate:
-            # Let admitted trials finish and persist their evidence; block only new judge-dependent work.
-            if blocked_by_judge(session.judge_config, plan):
-                return None
-            if session.live is not None:
-                session.live.trial_started(
-                    key=plan.key, task=plan.task, label=live_label(plan.harness.name, plan.model),
-                    repeat=plan.repeat, attempt=plan.attempt,
-                )  # fmt: skip
-            run = await session.trial(plan)
+    async def one(key: str) -> None:
+        plan = plans[key]
+        # Let admitted trials finish and persist their evidence; block only new judge-dependent work.
+        if blocked_by_judge(session.judge_config, plan):
+            return
+        if session.live is not None:
+            session.live.trial_started(
+                key=plan.key, task=plan.task, label=live_label(plan.harness.name, plan.model),
+                repeat=plan.repeat, attempt=plan.attempt,
+            )  # fmt: skip
+        run = await session.trial(plan)
         if session.live is not None and (url := session.live.trace_url(plan.key, plan.attempt)) is not None:
             run = replace(run, result=run.result.model_copy(update={"trace_url": url}))
         row = redact(run.result.model_dump_json(), secret_values())
@@ -2242,19 +2256,26 @@ async def execute_all(
             session.live.trial_finished(sent, live_label(sent.harness, sent.model), run.answers, retry_pending=pending)
         with results_path.open("a", encoding="utf-8") as fh:
             fh.write(row + "\n")
-        finished.append(run)
+        finished[key] = run
         if not opts.quiet:
             r = run.result
             reason = r.invalid_reason or r.na_reason or ""
             print(f"[{len(finished)}/{len(todo)}] {r.task_id} {r.harness} {r.model or '-'} #{r.repeat}: "
                   f"{r.verdict.value} {reason}".rstrip(), file=sys.stderr)  # fmt: skip
-        return run
 
-    return [run for run in await asyncio.gather(*(one(p) for p in todo)) if run is not None]
+    await dispatch(tuple(p.key for p in todo), max(1, opts.concurrency), one, schedule)
+    return [finished[key] for key in plans if key in finished]
 
 
-def run(tasks: Sequence[Task], harnesses: Sequence[str], models: Sequence[str | None], opts: RunOptions) -> Path:
-    return run_to_teardown(run_async(tasks, harnesses, models, opts))
+def run(
+    tasks: Sequence[Task],
+    harnesses: Sequence[str],
+    models: Sequence[str | None],
+    opts: RunOptions,
+    *,
+    schedule: Schedule = local,
+) -> Path:
+    return run_to_teardown(run_async(tasks, harnesses, models, opts, schedule=schedule))
 
 
 def invalid_share(results: Sequence[TrialResult]) -> float:

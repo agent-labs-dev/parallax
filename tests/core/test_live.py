@@ -430,9 +430,9 @@ async def test_a_resumed_retry_is_pending_while_this_run_has_retries_left(
     monkeypatch.setattr(runner, "transient_invalid", lambda r: r.verdict is Verdict.INVALID)
     real_execute = runner.execute_all
 
-    async def from_attempt_two(session, todo, opts, *, retries_left=0):  # noqa: ANN001, ANN202
+    async def from_attempt_two(session, todo, opts, **kwargs):  # noqa: ANN001, ANN202
         todo = [replace(p, attempt=max(p.attempt, 2)) for p in todo]
-        return await real_execute(session, todo, opts, retries_left=retries_left)
+        return await real_execute(session, todo, opts, **kwargs)
 
     monkeypatch.setattr(runner, "execute_all", from_attempt_two)
     await run_async(
