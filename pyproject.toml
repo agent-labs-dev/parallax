@@ -26,7 +26,7 @@ dependencies = [
     "inspect-ai>=0.3.298,<0.4",
     # Inspect's sandbox bridge needs openai to start, and anthropic for the wire that keeps reasoning apart from text.
     "openai>=3.59,<4",
-    "anthropic>=2.25,<3",
+    "anthropic>=2.0,<3",
 ]
 
 [dependency-groups]
