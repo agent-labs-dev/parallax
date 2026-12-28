@@ -1857,3 +1857,29 @@ async def test_v3_sends_the_proxy_country_explicitly() -> None:
     with pytest.raises(RuntimeError, match="session create failed"):
         await _run_v3(SimpleNamespace(sessions=Sessions()), "find it", None, proxy_country=None)
     assert sent["proxy_country_code"] is None
+
+
+async def test_v3_sends_the_schema_the_judge_is_shown(monkeypatch: pytest.MonkeyPatch) -> None:
+    from parallax.models import Trial
+
+    sent: dict[str, object] = {}
+
+    class Sessions:
+        async def create(self, **kwargs: object) -> SimpleNamespace:
+            sent.update(kwargs)
+            raise RuntimeError("stop after create")
+
+    async def close() -> None: ...
+
+    monkeypatch.setitem(
+        sys.modules,
+        "browser_use_sdk.v3",
+        SimpleNamespace(AsyncBrowserUse=lambda **_: SimpleNamespace(sessions=Sessions(), close=close)),
+    )
+    monkeypatch.setenv("PARALLAX_BROWSER_CLOUD_API", "v3")
+    harness = BrowserHarnessCloud()
+    harness._trial = Trial.model_construct(model="m", env={})
+    harness._answer_schema = {"type": "object", "properties": {"version": {"type": "string"}}}
+    with pytest.raises(RuntimeError, match="session create failed"):
+        await harness.execute(TurnInput(index=1, text="find it", new_session=True))
+    assert (sent["task"], sent["output_schema"]) == ("find it", harness._answer_schema)

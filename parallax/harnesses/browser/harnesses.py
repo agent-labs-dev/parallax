@@ -714,10 +714,11 @@ class BrowserHarnessCloud(BrowserHarness):
             if self.config.cloud_api == "v3":
                 result = await _run_v3(
                     client,
-                    self._goal(turn),
+                    turn.text,
                     self.trial.model,
                     agent_started=self._agent_started,
                     finished=self._agent_finished,
+                    output_schema=self._answer_schema,
                     proxy_country=self.config.proxy_country,
                 )
             else:
@@ -900,13 +901,17 @@ async def _run_v3(
     *,
     agent_started: Callable[[], None] | None = None,
     finished: Callable[[], None] | None = None,
+    output_schema: dict[str, Any] | None = None,
     proxy_country: str | None = "us",
 ) -> dict[str, Any]:
     session_id: str | None = None
     try:
         try:
             created = await client.sessions.create(
-                task=goal, proxy_country_code=proxy_country, **({"model": model} if model else {})
+                task=goal,
+                proxy_country_code=proxy_country,
+                output_schema=output_schema,
+                **({"model": model} if model else {}),
             )
         except Exception as error:
             raise _failure("session create", error, starting=True) from None
