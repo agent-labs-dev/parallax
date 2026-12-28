@@ -15,6 +15,7 @@ from pathlib import Path
 
 from parallax import __version__
 from parallax.box import seed_dir, trusted_verify
+from parallax.grading import judge_setup
 from parallax.harnesses.base import load_harness
 from parallax.judge import JudgeConfig, JudgePanel
 from parallax.models import (
@@ -40,7 +41,6 @@ from parallax.runner import (
     TrialPlan,
     TrialRun,
     harness_config_hash,
-    judge_setup,
     run_to_teardown,
     services,
 )

@@ -21,6 +21,7 @@ from pydantic import JsonValue
 
 from parallax import provenance
 from parallax.box import seed_dir
+from parallax.grading import decide, judge_setup, score, trace_evidence, turn_finals
 from parallax.judge import JudgeConfig, JudgePanel
 from parallax.models import (
     CommandCheck,
@@ -33,7 +34,7 @@ from parallax.models import (
     TrialResult,
     WorldEvidence,
 )
-from parallax.runner import RESULTS, decide, judge_setup, read_results, safe_segment, score, trace_evidence, turn_finals
+from parallax.results import RESULTS, read_results, safe_segment
 from parallax.semantic import grade_checks, policy_identity, record_grade
 from parallax.task import BINDING, rebind_persona, recorded_persona
 from parallax.track.projection import DEFAULT_DATASET

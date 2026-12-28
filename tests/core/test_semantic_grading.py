@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from parallax.grading import decide
 from parallax.judge import JudgeConfig, JudgePanel
 from parallax.judging import judge_questions
 from parallax.models import (
@@ -25,7 +26,6 @@ from parallax.models import (
     Verdict,
     WorldEvidence,
 )
-from parallax.runner import decide
 from parallax.semantic import STEPS_SCOPE, counted, grade_checks, question
 from parallax.task import discover
 
@@ -797,7 +797,7 @@ async def test_a_steps_check_is_judged_from_the_harness_steps() -> None:
 
 
 def test_a_harness_without_a_tool_trace_supplies_no_tool_diagnostics() -> None:
-    from parallax.runner import NO_TOOL_TRACE, trace_evidence
+    from parallax.grading import NO_TOOL_TRACE, trace_evidence
 
     assert trace_evidence([], {NO_TOOL_TRACE: True}) == {}
     assert trace_evidence([], {}) == {"tool_diagnostics": []}

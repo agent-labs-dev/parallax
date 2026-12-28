@@ -1,10 +1,18 @@
-"""The append-only trial journal. Consumers score only the last attempt for each key."""
+"""Trial evidence paths and the append-only journal. Consumers score only the last attempt for each key."""
 
+import re
 from pathlib import Path
 
 from parallax.models import TrialResult
 
 RESULTS = "results.jsonl"
+
+
+_UNSAFE_PATH = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def safe_segment(value: str | None) -> str:
+    return "-" if value is None else _UNSAFE_PATH.sub("_", value)
 
 
 def read_results(path: Path, *, required: bool = False) -> list[TrialResult]:

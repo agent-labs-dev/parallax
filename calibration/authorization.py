@@ -26,9 +26,9 @@ from dataclasses import dataclass
 
 import httpx
 from parallax.browser_evidence import TASK_SATISFIED, BrowserCitation, BrowserEvidence, BrowserPage, BrowserStep
+from parallax.grading import judge_setup
 from parallax.judge import JudgeConfig, JudgePanel
 from parallax.models import Area, TaskRecord
-from parallax.runner import judge_setup
 from parallax.semantic import grade_checks
 from parallax.task import task_from_record
 

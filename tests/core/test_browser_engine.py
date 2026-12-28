@@ -16,6 +16,7 @@ import httpx
 import pytest
 from parallax import browser_evidence, extensions, runner, semantic
 from parallax.browser_evidence import BrowserEvidence, BrowserPage, BrowserStep, parts
+from parallax.grading import decide
 from parallax.judge import JudgeConfig, JudgePanel
 from parallax.judging import Decision, FallbackCall, JudgePolicy, Judgment, combined, identity
 from parallax.models import (
@@ -40,7 +41,7 @@ from parallax.models import (
     Verdict,
 )
 from parallax.protocols import BoxHandle
-from parallax.runner import RunOptions, decide, read_results, run_async
+from parallax.runner import RunOptions, read_results, run_async
 from parallax.stats import MixedJudgeIdentities, judge_identity
 from parallax.task import TaskError, discover, fill_dates, record_hash, select, task_from_record
 from parallax.track.live import trial_ids

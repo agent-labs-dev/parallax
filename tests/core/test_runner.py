@@ -22,6 +22,7 @@ import httpx
 import pytest
 from parallax import provenance, runner
 from parallax.box import BoxError
+from parallax.grading import decide, turn_finals
 from parallax.judge import OPENROUTER_BASE_URL
 from parallax.judging import FALLBACK_ATTEMPTS
 from parallax.models import (
@@ -56,7 +57,6 @@ from parallax.protocols import BoxHandle
 from parallax.runner import (
     HarnessPlan,
     RunOptions,
-    decide,
     finish_uncancelled,
     latest_results,
     model_flags,
@@ -70,7 +70,6 @@ from parallax.runner import (
     start_order,
     transient_invalid,
     trial_capabilities,
-    turn_finals,
 )
 from parallax.semantic import Graded
 from parallax.task import discover, load_task

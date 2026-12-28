@@ -16,10 +16,11 @@ from cryptography.fernet import Fernet
 from parallax import judging, official_bridge, runner
 from parallax import official_suites as official
 from parallax.extensions import GradeRequest
+from parallax.grading import decide
 from parallax.judge import JudgeConfig, JudgePanel
 from parallax.models import CheckResult, FailureMode, Isolation, TrajectoryStatus, Verdict
 from parallax.official_bridge import failure
-from parallax.runner import RunOptions, decide, read_results, run_async
+from parallax.runner import RunOptions, read_results, run_async
 from parallax.semantic import Graded
 from parallax.task import discover, task_from_record
 
