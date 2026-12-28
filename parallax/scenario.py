@@ -140,7 +140,12 @@ async def converse(state: TaskState, task: Task, world: World, agent: Agent) -> 
 
 
 def evaluation(
-    tasks: Sequence[Task], harness: Harness, scorer: Scorer, *, sandbox: SandboxEnvironmentType, repeats: int = 1
+    tasks: Sequence[Task],
+    harness: Harness,
+    scorer: Scorer,
+    *,
+    sandbox: SandboxEnvironmentType | None = None,
+    repeats: int = 1,
 ) -> Eval:
     return Eval(
         dataset=[sample(t) for t in tasks],

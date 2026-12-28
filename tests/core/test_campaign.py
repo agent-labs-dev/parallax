@@ -1,0 +1,162 @@
+"""The campaign layer against mock models priced at a dollar a token. No Docker, no network."""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+from collections import Counter
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import anyio
+import pytest
+from inspect_ai.agent import AgentState, agent
+from inspect_ai.model import GenerateConfig, ModelCost, ModelInfo, ModelOutput, ModelUsage, get_model, set_model_info
+from inspect_ai.scorer import Score, accuracy, scorer
+from parallax import campaign
+from parallax.campaign import NOT_APPLICABLE, Outcome, remote_spend
+from parallax.scenario import COMPLETE, evaluation
+from parallax.task import load_task
+
+TASK = Path(__file__).parents[2] / "tests/core/fixtures/tasks/mini-mail"
+
+
+def mock(name: str, bill: Counter[str], *, priced: bool = True):
+    if priced:
+        cost = ModelCost(input=0, output=1_000_000, input_cache_write=0, input_cache_read=0)
+        set_model_info(f"mockllm/{name}", ModelInfo(cost=cost))
+
+    async def reply(input, tools, tool_choice, config):
+        bill[name] += 1
+        await anyio.sleep(0.01)
+        output = ModelOutput.from_content(name, "ok")
+        output.usage = ModelUsage(input_tokens=1, output_tokens=1, total_tokens=2)
+        return output
+
+    return get_model(f"mockllm/{name}", custom_outputs=reply, memoize=False, config=GenerateConfig(max_tokens=1))
+
+
+def harness(calls: int = 1, *, act=None):
+    @asynccontextmanager
+    async def opened(trial):
+        @agent
+        def control():
+            async def execute(state: AgentState, turn) -> AgentState:
+                async with anyio.create_task_group() as group:
+                    for _ in range(calls):
+                        group.start_soon(get_model().generate, "x")
+                if act:
+                    act()
+                return state
+
+            return execute
+
+        try:
+            yield control()
+        finally:
+            print("harness closed", flush=True)
+
+    return opened
+
+
+@scorer(metrics=[accuracy()])
+def judged(reason: str = ""):
+    async def score(state, target) -> Score:
+        if not state.store.get(COMPLETE):
+            return Score.unscored(reason="trial_incomplete")
+        await get_model(role="grader").generate("grade")
+        return Score.unscored(reason=reason) if reason else Score(value=1)
+
+    return score
+
+
+def go(
+    log_dir: Path, bill: Counter[str], *, repeats=1, cap=100.0, reserve=3.0, retries=0, priced=True, reason="", **kw
+):
+    return campaign.run(
+        [evaluation([load_task(TASK)], harness(**kw), judged(reason), repeats=repeats)],
+        log_dir,
+        model=mock("agent", bill),
+        judge=mock("judge" if priced else "unpriced", bill, priced=priced),
+        budget_usd=cap,
+        reserve_usd=reserve,
+        judge_usd=1,
+        retries=retries,
+    )
+
+
+def outcomes(trials) -> Counter[Outcome]:
+    return Counter(t.outcome for t in trials)
+
+
+def test_concurrent_trials_and_their_judges_stay_under_the_cap(tmp_path):
+    bill: Counter[str] = Counter()
+    trials = go(tmp_path, bill, repeats=8, cap=10)
+    assert bill.total() <= 10
+    found = outcomes(trials)
+    assert found[Outcome.VALID] == bill["judge"] >= 3
+    assert found.total() == 8 and found[Outcome.VALID] + found[Outcome.INVALID] == 8
+    assert all("does not fit" in t.detail for t in trials if t.outcome is Outcome.INVALID)
+
+
+def test_an_agent_cannot_spend_its_judges_share_and_a_stopped_trial_is_not_a_result(tmp_path):
+    bill: Counter[str] = Counter()
+    (trial,) = go(tmp_path, bill, calls=10)
+    assert bill["agent"] <= 2
+    assert trial.outcome is Outcome.INVALID
+
+
+def test_an_unpriced_judge_is_never_called(tmp_path):
+    bill: Counter[str] = Counter()
+    (trial,) = go(tmp_path, bill, priced=False)
+    assert bill == {"agent": 1}
+    assert trial.outcome is Outcome.INVALID and "no known price" in trial.detail
+
+
+def test_a_retry_keeps_the_failed_attempt_and_a_resume_pays_for_nothing_twice(tmp_path):
+    bill: Counter[str] = Counter()
+    failures = iter([True])
+
+    def fail_once():
+        if next(failures, False):
+            raise RuntimeError("injected")
+
+    (trial,) = go(tmp_path, bill, retries=1, act=fail_once)
+    assert trial.outcome is Outcome.VALID
+    assert [bool(a.error) for a in trial.attempts] == [True, False]
+    assert bill == {"agent": 2, "judge": 1}
+    (again,) = go(tmp_path, bill, retries=1, act=fail_once)
+    assert bill == {"agent": 2, "judge": 1}
+    assert [a.uuid for a in again.attempts] == [a.uuid for a in trial.attempts]
+
+
+def test_a_product_that_dies_without_a_bill_is_charged_its_maximum(tmp_path):
+    def bills_itself():
+        with remote_spend(1):
+            raise RuntimeError("the product died")
+
+    bill: Counter[str] = Counter()
+    go(tmp_path, bill, act=bills_itself)
+    rows = (tmp_path / "budget.jsonl").read_text().splitlines()
+    assert bill == {"agent": 1} and '"charge_usd":2.0' in rows[-1]
+
+
+@pytest.mark.parametrize(("reason", "outcome"), [(NOT_APPLICABLE, Outcome.NA), ("judge_abstained", Outcome.INVALID)])
+def test_a_trial_without_a_verdict_is_never_a_zero(tmp_path, reason, outcome):
+    (trial,) = go(tmp_path, Counter(), reason=reason)
+    assert (trial.outcome, trial.detail) == (outcome, reason)
+
+
+def test_sigterm_closes_the_trial_and_leaves_a_resumable_log(tmp_path):
+    done = subprocess.run([sys.executable, __file__, str(tmp_path)], capture_output=True, text=True, timeout=90)
+    assert "harness closed" in done.stdout, done.stderr[-2000:]
+    bill: Counter[str] = Counter()
+    (trial,) = go(tmp_path, bill)
+    assert trial.outcome is Outcome.VALID
+    assert bill == {"agent": 1, "judge": 1}
+
+
+if __name__ == "__main__":  # the process `test_sigterm_...` terminates
+    go(Path(sys.argv[1]), Counter(), act=lambda: os.kill(os.getpid(), signal.SIGTERM))

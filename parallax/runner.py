@@ -50,6 +50,7 @@ from parallax.box import (
     trusted_verify,
     web_isolation_for,
 )
+from parallax.budget import BudgetRefused, CampaignBudget
 from parallax.egress import proxy_env, scoped_proxy
 from parallax.harnesses.base import (
     RAW_OUTPUT_CHARS,
@@ -65,8 +66,6 @@ from parallax.harnesses.parsers import turn_answer
 from parallax.judge import JudgeConfig, JudgePanel, config_from_env, panel_from_env
 from parallax.meter import (
     DEFAULT_UPSTREAM,
-    BudgetRefused,
-    CampaignBudget,
     MeterClient,
     MeterReport,
     llm_endpoint,
@@ -220,7 +219,7 @@ class RunOptions(Model):
     pairs: tuple[tuple[str, str], ...] = ()
     # Seconds before the first retry round; each later round waits twice the one before. 0: retry at once.
     retry_wait_s: float = 0.0
-    # The campaign's spend limit in USD across this run directory and every resume of it (`meter.CampaignBudget`);
+    # The campaign's spend limit in USD across this run directory and every resume of it (`budget.CampaignBudget`);
     # None runs unbudgeted. Each trial reserves `reserve_usd` before it starts, settled from its cost after.
     budget_usd: float | None = None
     reserve_usd: float | None = None
