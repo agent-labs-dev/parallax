@@ -49,3 +49,20 @@ async def test_a_reservation_waits_for_a_trial_in_flight_to_settle(tmp_path) -> 
 def test_one_process_owns_a_budget_journal(tmp_path) -> None:
     with CampaignBudget(1.0, 0.5, tmp_path / "budget.jsonl"), pytest.raises(ValueError, match="another process"):
         CampaignBudget(1.0, 0.5, tmp_path / "budget.jsonl")
+
+
+async def test_a_journal_that_cannot_be_written_refuses_waiting_trials(tmp_path, monkeypatch) -> None:
+    with CampaignBudget(1, 1, tmp_path / "budget.jsonl") as budget:
+        hold = await budget.reserve("a")
+        waiting = asyncio.create_task(budget.reserve("b"))
+        await asyncio.sleep(0)
+
+        def full(_event):
+            raise OSError("no space left")
+
+        monkeypatch.setattr(budget, "_append", full)
+        with pytest.raises(OSError, match="no space"):
+            await budget.settle(hold, 0.1)
+        with pytest.raises(BudgetRefused, match="could not be written"):
+            await asyncio.wait_for(waiting, 5)
+        assert budget.committed == 1
