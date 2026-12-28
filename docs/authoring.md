@@ -250,9 +250,8 @@ apps should retain deletion evidence even if records could later be restored.
 Do not grade `cua.*` calls or harness traces.
 
 Use `solution/solve.py` to construct the expected workspace evidence, as for other
-workspace tasks. `parallax check ... --isolation host` runs semantic grading and
-oracle/null/mutant controls without needing a desktop, but requires configured
-judge credentials. `parallax check --lint-only` checks task structure offline. Separately prove the UI
+workspace tasks. `parallax check` runs the oracle, null and mutant controls
+without needing a desktop, but requires judge credentials. `parallax check --lint-only` checks task structure offline. Separately prove the UI
 is usable through cua-driver in a real device box:
 
 ```sh
@@ -524,7 +523,7 @@ async def solve(step: str, text: str, world, workspace: Path) -> str:
 
 ## Controls and the negative-twin rule
 
-`parallax check` runs four controls on every task:
+`parallax check` runs four controls on every task. The judges are paid models, so it needs a budget:
 
 | Control | Must score | Catches |
 |---|---|---|
@@ -608,12 +607,12 @@ its twin in the pull request.
 
 ```sh
 uv run parallax check tasks/core/my-task --lint-only          # lint only, offline
-uv run parallax check tasks/core/my-task --isolation host      # lint + all four controls (judged)
+uv run parallax check tasks/core/my-task --budget 3 --reserve 1  # lint + all four controls (judged)
 ```
 
-Host isolation runs command checks with the `python` found on PATH, so run it
-under `uv run`. Workspace tasks should also pass `--isolation docker` when Docker
-is available.
+`--budget` is all the check may spend, and `--reserve` what each control holds of it before it starts. A task whose
+dates are fixed (`world_clock`) is not checked until they are written relative to the run. The controls run in Docker.
+In this repository, dispatch the `Parallax evals` workflow with `command=check` instead of running it locally.
 
 A shared world server (`python -m parallax.world serve --http HOST:PORT`) registers each
 trial's world through its `/_admin` endpoint. The runner sends the loaded task

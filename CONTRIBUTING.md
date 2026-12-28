@@ -15,8 +15,7 @@ uvx pre-commit install    # blocks run output, private names and secrets at comm
 ```
 
 Tests run offline; tests that need Docker are marked `@pytest.mark.docker` and
-skip themselves when no daemon answers. `uv run pytest tests/smoke` runs the
-controls end to end with no keys.
+skip themselves when no daemon answers.
 ## The gate
 
 CI is the merge gate, and it runs offline - no secrets, no API keys. Run the

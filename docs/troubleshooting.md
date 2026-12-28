@@ -61,8 +61,6 @@ See [judging](judging.md).
 Harnesses default to `--isolation docker`. For development, `--isolation host`
 runs a harness on your machine with native web tools disabled by flag; it is
 not a grading boundary (see [methodology](methodology.md#web-isolation)).
-`parallax check` defaults to host isolation.
-
 ## `unknown harness X`
 
 The error lists every known name. Built-in manifests, then entry points, then

@@ -23,7 +23,7 @@ Validate structure offline, then run semantic controls with configured judges (p
 
 ```sh
 uv run parallax check <task-dir> --lint-only
-uv run parallax check <task-dir> --isolation host
+uv run parallax check <task-dir> --budget 3 --reserve 1
 ```
 
 When a check fails, fix the task, not the controls. Never weaken a check just to make the oracle pass, and never loosen a mutant just to make it die.
