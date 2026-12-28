@@ -10,7 +10,7 @@ import pytest
 import yaml
 from inspect_ai import eval as run_eval
 from inspect_ai.log import read_eval_log
-from inspect_ai.model import ModelOutput, get_model
+from inspect_ai.model import ContentReasoning, ContentText, ModelOutput, get_model
 from inspect_ai.scorer import Score, accuracy, scorer
 from parallax.agents.hermes import COMPOSE, hermes
 from parallax.harnesses.oracle import substitute
@@ -50,7 +50,9 @@ def scripted(task):
             wrapped, _ = json.JSONDecoder().raw_decode(text, text.index("{"))  # inside hermes's untrusted-content note
             saved[last["save"]] = json.loads(wrapped["result"])
         if len(done) == len(calls):
-            return ModelOutput.from_content("scripted", step["answer"])
+            # a reasoning model's reply, as OpenRouter's hosts return it: the reasoning can carry tags of its own
+            thought = ContentReasoning(reasoning="<think>All done.</think>", signature="reasoning_content")
+            return ModelOutput.from_content("scripted", [thought, ContentText(text=step["answer"])])
         call = calls[len(done)]
         args = substitute(json.loads(json.dumps(call.get("args", {}), default=str)), saved)
         (name,) = [t.name for t in tools if t.name.endswith(f"__{call['tool']}")]
