@@ -1261,3 +1261,20 @@ def test_the_tracked_run_id_is_the_submitted_one_else_a_resumed_runs_else_the_co
     (tmp_path / "manifest.json").write_text(first.model_dump_json())
     assert runner.tracked_run_id(tmp_path, None, "a1b2") == "eval-42"  # a resume keeps the run it continues
     assert runner.tracked_run_id(tmp_path, "cm-main-2045", "a1b2") == "cm-main-2045"
+
+
+def test_optional_journal_ignores_non_files_and_preserves_validation_errors(tmp_path: Path) -> None:
+    from pydantic import ValidationError
+
+    assert read_results(tmp_path) == []
+    path = tmp_path / "results.jsonl"
+    path.write_text("{}\n")
+    with pytest.raises(ValidationError):
+        read_results(path)
+
+
+def test_resume_does_not_skip_a_final_invalid_attempt(tmp_path: Path) -> None:
+    row = _row(tmp_path, Verdict.PASS, None)
+    invalid = row.model_copy(update={"attempt": 1, "verdict": Verdict.INVALID})
+    (tmp_path / "results.jsonl").write_text(row.model_dump_json() + "\n" + invalid.model_dump_json() + "\n")
+    assert runner.completed_keys(tmp_path, []) == set()

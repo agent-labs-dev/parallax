@@ -17,7 +17,9 @@ def safe_segment(value: str | None) -> str:
 
 def read_results(path: Path, *, required: bool = False) -> list[TrialResult]:
     """Read every attempt, including superseded trials."""
-    if not required and not path.exists():
+    if not path.is_file():
+        if required:
+            raise FileNotFoundError(f"{path}: expected a trial journal")
         return []
     rows: list[TrialResult] = []
     with path.open(encoding="utf-8") as stream:
@@ -26,6 +28,8 @@ def read_results(path: Path, *, required: bool = False) -> list[TrialResult]:
                 try:
                     rows.append(TrialResult.model_validate_json(line))
                 except ValueError as exc:
+                    if not required:
+                        raise
                     raise ValueError(f"{path}:{n}: {exc}") from exc
     return rows
 
