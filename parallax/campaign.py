@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import secrets
 import signal
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -175,7 +175,7 @@ def run(
     log_dir: Path,
     *,
     model: str | Model,
-    judge: str | Model,
+    judge: str | Model | Sequence[Model],
     budget_usd: float,
     reserve_usd: float,
     judge_usd: float,
@@ -195,7 +195,7 @@ def run(
                 [task_with(e, setup=admit()) for e in evals],
                 log_dir=str(log_dir),
                 model=model,
-                model_roles={"grader": judge},
+                model_roles={"grader": judge if isinstance(judge, str | Model) else list(judge)},
                 retry_attempts=retries,
                 retry_cleanup=False,  # a failed attempt's log is evidence
                 retry_on_error=0,  # Inspect's in-place retry drops the failed attempt's messages and spend

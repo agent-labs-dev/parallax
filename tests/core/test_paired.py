@@ -43,9 +43,9 @@ def scripted(verdicts: dict, judge: str):
     return score
 
 
-def run(log_dir: Path, name: str, verdicts=None, *, judge="panel", repeats=2, tasks=(MAIL, STEPS), now=None):
+def run(log_dir: Path, name: str, verdicts=None, *, judge="panel", repeats=2, tasks=(MAIL, STEPS), now=None, **kw):
     loaded = [load_task(TASKS / t, now) for t in tasks]
-    eval_ = evaluation(loaded, idle, scripted(verdicts or {}, judge), name=name, repeats=repeats)
+    eval_ = evaluation(loaded, idle, scripted(verdicts or {}, judge), name=name, repeats=repeats, **kw)
     return run_eval(eval_, model="mockllm/model", log_dir=str(log_dir), display="none")[0].location
 
 
@@ -113,3 +113,10 @@ def test_a_task_changed_on_one_side_is_refused(tmp_path):
     run(tmp_path / "logs", "b", tasks=(changed,))
     with pytest.raises(ValueError, match="not planned on the same"):
         compare(side(tmp_path / "logs", "a"), side(tmp_path / "logs", "b"))
+
+
+def test_sides_given_different_time_limits_are_not_compared(tmp_path):
+    run(tmp_path, "a", deadline_s=60)
+    run(tmp_path, "b", deadline_s=600)
+    with pytest.raises(ValueError, match="different time limits"):
+        compare(side(tmp_path, "a"), side(tmp_path, "b"))

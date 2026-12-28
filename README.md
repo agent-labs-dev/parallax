@@ -16,8 +16,8 @@ Most agent benchmarks score a model inside one fixed scaffold. In production,
 though, the model runs inside a product. That product is the **harness**, and it
 decides the prompts, tools, memory, retries, approvals and model routing. Two
 harnesses on the same model can differ more than two models in the same
-harness. Parallax measures the harness and model together, end to end, and
-records every run in [Langfuse](https://langfuse.com):
+harness. Parallax measures the harness and model together, end to end. It runs on
+[Inspect](https://inspect.aisi.org.uk), whose log files hold everything a run did:
 
 - **Same tasks, any harness.** Every harness gets the same seeded services (mail,
   chat, calendar, drive, sheets, payments, a scheduler, a seeded web, and more)
@@ -37,15 +37,14 @@ records every run in [Langfuse](https://langfuse.com):
   LLM judge grades it against the task
   ([browser harnesses](docs/adapters.md#browser-harnesses)). Desktop tasks run
   seeded GTK apps and grade their saved files.
-- **Regressions, not just scores.** `parallax compare` pairs a run with an
-  earlier one task by task and reports the pass@1 delta with a 95% confidence
-  interval, so a pull request can be gated on it.
+- **Differences, not just scores.** `parallax compare` pairs two harnesses, or two
+  runs of one, trial by trial. It gives a difference with a 95% confidence interval
+  only when every planned trial has a verdict on both sides.
 
 ## Quick start
 
-You need Docker, Python 3.13, [uv](https://docs.astral.sh/uv/) and a Langfuse
-project (Langfuse Cloud, or self-hosted v4.59.0 or later). Install the CLI; its
-releases are pre-releases, so uv needs `--prerelease allow`:
+You need Docker, Python 3.13 and [uv](https://docs.astral.sh/uv/). Releases are
+pre-releases, so uv needs `--prerelease allow`:
 
 ```sh
 uv tool install --prerelease allow parallax-evals
@@ -58,31 +57,22 @@ tasks and should print `5 tasks, 0 problems`.
 parallax check conformance --lint-only
 ```
 
-Point it at Langfuse, the judge and a model provider:
+Give it an OpenRouter key, which the models and the judges are called with:
 
 ```sh
-export LANGFUSE_BASE_URL=https://cloud.langfuse.com
-export LANGFUSE_PUBLIC_KEY=pk-lf-...
-export LANGFUSE_SECRET_KEY=sk-lf-...
-export PARALLAX_LANGFUSE_PROJECT=my-evals    # the project id or name results belong in
-export OPENROUTER_API_KEY=...                # the LLM judge panel
-export PARALLAX_UPSTREAM_OPENAI_KEY=...      # the meter's OpenAI-wire key (OpenRouter by default)
+export OPENROUTER_API_KEY=...
 ```
 
-Run a suite against a harness, then compare it with the previous run:
+Run a suite inside a budget, then compare the harnesses:
 
 ```sh
-parallax run lite --harness hermes --model openai/gpt-6-sol
-parallax compare
+parallax run conformance --harness hermes,null-claim --model openrouter/deepseek/deepseek-v4.1-flash-1017 \
+  --budget 10 --reserve 1 --out runs/first
+parallax compare runs/first:hermes runs/first:null-claim
 ```
 
-A run uploads itself to Langfuse when it finishes and prints a link to each
-experiment. While it runs, `parallax watch` serves a local page with
-its progress, pass rate and cost per arm, the trials in flight and an ETA,
-from events the run sends to Langfuse as each trial starts and finishes. The [quickstart](docs/quickstart.md) walks through the whole
-workflow, including the task controls, `show`, and gating pull requests
-with `parallax ci init`. [Troubleshooting](docs/troubleshooting.md) covers
-common setup failures.
+The [quickstart](docs/quickstart.md) walks through the whole workflow.
+[Troubleshooting](docs/troubleshooting.md) covers common setup failures.
 
 ## Agent harnesses
 

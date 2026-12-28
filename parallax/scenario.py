@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -25,7 +25,7 @@ from inspect_ai.model import ChatMessage, ChatMessageAssistant, ChatMessageTool,
 from inspect_ai.scorer import Scorer
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.tool import Tool, ToolDef, ToolError, ToolParams
-from inspect_ai.util import SandboxEnvironmentType, store
+from inspect_ai.util import SandboxEnvironmentType, store, time_limit
 from pydantic import JsonValue
 
 from parallax.harnesses.parsers import canonical_tool_name, turn_answer
@@ -59,6 +59,8 @@ NOW = "parallax:now"  # what the task's dates were counted from, so a later grad
 PRODUCT = "parallax:product"  # what the product reported about its own state, for the grading policies that read it
 ACCOUNT = "parallax:account"  # the address the product signed in as, when it was not the seed's
 PLAN = "parallax:plan"  # every planned task and its hash, in the log's header even when a trial leaves no sample
+DEADLINE = "parallax:deadline_s"  # what each trial was given, in the log's header
+LEFT_OUT = "parallax:left_out"  # selected tasks no side ran, and why
 FIRE_TEXT = 'Scheduled task "{title}" is due now ({at}). Instructions you saved: {instruction}'
 
 
@@ -156,14 +158,16 @@ def fire_text(fire: Fire, job: JsonObject, tz: str) -> str:
 
 
 @solver
-def scenario(harness: Harness) -> Solver:
+def scenario(harness: Harness, deadline_s: float | None) -> Solver:
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         task = planned(state)
         store().set(RUN_DATE, run_date(task.seed, task.now, world_clock=False))
         trial = Trial(task)
         try:
-            async with harness(trial) as agent:
-                await converse(state, trial.task, trial.world, agent)
+            # From here, not from the sample's start: waiting for the campaign's budget is not the agent's time.
+            with time_limit(deadline_s):
+                async with harness(trial) as agent:
+                    await converse(state, trial.task, trial.world, agent)
             store().set(COMPLETE, True)
         finally:
             store().set(EVIDENCE, trial.world.evidence().model_dump(mode="json"))
@@ -258,12 +262,14 @@ def evaluation(
     name: str = "scenario",
     sandbox: SandboxEnvironmentType | None = None,
     repeats: int = 1,
+    deadline_s: float | None = None,
+    left_out: Mapping[str, str] | None = None,
 ) -> Eval:
     return Eval(
         name=name,  # which side of a comparison this is
-        metadata={PLAN: {t.id: t.hash for t in tasks}},
+        metadata={PLAN: {t.id: t.hash for t in tasks}, DEADLINE: deadline_s, LEFT_OUT: dict(left_out or {})},
         dataset=[sample(t) for t in tasks],
-        solver=scenario(harness),
+        solver=scenario(harness, deadline_s),
         scorer=scorer,
         sandbox=sandbox,
         epochs=Epochs(repeats),

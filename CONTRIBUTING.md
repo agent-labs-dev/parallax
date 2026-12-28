@@ -16,10 +16,7 @@ uvx pre-commit install    # blocks run output, private names and secrets at comm
 
 Tests run offline; tests that need Docker are marked `@pytest.mark.docker` and
 skip themselves when no daemon answers. `uv run pytest tests/smoke` runs the
-controls end to end with no keys. `uv run pytest -m langfuse tests/smoke` starts
-a throwaway self-hosted Langfuse in Docker, records a run in it, resumes an
-interrupted upload and reads every field back.
-
+controls end to end with no keys.
 ## The gate
 
 CI is the merge gate, and it runs offline - no secrets, no API keys. Run the
@@ -40,7 +37,7 @@ CI additionally checks that every relative link in the docs resolves and runs
 the public scan (`scripts/scan_public.py`, the same check as the pre-commit
 hook), so a change to docs or exported files can pass the commands above and
 still fail the gate. Run output never belongs in the repository: results live in
-Langfuse. `parallax check` runs the same judges as `parallax run` and makes
+a run's logs. `parallax check` runs the same judges as `parallax run` and makes
 paid model calls; it is not part of this offline gate.
 
 ## Contributing a task
@@ -87,9 +84,7 @@ pull requests focused and use Conventional Commit titles (`feat:`, `fix:`,
 
 Maintainers release by setting `__version__` in `parallax/__init__.py`, merging,
 then pushing a matching tag such as `v2.0.0`. The release workflow builds the
-package, checks the wheel runs on its own and publishes it to PyPI. Workflows
-written by `parallax ci init` pin the version that wrote them.
-
+package, checks the wheel runs on its own and publishes it to PyPI.
 ## Licensing of contributions
 
 By submitting a contribution you agree that it is licensed under MIT (code) or

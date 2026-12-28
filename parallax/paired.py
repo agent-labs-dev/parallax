@@ -13,7 +13,7 @@ from pathlib import Path
 from inspect_ai.log import list_eval_logs, read_eval_log
 
 from parallax.campaign import Outcome, Trial, trials
-from parallax.scenario import NOW, PLAN
+from parallax.scenario import DEADLINE, LEFT_OUT, NOW, PLAN
 from parallax.stats import paired_delta
 
 Key = tuple[str, int]  # task id, repeat
@@ -27,6 +27,8 @@ class Side:
     repeats: int
     trials: dict[Key, Trial]
     judge: str | None  # the one identity its verdicts were made under; None before any verdict
+    deadline_s: float | None
+    left_out: dict[str, str]  # selected tasks no side ran, and why
 
 
 @dataclass(frozen=True)
@@ -78,12 +80,16 @@ def side(log_dir: Path, name: str) -> Side:
         repeats=max(e.config.epochs or 1 for e in mine),
         trials=found,
         judge=next(iter(judges), None),
+        deadline_s=(mine[0].metadata or {}).get(DEADLINE),
+        left_out=(mine[0].metadata or {}).get(LEFT_OUT, {}),
     )
 
 
 def compare(left: Side, right: Side) -> Comparison:
     if (left.plan, left.repeats) != (right.plan, right.repeats):
         raise ValueError(f"{left.name} and {right.name} were not planned on the same tasks, versions and repeats")
+    if left.deadline_s != right.deadline_s:
+        raise ValueError(f"{left.name} and {right.name} were given different time limits")
     if left.judge and right.judge and left.judge != right.judge:
         raise ValueError(f"{left.name} and {right.name} were graded by different judges")
     planned = [(task, n) for task in left.plan for n in range(1, left.repeats + 1)]
@@ -122,7 +128,38 @@ def render(result: Comparison) -> str:
         lines.append(
             f"The models differ ({left.model}, {right.model}), so this compares products, not harnesses alone."
         )
-    return "\n".join([*lines, "Unverified: read from local logs."])
+    if dropped := left.left_out | right.left_out:
+        lines += ["", "Selected but run by neither side:", *(f"- {task}: {why}" for task, why in dropped.items())]
+    return "\n".join([*lines, "", "Unverified: read from local logs."])
+
+
+def harnesses(log_dir: Path) -> list[str]:
+    return sorted({read_eval_log(i, header_only=True).eval.task for i in list_eval_logs(str(log_dir))})
+
+
+def summary(log_dir: Path) -> str:
+    """Each harness's verdicts in one campaign, and every trial that did not pass, as Markdown."""
+    lines = ["| Harness | Model | Pass | Fail | No verdict |", "|---|---|---|---|---|"]
+    notes: list[str] = []
+    for name in harnesses(log_dir):
+        one = side(log_dir, name)
+        cells = {(task, n): cell(one, (task, n)) for task in one.plan for n in range(1, one.repeats + 1)}
+        ok, bad = (sum(c == v for c in cells.values()) for v in ("pass", "fail"))
+        lines.append(f"| {name} | {one.model} | {ok} | {bad} | {len(cells) - ok - bad} |")
+        for key, found in cells.items():
+            if found != "pass":
+                notes.append(f"- {name}, {key[0]} #{key[1]}: {found}{why(one.trials.get(key))}")
+    return "\n".join([*lines, "", *notes]).rstrip()
+
+
+def why(trial: Trial | None) -> str:
+    if trial is None:
+        return ""
+    if trial.outcome is not Outcome.VALID:
+        return f" ({trial.detail.splitlines()[0]})" if trial.detail else ""
+    (score,) = (trial.attempts[-1].scores or {}).values()
+    missed = [c["id"] for c in (score.metadata or {}).get("checks", []) if c["passed"] is False]
+    return f" ({', '.join(missed)})" if missed else ""
 
 
 def ran_on(trial: Trial) -> str:

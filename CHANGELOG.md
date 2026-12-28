@@ -6,6 +6,14 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `parallax run` runs on Inspect AI. It takes every harness of one comparison at once, needs `--budget` and `--reserve`, and writes `.eval` logs to `--out`, where the same command resumes. `show` and `compare` read those logs.
+
+### Removed
+
+- `parallax report`, `upload`, `regrade`, `watch` and `ci init`, and the Langfuse record they kept. `inspect view` shows a run, and `inspect score` grades its logs again.
+
 ## [2.0.0.dev80] - 2026-12-28
 
 ### Changed
