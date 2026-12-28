@@ -18,6 +18,7 @@ from parallax.box import seed_dir, trusted_verify
 from parallax.grading import judge_setup
 from parallax.harnesses.base import load_harness
 from parallax.judge import JudgeConfig, JudgePanel
+from parallax.lifecycle import run_to_teardown
 from parallax.models import (
     ApprovalAnswer,
     Check,
@@ -41,10 +42,9 @@ from parallax.runner import (
     TrialPlan,
     TrialRun,
     harness_config_hash,
-    run_to_teardown,
-    services,
 )
 from parallax.semantic import grade_checks, record_grade
+from parallax.services import services
 from parallax.task import lint
 from parallax.world.core import WorldError, diff_states, patch_state
 

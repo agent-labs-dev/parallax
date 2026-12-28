@@ -76,7 +76,7 @@ def test_tau2_records_carry_only_frozen_data_keys(monkeypatch):
 
 
 def test_tau2_world_server_uses_the_shared_public_url_contract():
-    from parallax.runner import advertised_world_mcp_url, world_bind_host
+    from parallax.services import advertised_world_mcp_url, world_bind_host
 
     assert world_bind_host(None) == "127.0.0.1"
     assert world_bind_host("https://world.example") == "0.0.0.0"
@@ -1075,7 +1075,7 @@ async def test_tau2_too_many_errors_overrides_agent_result(delivered, answer):
 
 
 def test_an_env_batch_without_a_requestor_is_refused_not_guessed() -> None:
-    from parallax.runner import tau2_requestor
+    from parallax.tau2_dialogue import tau2_requestor
 
     assert tau2_requestor({"tau2_batch": 1, "requestor": "user"}) == "user"
     with pytest.raises(ValueError, match="no requestor"):

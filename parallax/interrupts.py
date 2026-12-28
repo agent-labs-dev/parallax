@@ -2,7 +2,7 @@
 
 A trial's own cleanup runs as its task unwinds, behind slower steps such as a worker's exit, and a CI runner that
 cancels a job kills the process within seconds. What must not wait for that (stopping a paid cloud browser)
-registers here, and `runner.run_to_teardown` starts it on the first SIGINT or SIGTERM.
+registers here, and `lifecycle.run_to_teardown` starts it on the first SIGINT or SIGTERM.
 """
 
 from __future__ import annotations

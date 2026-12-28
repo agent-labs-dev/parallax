@@ -21,6 +21,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from parallax import provenance, runner
+from parallax import services as world_services
 from parallax.box import BoxError
 from parallax.grading import decide, turn_finals
 from parallax.judge import OPENROUTER_BASE_URL
@@ -327,7 +328,7 @@ async def test_trial_registration_uses_manifest_wire_model_name(tmp_path: Path, 
 async def test_tau2_registration_unhooks_backend_when_public_check_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     from parallax.world.server import WorldServer
 
-    service = runner.Services(Isolation.HOST, "https://world.test", False, "run")
+    service = world_services.Services(Isolation.HOST, "https://world.test", False, "run")
     service._server = WorldServer()
     service.world_local = "http://127.0.0.1:1234"
     seen: list[str] = []
@@ -337,7 +338,7 @@ async def test_tau2_registration_unhooks_backend_when_public_check_fails(monkeyp
         seen.append(token)
         raise runner.BoxError("wrong public world")
 
-    monkeypatch.setattr(runner, "check_public_world", fail_check)
+    monkeypatch.setattr(world_services, "check_public_world", fail_check)
     with pytest.raises(runner.BoxError, match="wrong public world"):
         await service.register_tau2(object())
     assert seen and service._server.backend_for(seen[0]) is None
@@ -587,28 +588,32 @@ async def test_a_turn_past_the_turn_timeout_ends_the_trial_as_timeout(
 
 
 async def test_a_pinned_world_port_is_served_and_a_taken_one_is_an_environment_error() -> None:
-    async with runner.services(Isolation.REMOTE, None, False, "port-test", world_port=0) as probe:
+    async with world_services.services(Isolation.REMOTE, None, False, "port-test", world_port=0) as probe:
         port = int(probe.world_local.rsplit(":", 1)[1])
-    async with runner.services(Isolation.REMOTE, None, False, "port-test", world_port=port) as svc:
+    async with world_services.services(Isolation.REMOTE, None, False, "port-test", world_port=port) as svc:
         assert svc.world_local == f"http://127.0.0.1:{port}"
         with pytest.raises(BoxError, match=f"{port}.*taken"):
-            async with runner.services(Isolation.REMOTE, None, False, "port-test-2", world_port=port):
+            async with world_services.services(Isolation.REMOTE, None, False, "port-test-2", world_port=port):
                 pass
 
 
 async def test_a_world_public_url_must_reach_the_runs_world(monkeypatch: pytest.MonkeyPatch) -> None:
     """A tunnel routed elsewhere (here, a server that answers 404 to everything) fails the run at start."""
-    monkeypatch.setattr(runner, "PUBLIC_WORLD_WAIT_S", 0.0)
-    elsewhere = await runner.serve_embedded(Starlette(), "127.0.0.1")
+    monkeypatch.setattr(world_services, "PUBLIC_WORLD_WAIT_S", 0.0)
+    elsewhere = await world_services.serve_embedded(Starlette(), "127.0.0.1")
     try:
         with pytest.raises(BoxError, match="does not reach this run's world server.*HTTP 404"):
-            async with runner.services(Isolation.REMOTE, f"http://127.0.0.1:{elsewhere.port}", False, "public-test"):
+            async with world_services.services(
+                Isolation.REMOTE, f"http://127.0.0.1:{elsewhere.port}", False, "public-test"
+            ):
                 pass
     finally:
         await elsewhere.stop()
-    async with runner.services(Isolation.REMOTE, None, False, "public-probe", world_port=0) as probe:
+    async with world_services.services(Isolation.REMOTE, None, False, "public-probe", world_port=0) as probe:
         port = int(probe.world_local.rsplit(":", 1)[1])
-    async with runner.services(Isolation.REMOTE, f"http://127.0.0.1:{port}/", False, "public-ok", world_port=port):
+    async with world_services.services(
+        Isolation.REMOTE, f"http://127.0.0.1:{port}/", False, "public-ok", world_port=port
+    ):
         pass
 
 
@@ -1080,7 +1085,7 @@ async def test_a_transient_invalid_trial_is_re_run_within_the_same_run(tmp_path:
 
 _TEARDOWN_PROBE = """
 import asyncio, sys
-from parallax.runner import finish_uncancelled, run_to_teardown
+from parallax.lifecycle import finish_uncancelled, run_to_teardown
 async def cleanup():
     await asyncio.sleep(1)
     print("cleanup finished", flush=True)
@@ -1113,7 +1118,7 @@ def test_a_second_sigint_does_not_cut_teardown_short() -> None:
 _SIGTERM_PROBE = """
 import asyncio, sys
 from parallax import interrupts
-from parallax.runner import finish_uncancelled, run_to_teardown
+from parallax.lifecycle import finish_uncancelled, run_to_teardown
 async def stop_browsers():
     print("browsers stopped", flush=True)
 interrupts.on_interrupt(stop_browsers)
@@ -1279,3 +1284,55 @@ def test_resume_does_not_skip_a_final_invalid_attempt(tmp_path: Path) -> None:
     invalid = row.model_copy(update={"attempt": 1, "verdict": Verdict.INVALID})
     (tmp_path / "results.jsonl").write_text(row.model_dump_json() + "\n" + invalid.model_dump_json() + "\n")
     assert runner.completed_keys(tmp_path, []) == set()
+
+
+@pytest.mark.parametrize("phase", ["account", "box", "recording"])
+async def test_interruption_releases_trial_resources(
+    phase: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import asynccontextmanager
+
+    events = []
+
+    class Harness:
+        async def account(self, trial_id: str) -> None:
+            if phase == "account":
+                raise asyncio.CancelledError
+
+        async def stop(self) -> None:
+            events.append("stop")
+
+    class Control:
+        async def unregister(self) -> None:
+            events.append("unregister")
+
+    @asynccontextmanager
+    async def control(token: str):
+        yield Control()
+
+    async def register(task: Task) -> tuple[str, str]:
+        return "token", "control"
+
+    class Box:
+        async def close(self) -> None:
+            events.append("close")
+
+    async def open_trial_box(*args: object) -> Box:
+        if phase == "box":
+            raise asyncio.CancelledError
+        return Box()
+
+    async def interrupt(*args: object) -> None:
+        raise asyncio.CancelledError
+
+    execution = trial_execution(discover([TASKS])[0], INFO, Isolation.HOST, tmp_path)
+    assert execution.task.seed is not None
+    execution.s.svc = SimpleNamespace(network=None, control=control, register=register)
+    monkeypatch.setattr(runner, "load_harness", lambda _: Harness())
+    monkeypatch.setattr(runner, "open_box", open_trial_box)
+    monkeypatch.setattr(execution, "keep_recording", interrupt)
+    monkeypatch.setattr(execution, "trial_input", interrupt)
+    with pytest.raises(asyncio.CancelledError):
+        await execution.run()
+    expected = {"account": ["stop"], "box": ["stop", "unregister"], "recording": ["stop", "close", "unregister"]}
+    assert events == expected[phase]

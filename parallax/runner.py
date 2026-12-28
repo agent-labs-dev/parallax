@@ -16,32 +16,27 @@ import os
 import re
 import secrets
 import shutil
-import signal
-import socket
 import sys
 import time
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Coroutine, Generator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol, assert_never, cast, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, assert_never, cast, runtime_checkable
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
-import uvicorn
 from pydantic import JsonValue
-from starlette.types import ASGIApp
 
-from parallax import __version__, extensions, interrupts, provenance
+from parallax import __version__, extensions, provenance
 from parallax.assets import TrialAssets
 from parallax.box import (
     Box,
     BoxError,
     BoxKind,
     DockerBox,
-    Sidecar,
     box_kind,
     open_box,
     seed_dir,
@@ -49,7 +44,7 @@ from parallax.box import (
     trusted_verify,
     web_isolation_for,
 )
-from parallax.egress import proxy_env, scoped_proxy
+from parallax.egress import proxy_env
 from parallax.grading import EXECUTION_FAULTS, NO_TOOL_TRACE, decide, judge_setup, score, trace_evidence, turn_finals
 from parallax.harnesses.base import (
     RAW_OUTPUT_CHARS,
@@ -62,11 +57,11 @@ from parallax.harnesses.base import (
 )
 from parallax.harnesses.manifest import wire_model_name
 from parallax.judge import JudgeConfig, JudgePanel
+from parallax.lifecycle import finish_uncancelled, run_to_teardown
 from parallax.meter import (
     DEFAULT_UPSTREAM,
     BudgetRefused,
     CampaignBudget,
-    MeterClient,
     MeterReport,
     llm_endpoint,
     model_price_known,
@@ -74,7 +69,6 @@ from parallax.meter import (
     trial_wire,
     upstreams_from_env,
 )
-from parallax.meter import app as meter_app
 from parallax.models import (
     ENVIRONMENT_INTERRUPTION,
     ApprovalAnswer,
@@ -128,6 +122,7 @@ from parallax.planning import (
 from parallax.protocols import Harness, TrialCosts, TrialDetails, TrialSecrets, TrialTiming, TrialTraceLinks
 from parallax.scheduling import Schedule, dispatch, local
 from parallax.semantic import Graded, grade_checks, policy_identity, record_grade
+from parallax.services import Services, services
 from parallax.task import (
     BINDING,
     DATE_PLACEHOLDER,
@@ -150,9 +145,8 @@ from parallax.results import latest_results as latest_results
 from parallax.track.live import LiveFeed, trial_ids
 from parallax.track.live import label as live_label
 from parallax.track.rows import is_validity_control
-from parallax.world.client import ControlClient, ControlError, admin_register
-from parallax.world.core import World, WorldError
-from parallax.world.server import WorldServer
+from parallax.world.client import ControlClient, ControlError
+from parallax.world.core import WorldError
 
 logger = logging.getLogger(__name__)
 
@@ -196,14 +190,6 @@ _MIN_SECRET_LEN = 8  # shorter env values ("1", "yes") would redact ordinary wor
 _DATE_SUFFIX = re.compile(r"-(?:\d{8}|\d{4}-\d{2}-\d{2})$")
 _JSON_LAYERS = 3
 REDACTED = "[REDACTED]"
-
-
-def tau2_requestor(message: dict[str, Any]) -> Literal["assistant", "user"]:
-    """Who asked for an env batch; agent and user batch ids are separate sequences."""
-    requestor = message.get("requestor")
-    if requestor == "assistant" or requestor == "user":
-        return requestor
-    raise ValueError(f"tau2 env message for batch {message.get('tau2_batch')!r} has no requestor: {requestor!r}")
 
 
 class RunOptions(Model):
@@ -318,57 +304,6 @@ class TurnTimed(Protocol):
     def agent_elapsed_ms(self) -> int | None: ...
 
 
-async def finish_uncancelled(cleanup: Awaitable[None]) -> None:
-    """Run `cleanup` to its end even when the caller is cancelled (SIGINT, a cancelled run): an
-    interrupted `stop` strands the harness's remote resources. The cancel is re-raised afterwards."""
-    task = asyncio.ensure_future(cleanup)
-    interrupted = False
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            # Ours or the cleanup's own: either way the caller's cancel must still land.
-            interrupted = True
-    if interrupted:
-        if not task.cancelled():
-            task.exception()  # retrieved, so it is not reported as never retrieved; the cancel wins
-        raise asyncio.CancelledError
-    task.result()
-
-
-def run_to_teardown[T](main: Coroutine[None, None, T]) -> T:
-    """`asyncio.run`, but every SIGINT or SIGTERM only cancels `main`. A second one (a repeated Ctrl-C, `uv run`
-    forwarding its copy of the terminal's, or a CI runner's SIGTERM after its SIGINT) would otherwise raise
-    KeyboardInterrupt or end the process mid-teardown and strand boxes and paid browsers. The first also starts the
-    `interrupts` hooks, ahead of the unwinding, and the run ends only once they have finished."""
-
-    async def guarded() -> T:
-        hooks: asyncio.Task[None] | None = None
-        task = asyncio.current_task()
-
-        def interrupt() -> None:
-            nonlocal hooks
-            if hooks is None:  # created before the cancel, so the hooks see the run as it was
-                hooks = asyncio.ensure_future(interrupts.interrupted())
-            if task is not None:
-                task.cancel()
-
-        loop = asyncio.get_running_loop()
-        for signum in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(signum, interrupt)
-        try:
-            return await main
-        finally:
-            while hooks is not None and not hooks.done():
-                with contextlib.suppress(asyncio.CancelledError):  # a repeated signal must not cut the hooks short
-                    await asyncio.shield(hooks)
-
-    try:
-        return asyncio.run(guarded())
-    except asyncio.CancelledError:
-        raise KeyboardInterrupt from None
-
-
 # ---------------------------------------------------------------------------
 # redaction, paths, placement
 # ---------------------------------------------------------------------------
@@ -420,262 +355,6 @@ def model_flags(model: str | None, actual: Sequence[str], unobserved: bool) -> f
     if any(normalise_model(a) != normalise_model(model) for a in actual):
         flags.add(TrialFlag.MODEL_MISMATCH)
     return frozenset(flags)
-
-
-# ---------------------------------------------------------------------------
-# in-process servers (host / remote isolation)
-# ---------------------------------------------------------------------------
-
-
-class _QuietServer(uvicorn.Server):
-    # The runner owns Ctrl-C; an embedded server must not swallow it.
-    @contextlib.contextmanager
-    def capture_signals(self) -> Generator[None]:
-        yield
-
-
-@dataclass
-class _Embedded:
-    server: _QuietServer
-    task: asyncio.Task[None]
-    port: int
-
-    async def stop(self) -> None:
-        self.server.should_exit = True
-        with contextlib.suppress(asyncio.CancelledError):
-            await self.task
-
-
-async def serve_embedded(app: ASGIApp, host: str, port: int = 0) -> _Embedded:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        sock.bind((host, port))
-    except OSError as exc:
-        sock.close()
-        raise BoxError(f"cannot serve on {host}:{port} (is the port taken?): {exc.strerror}") from exc
-    port = int(sock.getsockname()[1])
-    server = _QuietServer(uvicorn.Config(app, log_level="warning", lifespan="on"))
-    task = asyncio.create_task(server.serve(sockets=[sock]))
-    while not server.started:
-        if task.done():
-            task.result()
-            raise BoxError(f"embedded server on {host}:{port} exited during startup")
-        await asyncio.sleep(0.01)
-    return _Embedded(server=server, task=task, port=port)
-
-
-def world_bind_host(public_url: str | None) -> str:
-    return "0.0.0.0" if public_url else "127.0.0.1"
-
-
-def advertised_world_mcp_url(public_url: str | None, world_local: str) -> str:
-    return f"{public_url.rstrip('/')}/mcp" if public_url is not None else f"{world_local.rstrip('/')}/mcp"
-
-
-@dataclass
-class Services:
-    """The run's world server and (when any harness is metered) its meter, wherever isolation puts them."""
-
-    isolation: Isolation
-    public_url: str | None
-    need_meter: bool
-    run_id: str
-    egress_hosts: tuple[str, ...] = ()  # what every box's proxy reaches: the model endpoints
-    harness_egress: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # harness: its own egress_hosts
-    world_port: int | None = None
-    world_admin: str = field(default_factory=lambda: secrets.token_urlsafe(32))
-    meter_admin: str = field(default_factory=lambda: secrets.token_urlsafe(32))
-    world_local: str = ""  # runner-side base URL of the world server
-    world_internal: str = ""  # MCP URL as a docker box sees it
-    meter_local: str | None = None
-    meter_internal: str | None = None
-    egress_internal: str = ""  # the docker sidecar's proxy to the model endpoints, as a docker box sees it
-    network: str | None = None
-    _server: WorldServer | None = None
-    _sidecar: Sidecar | None = None
-    _egress_credentials: dict[str, str] = field(default_factory=dict)  # harness: its proxy credential
-    _embedded: list[_Embedded] = field(default_factory=list)
-
-    async def start(self) -> None:
-        match self.isolation:
-            case Isolation.DOCKER:
-                self._egress_credentials = {
-                    harness: secrets.token_urlsafe(24) for harness, hosts in self.harness_egress.items() if hosts
-                }
-                self._sidecar = Sidecar(
-                    self.world_admin, self.meter_admin, self.egress_hosts,
-                    {self._egress_credentials[harness]: self.harness_egress[harness] for harness in self._egress_credentials},
-                )  # fmt: skip
-                urls = await self._sidecar.up(self.run_id)
-                self.network = self._sidecar.network
-                self.world_local = urls.world_host.removesuffix("/mcp")
-                self.world_internal = urls.world_internal
-                self.meter_local, self.meter_internal = urls.meter_host, urls.meter_internal
-                self.egress_internal = urls.egress_internal
-            case Isolation.HOST | Isolation.REMOTE:
-                await self._start_embedded()
-            case _:
-                assert_never(self.isolation)
-
-    async def _start_embedded(self) -> None:
-        self._server = WorldServer(admin_token=self.world_admin)
-        world, _url = await self.serve_embedded_world(self._server.app(), self.world_port or 0)
-        self._embedded.append(world)
-        self.world_local = f"http://127.0.0.1:{world.port}"
-        if self.need_meter:
-            meter = await serve_embedded(meter_app(self.meter_admin, upstreams_from_env(os.environ)), "127.0.0.1")
-            self._embedded.append(meter)
-            self.meter_local = self.meter_internal = f"http://127.0.0.1:{meter.port}"
-
-    async def serve_embedded_world(self, app: ASGIApp, port: int = 0) -> tuple[_Embedded, str]:
-        """Serve a world app with the public bind, URL and reachability contract for this run."""
-        embedded = await serve_embedded(app, world_bind_host(self.public_url), port)
-        local = f"http://127.0.0.1:{embedded.port}"
-        if self.public_url is not None:
-            await check_public_world(self.public_url, local)
-        return embedded, advertised_world_mcp_url(self.public_url, local)
-
-    async def stop(self) -> None:
-        for embedded in reversed(self._embedded):
-            await embedded.stop()
-        self._embedded.clear()
-        if self._sidecar is not None:
-            await self._sidecar.down()
-
-    async def register(self, task: Task) -> tuple[str, str]:
-        if self._server is not None:
-            return self._server.register(World.for_task(task))
-        # The sidecar cannot see the host's task directories, so the loaded task travels whole.
-        reg = await admin_register(self.world_local, self.world_admin, task)
-        return reg.token, reg.control_token
-
-    async def register_tau2(self, backend: Any) -> tuple[str, str, str, str] | None:
-        """Register a tau2 backend on the listener the public URL already reaches."""
-        if self._server is None:
-            return None
-        token, control_token, nonce = self._server.register_backend(backend)
-        try:
-            if self.public_url is not None:
-                await check_public_world(self.public_url, self.world_local, token=token, nonce=nonce)
-        except BaseException:
-            self._server.unregister(control_token)
-            raise
-        url = advertised_world_mcp_url(self.public_url, self.world_local)
-        return token, control_token, nonce, url
-
-    def unregister_backend(self, control_token: str) -> None:
-        if self._server is not None:
-            self._server.unregister(control_token)
-
-    def control(self, control_token: str) -> ControlClient:
-        return ControlClient(self.world_local, control_token)
-
-    def mcp_url(self, harness_isolation: Isolation, box_isolation: Isolation, *, uses_world: bool = True) -> str:
-        """`uses_world`: the task mounts the world (`Capability.MCP`). A remote product reaches it only at
-        the public URL; a task that does not mount it (a platform task) needs none, and gets the box's."""
-        if harness_isolation is Isolation.REMOTE and uses_world:
-            if self.public_url is None:
-                raise HarnessError("this harness reaches the world remotely: pass --world-public-url")
-            return f"{self.public_url.rstrip('/')}/mcp"
-        match box_isolation:
-            case Isolation.DOCKER:
-                return self.world_internal
-            case Isolation.HOST | Isolation.REMOTE:
-                return f"{self.world_local}/mcp"
-            case _:
-                assert_never(box_isolation)
-
-    def egress_proxy(self, harness: str) -> str:
-        """The sidecar's proxy as `harness`'s containers use it: the model endpoints, plus, under that harness's own
-        credential, its declared `egress_hosts`, never another harness's. Only a docker isolation run's containers
-        ask for it, and that run has started the sidecar."""
-        credential = self._egress_credentials.get(harness)
-        return self.egress_internal if credential is None else scoped_proxy(self.egress_internal, credential)
-
-    def meter_for_box(self, box_isolation: Isolation) -> str:
-        url = self.meter_internal if box_isolation is Isolation.DOCKER else self.meter_local
-        if url is None:
-            raise BoxError("a metered harness needs the meter, which this run did not start")
-        return url
-
-    def meter_client(self) -> MeterClient:
-        if self.meter_local is None:
-            raise BoxError("a metered harness needs the meter, which this run did not start")
-        return MeterClient(self.meter_local, self.meter_admin)
-
-    async def trial_network(self, trial_id: str) -> str:
-        if self._sidecar is None:
-            raise BoxError("no-network TB2 tasks need the Docker sidecar network")
-        return await self._sidecar.trial_network(trial_id)
-
-    async def remove_trial_network(self, network: str) -> None:
-        if self._sidecar is not None:
-            await self._sidecar.remove_trial_network(network)
-
-
-PUBLIC_WORLD_WAIT_S = 60.0  # a fresh quick tunnel's hostname can take some seconds to resolve
-
-
-async def check_public_world(
-    public_url: str, world_local: str, *, token: str | None = None, nonce: str | None = None
-) -> None:
-    """The public URL must reach this run's world server: its `/mcp` answers exactly as the local one.
-    A tunnel routed elsewhere would otherwise hand every remote trial an empty world."""
-    path = "/_identity" if token is not None else "/mcp"
-    public = f"{public_url.rstrip('/')}{path}"
-    headers = {"Authorization": f"Bearer {token}"} if token is not None else {}
-    async with httpx.AsyncClient(timeout=10.0) as http:
-        local = await http.get(f"{world_local}{path}", headers=headers)
-        deadline = time.monotonic() + PUBLIC_WORLD_WAIT_S
-        while True:
-            try:
-                seen = await http.get(public, headers=headers)
-                same_identity = (
-                    token is not None
-                    and nonce is not None
-                    and local.status_code == 200
-                    and seen.status_code == 200
-                    and local.json().get("nonce") == nonce
-                    and seen.json().get("nonce") == nonce
-                )
-                if same_identity or (
-                    token is None and (seen.status_code, seen.content) == (local.status_code, local.content)
-                ):
-                    return
-                answer = f"HTTP {seen.status_code}"
-            except httpx.TransportError as exc:
-                answer = f"{type(exc).__name__}"
-            if time.monotonic() > deadline:
-                raise BoxError(f"--world-public-url {public} does not reach this run's world server ({answer})")
-            await asyncio.sleep(1.0)
-
-
-@contextlib.asynccontextmanager
-async def services(
-    isolation: Isolation,
-    public_url: str | None,
-    need_meter: bool,
-    run_id: str,
-    world_port: int | None = None,
-    egress_hosts: Sequence[str] = (),
-    harness_egress: Mapping[str, Sequence[str]] | None = None,
-) -> AsyncGenerator[Services]:
-    """`run_id` names the run's sidecar and network: unique per run, so two runs never tear down each other's."""
-    svc = Services(
-        isolation=isolation,
-        public_url=public_url,
-        need_meter=need_meter,
-        run_id=run_id,
-        world_port=world_port,
-        egress_hosts=tuple(egress_hosts),
-        harness_egress={harness: tuple(hosts) for harness, hosts in (harness_egress or {}).items()},
-    )
-    try:
-        await svc.start()
-        yield svc
-    finally:
-        await finish_uncancelled(svc.stop())  # a Ctrl-C landing mid-teardown would strand the run network
 
 
 # ---------------------------------------------------------------------------
@@ -1049,171 +728,137 @@ class TrialExecution:
         self._tau2_runtime: Tau2BridgeRuntime | None = None  # the trial's tau2 serve process
         self._tau2_log: Tau2ToolLog | None = None  # its tool log
         self.tau2_token: str | None = None
-        self._tau2_backend_control: str | None = None
         self.task_container: str | None = None  # parallax-owned task container, removed after grading
-        self.task_network: str | None = None  # per-trial network for no-network TB2 tasks
         self.assets = TrialAssets(self.dir)
 
     async def run(self) -> TrialRun:
+        started = time.monotonic()
+        resources = contextlib.AsyncExitStack()
+        self.unstarted: Harness | None = None
+        cleanup = contextlib.AsyncExitStack()
+        cleanup.push_async_callback(self.revoke_meter)
+        cleanup.push_async_callback(resources.aclose)
+        cleanup.push_async_callback(self.stop_unstarted)
         try:
-            started = time.monotonic()
-            evidence: Evidence | None = None
-            meter: MeterReport | None = None
-            harness = await self.prepare()
-            if harness is None:
-                return TrialRun(self.finish(started, None), None)
-            if self.task.seed is None:
-                return await self.run_worldless(started, harness)
+            result = await self.attempt(started, resources)
+        finally:
+            await finish_uncancelled(cleanup.aclose())
+        return result if result is not None else TrialRun(self.finish(started, None), None)
+
+    async def attempt(self, started: float, resources: contextlib.AsyncExitStack) -> TrialRun | None:
+        harness = await self.prepare()
+        if harness is None:
+            return None
+        token = control = None
+        if self.task.seed is not None:
             try:
                 token, control_token = await self.s.svc.register(self.task)
             except (WorldError, ControlError, httpx.HTTPError, OSError, ValueError) as exc:
                 self.invalid.append(f"world registration failed: {str(exc) or type(exc).__name__}")
-                await self.stop_unstarted(harness)
-                return TrialRun(self.finish(started, None), None)
+                return None
             self.secrets += [token, control_token]
-            async with self.s.svc.control(control_token) as control:
-                try:
-                    box = await open_box(self.task, self.plan.harness.info, self.box_iso, self.s.svc.network)
-                except (BoxError, HarnessError, OSError) as exc:
-                    self.t.status, self.t.error = TrajectoryStatus.BOOT_ERROR, f"box: {exc}"
-                    await self.stop_unstarted(harness)
-                    await self.unregister(control)
-                    return TrialRun(self.finish(started, None), None)
-                try:
-                    await self.drive(harness, box, token, control)
-                    workspace = await self.snapshot(box)
-                finally:
-                    await self.keep_recording(box)
-                    await box.close()
-                world = await self.world_evidence(control)
-                meter = await self.meter_report()
-                await self.unregister(control)
-            if world is not None:
-                verify = await self.verify(workspace)
-                evidence = Evidence(
-                    delivered_turns=tuple(self.t.delivered_turns),
-                    answers=tuple(self.t.answers), finals=turn_finals(self.t.answers, self.t.steps),
-                    world=world, workspace=workspace,
-                    turn_workspaces=self.turns_after(workspace),
-                    seed_files=seed_dir(self.task) if seed_dir(self.task).is_dir() else None,
-                    verify=verify, persona_tz=self.task.world.user.timezone, approvals=tuple(self.t.approvals),
-                )  # fmt: skip
-            return await self.graded(started, evidence, meter)
-        finally:
-            await finish_uncancelled(self.revoke_meter())
-
-    async def run_worldless(self, started: float, harness: Harness) -> TrialRun:
-        """A task with no world: no world is registered or mounted, and its policy grades what the harness reported."""
+            control = await resources.enter_async_context(self.s.svc.control(control_token))
+            resources.push_async_callback(self.unregister, control)
         try:
             box = await open_box(self.task, self.plan.harness.info, self.box_iso, self.s.svc.network)
         except (BoxError, HarnessError, OSError) as exc:
             self.t.status, self.t.error = TrajectoryStatus.BOOT_ERROR, f"box: {exc}"
-            await self.stop_unstarted(harness)
-            return TrialRun(self.finish(started, None), None)
-        if Capability.LIVE_CONTAINER in self.task.meta.requires:
-            from parallax.harbor_tasks import task_container_name
-
-            # Recorded before `docker run`, so the finally below removes the container even
-            # when starting it fails or the trial is cancelled mid-start.
-            self.task_container = task_container_name()
+            return None
         try:
-            if self.task_container is not None:
-                from parallax.harbor_tasks import HarborTaskError, start_task_container
-
-                try:
-                    from parallax.harbor_tasks import task_network_mode
-
-                    proxy = None
-                    if task_network_mode(self.task.data) == "no-network":
-                        self.task_network = await self.s.svc.trial_network(self.trial_id())
-                        proxy = self.egress_proxy()
-                    await start_task_container(
-                        self.task.data,
-                        name=self.task_container,
-                        trial_id=self.trial_id(),
-                        run_id=self.s.run_id,
-                        network=self.task_network or self.s.svc.network,
-                        egress_proxy=proxy,
-                    )
-                except (HarborTaskError, BoxError, OSError) as exc:
-                    # The same cleanup as every other early return: stop the unstarted
-                    # harness and close the box; the finally removes the container.
-                    self.t.status, self.t.error = TrajectoryStatus.BOOT_ERROR, f"task container: {exc}"
-                    await self.stop_unstarted(harness)
-                    await box.close()
-                    return TrialRun(self.finish(started, None), None)
-            if self.task.grading == "tau2-upstream-v1":
-                return await self.run_tau2_worldless(started, harness, box)
-            try:
-                await self.drive(harness, box, None, None)
-            finally:
-                await self.keep_recording(box)
-                await box.close()
-            self.record_tb2_storage()
-            return await self.graded(started, None, await self.meter_report())
+            if control is None and not await self.start_worldless(resources):
+                return None
+            await self.drive(harness, box, token, control)
+            workspace = await self.snapshot(box) if control is not None else None
         finally:
             try:
-                if self.task_container is not None:
-                    from parallax.harbor_tasks import remove_container
-
-                    await remove_container(self.task_container)
+                await self.stop_unstarted()
             finally:
-                if self.task_network is not None:
-                    await finish_uncancelled(self.s.svc.remove_trial_network(self.task_network))
+                await finish_uncancelled(self.close_box(box))
+        evidence = None
+        world = await self.world_evidence(control) if control is not None else None
+        meter = await self.meter_report()
+        if control is not None:
+            # A seeded world ends before verification. Worldless verifiers still need their containers.
+            await finish_uncancelled(resources.aclose())
+            if world is not None:
+                evidence = Evidence(
+                    delivered_turns=tuple(self.t.delivered_turns),
+                    answers=tuple(self.t.answers), finals=turn_finals(self.t.answers, self.t.steps),
+                    world=world, workspace=workspace, turn_workspaces=self.turns_after(workspace),
+                    seed_files=seed_dir(self.task) if seed_dir(self.task).is_dir() else None,
+                    verify=await self.verify(workspace), persona_tz=self.task.world.user.timezone,
+                    approvals=tuple(self.t.approvals),
+                )  # fmt: skip
+        self.record_tb2_storage()
+        return await self.graded(started, evidence, meter)
 
-    async def run_tau2_worldless(self, started: float, harness: Harness, box: Box) -> TrialRun:
-        """A tau2 trial: parallax starts the tool server and simulator, then drives the loop."""
-        from parallax.official_suites import OfficialSuiteError, tau2_task_from_data
-        from parallax.tau2_runtime import Tau2RuntimeError, Tau2ToolLog, tau2_mcp_app
-
-        embedded = None
+    async def close_box(self, box: Box) -> None:
         try:
-            try:
-                task_json = tau2_task_from_data(self.task.data)
-                self._tau2_runtime = self._make_tau2_runtime()
-                await self._tau2_runtime.start(domain=str(self.task.data.get("domain", "")), task=task_json)
-            except (OfficialSuiteError, Tau2RuntimeError, OSError, ValueError) as exc:
-                self.t.status, self.t.error = TrajectoryStatus.BOOT_ERROR, f"tau2 runtime: {exc}"
-                await self.stop_unstarted(harness)
-                await box.close()
-                return TrialRun(self.finish(started, None), None)
-            self._tau2_log = Tau2ToolLog(self._tau2_runtime)
-            self._tau2_backend_control: str | None = None
-            from parallax.tau2_runtime import Tau2Backend
+            await self.keep_recording(box)
+        finally:
+            await box.close()
 
+    async def start_worldless(self, resources: contextlib.AsyncExitStack) -> bool:
+        """Register cleanup as each resource is acquired. Verifiers need them through grading."""
+        if Capability.LIVE_CONTAINER in self.task.meta.requires:
+            from parallax.harbor_tasks import (
+                HarborTaskError,
+                remove_container,
+                start_task_container,
+                task_container_name,
+                task_network_mode,
+            )
+
+            try:
+                network = self.s.svc.network
+                proxy = None
+                if task_network_mode(self.task.data) == "no-network":
+                    network = await self.s.svc.trial_network(self.trial_id())
+                    resources.push_async_callback(self.s.svc.remove_trial_network, network)
+                    proxy = self.egress_proxy()
+                self.task_container = task_container_name()
+                resources.push_async_callback(remove_container, self.task_container)
+                await start_task_container(
+                    self.task.data,
+                    name=self.task_container,
+                    trial_id=self.trial_id(),
+                    run_id=self.s.run_id,
+                    network=network,
+                    egress_proxy=proxy,
+                )
+            except (HarborTaskError, BoxError, OSError) as exc:
+                self.t.status, self.t.error = TrajectoryStatus.BOOT_ERROR, f"task container: {exc}"
+                return False
+        if self.task.grading != "tau2-upstream-v1":
+            return True
+        from parallax.official_suites import OfficialSuiteError, tau2_task_from_data
+        from parallax.tau2_runtime import Tau2Backend, Tau2RuntimeError, Tau2ToolLog, tau2_mcp_app
+
+        try:
+            task_json = tau2_task_from_data(self.task.data)
+            self._tau2_runtime = self._make_tau2_runtime()
+            resources.push_async_callback(self._tau2_runtime.close)
+            await self._tau2_runtime.start(domain=str(self.task.data.get("domain", "")), task=task_json)
+            self._tau2_log = Tau2ToolLog(self._tau2_runtime)
             registered = await self.s.svc.register_tau2(Tau2Backend(self._tau2_log))
             if registered is not None:
-                token, control_token, _nonce, url = registered
-                self._tau2_backend_control = control_token
-                self.secrets.append(token)
-                self.tau2_token = token
-                self.tau2_mcp = McpEndpoint(url=url, stdio=())
+                token, control_token, url = registered
+                resources.callback(self.s.svc.unregister_backend, control_token)
             else:
                 if self.s.svc.public_url is not None:
                     raise BoxError("tau2 public world requires the public URL to target the shared world listener")
                 token = secrets.token_urlsafe(32)
-                nonce = secrets.token_urlsafe(32)
                 embedded, url = await self.s.svc.serve_embedded_world(
-                    tau2_mcp_app(self._tau2_log, token=token, nonce=nonce)
+                    tau2_mcp_app(self._tau2_log, token=token, nonce=secrets.token_urlsafe(32))
                 )
-                self.secrets.append(token)
-                self.tau2_token = token
-                self.tau2_mcp = McpEndpoint(url=url, stdio=())
-            try:
-                await self.drive(harness, box, None, None)
-            finally:
-                await self.keep_recording(box)
-                await box.close()
-            self.record_tb2_storage()
-            return await self.graded(started, None, await self.meter_report())
-        finally:
-            if embedded is not None:
-                await embedded.stop()
-            backend_control = self._tau2_backend_control
-            if backend_control is not None:
-                self.s.svc.unregister_backend(backend_control)
-            if self._tau2_runtime is not None:
-                await self._tau2_runtime.close()
+                resources.push_async_callback(embedded.stop)
+        except (OfficialSuiteError, Tau2RuntimeError, BoxError, OSError, ValueError) as exc:
+            self.t.status, self.t.error = TrajectoryStatus.BOOT_ERROR, f"tau2 runtime: {exc}"
+            return False
+        self.secrets.append(token)
+        self.tau2_token = token
+        self.tau2_mcp = McpEndpoint(url=url, stdio=())
+        return True
 
     async def keep_recording(self, box: Box) -> None:
         """A desktop trial's video of its display, as `desktop.mp4` in its trial directory or the run's `videos`."""
@@ -1234,9 +879,9 @@ class TrialExecution:
         """The trial's harness, bound to its task. An `AccountBound` harness names its account first and
         the task is rebound to it, so everything downstream (world, turns, grading) sees one address.
         None, with the boot error recorded, when the harness cannot get that far."""
-        harness: Harness | None = None
         try:
             harness = load_harness(self.plan.harness.name)
+            self.unstarted = harness
             if isinstance(harness, TaskBound):
                 harness.bind_task(self.task)
             if isinstance(harness, AccountBound) and (email := await harness.account(self.trial_id())) is not None:
@@ -1245,17 +890,18 @@ class TrialExecution:
                     harness.bind_task(self.task)
         except Exception as exc:  # loading, binding or minting the account: the trial never got to start
             self.t.status, self.t.error = TrialExecution.boot_failed(exc)
-            if harness is not None:
-                await self.stop_unstarted(harness)
             return None
         return harness
 
-    @staticmethod
-    async def stop_unstarted(harness: Harness) -> None:
+    async def stop_unstarted(self) -> None:
         """Release what `prepare` acquired (an `AccountBound` harness's account) when the trial never starts."""
+        harness, self.unstarted = self.unstarted, None
+        if harness is None:
+            return
         try:
             await finish_uncancelled(harness.stop())
-        except Exception:
+        except Exception as exc:
+            self.invalid.append(f"harness teardown failed: {type(exc).__name__}")
             logger.exception("teardown of a harness that never started failed")
 
     def trial_id(self) -> str:
@@ -1267,15 +913,21 @@ class TrialExecution:
         if self.task_container is not None and storage_mb is not None:
             self.t.details.update({"storage_mb": storage_mb, "storage_enforced": False})
 
-    async def drive(self, harness: Harness, box: Box, token: str | None, control: ControlClient | None) -> None:
+    async def drive(
+        self,
+        harness: Harness,
+        box: Box,
+        token: str | None,
+        control: ControlClient | None,
+    ) -> None:
         """`token` and `control` are None for a world-less task."""
         boot_start = time.monotonic()
         try:
             trial = await self.trial_input(box, token)
         except Exception as exc:  # metering setup: the trial never got to start
             self.t.status, self.t.error = TrialExecution.boot_failed(exc)
-            await self.stop_unstarted(harness)
             return
+        self.unstarted = None  # from this point drive stops the harness and collects receipts
         try:
             try:
                 await harness.start(trial, box)
@@ -1445,173 +1097,33 @@ class TrialExecution:
         )  # fmt: skip
 
     async def tau2_loop(self, harness: Harness) -> None:
-        """Drive simulator -> harness turns until an upstream termination condition.
-
-        The transcript is recorded here, from the tool server's log and the turns themselves;
-        nothing the harness reports about the simulation is graded.
-        """
-        from parallax.tau2_runtime import Tau2RuntimeError
-        from parallax.tau2_terms import Tau2Event, Tau2Progress, tau2_progress
+        """Run the trial's tau2 conversation and record what it produced."""
+        from parallax.tau2_dialogue import run_tau2_dialogue
 
         runtime, log = self._tau2_runtime, self._tau2_log
         if runtime is None or log is None:
             raise ValueError("tau2 loop without its runtime")
-        transcript: list[JsonObject] = []
 
-        if runtime.max_steps is None or runtime.max_errors is None:
-            raise Tau2RuntimeError("tau2 runtime did not provide upstream limits")
-        max_steps, max_errors = runtime.max_steps, runtime.max_errors
+        async def deliver(index: int, text: str) -> str | None:
+            while len(self.t.answers) < index:
+                self.t.answers.append("")
+            delivered = await self.deliver(harness, index, text, False, ())
+            return self.t.answers[index - 1] if delivered else None
 
-        def cleaned(messages: object, *, stop: bool = False) -> list[JsonObject]:
-            out: list[JsonObject] = []
-            for message in messages if isinstance(messages, list) else []:
-                if not isinstance(message, dict):
-                    continue
-                kept = {
-                    k: message[k]
-                    for k in (
-                        "role",
-                        "content",
-                        "tool_calls",
-                        "id",
-                        "requestor",
-                        "error",
-                        "tau2_actor",
-                        "tau2_batch",
-                    )
-                    if k in message
-                }
-                out.append(kept)  # fmt: skip
-            if stop and out:
-                out[-1]["tau2_stop"] = True
-            return out
-
-        def progress() -> Tau2Progress:
-            batch_error_counts: dict[tuple[str, int], int] = {}
-            for message in transcript:
-                actor = message.get("tau2_actor")
-                batch = message.get("tau2_batch")
-                if actor == "env" and isinstance(batch, int) and batch > 0:
-                    key = (tau2_requestor(message), batch)
-                    batch_error_counts[key] = batch_error_counts.get(key, 0) + int(bool(message.get("error")))
-            events: list[Tau2Event] = []
-            emitted_batches: set[tuple[str, int]] = set()
-            for message in transcript:
-                actor = message.get("tau2_actor")
-                if actor not in {"user", "agent", "env"}:
-                    actor = {"user": "user", "tool": "env"}.get(str(message.get("role")), "agent")
-                batch = message.get("tau2_batch")
-                if actor == "env" and isinstance(batch, int) and batch > 0:
-                    key = (tau2_requestor(message), batch)
-                    if key in emitted_batches:
-                        continue
-                    emitted_batches.add(key)
-                    error_count = batch_error_counts.get(key, 0)
-                else:
-                    error_count = int(bool(message.get("error"))) if actor == "env" else 0
-                events.append(
-                    Tau2Event(
-                        actor=cast(Any, actor),
-                        waits_for_environment=bool(message.get("tool_calls")),
-                        stop=bool(message.get("tau2_stop")),
-                        error=bool(error_count),
-                        error_count=error_count,
-                    )
-                )
-            return tau2_progress(events, max_steps, max_errors)
-
-        def simulator_outage(exc: Tau2RuntimeError) -> None:
+        policy_prompt = self.task.turns[0].text if self.task.turns else ""
+        dialogue = await run_tau2_dialogue(runtime, log, policy_prompt=policy_prompt, deliver=deliver)
+        if runtime.simulator_cost_usd is not None:
+            self.t.metrics["simulator_cost_usd"] = runtime.simulator_cost_usd
+        if dialogue.outage is not None:
             # The simulator is parallax's own call through the gateway: its failure measured no agent, so the trial
             # is an environment interruption (unjudged, retried), never upstream's `user_error`.
             self.t.status = TrajectoryStatus.HARNESS_ERROR
-            self.t.error = f"{ENVIRONMENT_INTERRUPTION}tau2 user simulator failed: {exc}"
-            if runtime.simulator_cost_usd is not None:
-                self.t.metrics["simulator_cost_usd"] = runtime.simulator_cost_usd
+            self.t.error = f"{ENVIRONMENT_INTERRUPTION}tau2 user simulator failed: {dialogue.outage}"
             # Kept for diagnosis only: an interrupted trial is never graded, so `tau2_recorded` stays unset.
-            self.t.extra["tau2_partial_transcript"] = cast(JsonObject, {"transcript": transcript})
-
-        try:
-            first = await runtime.user_turn(first=True, remaining_steps=runtime.max_steps)
-        except Tau2RuntimeError as exc:
-            simulator_outage(exc)
+            self.t.extra["tau2_partial_transcript"] = cast(JsonObject, {"transcript": dialogue.transcript})
             return
-        transcript += cleaned(first.get("messages"), stop=bool(first.get("stop")))
-        termination = progress().termination
-        policy_prompt = self.task.turns[0].text if self.task.turns else ""
-        index = 0
-        seen_tools = 0
-        while termination is None:
-            index += 1
-            user_text = next((str(m.get("content") or "") for m in reversed(transcript) if m.get("role") == "user"), "")
-            while len(self.t.answers) < index:
-                self.t.answers.append("")
-            text = f"{policy_prompt}\n\nCustomer: {user_text}" if index == 1 else user_text
-            delivered = await self.deliver(harness, index, text, False, ())
-            new_entries = log.entries[seen_tools:]
-            seen_tools = len(log.entries)
-            if new_entries:
-                by_batch: dict[int, list[JsonObject]] = {}
-                for entry in new_entries:
-                    batch_value = entry.get("batch")
-                    batch = batch_value if isinstance(batch_value, int) else 0
-                    by_batch.setdefault(batch, []).append(entry)
-                for batch, entries in by_batch.items():
-                    transcript.append({
-                        "role": "assistant", "content": None, "tau2_actor": "agent", "tau2_batch": batch,
-                        "tool_calls": [
-                            {
-                                "id": str(e["id"]),
-                                "name": str(e["name"]),
-                                "arguments": cast(JsonObject, e["arguments"]),
-                                "requestor": "assistant",
-                            }
-                            for e in entries
-                        ],
-                    })  # fmt: skip
-                    transcript += [
-                        {
-                            "role": "tool",
-                            "id": str(e["id"]),
-                            "content": str(e["content"]),
-                            "requestor": "assistant",
-                            "error": bool(e["error"]),
-                            "tau2_actor": "env",
-                            "tau2_batch": batch,
-                        }
-                        for e in entries
-                    ]
-            answer = self.t.answers[index - 1] if index - 1 < len(self.t.answers) else ""
-            if delivered:
-                transcript.append(
-                    {
-                        "role": "assistant",
-                        "content": answer,
-                        "tau2_actor": "agent",
-                        "tau2_stop": "###STOP###" in answer,
-                    }
-                )
-            current = progress()
-            termination = current.termination
-            if termination is None and not delivered:
-                termination = "agent_error"
-            if termination is None:
-                try:
-                    nxt = await runtime.user_turn(
-                        first=False, assistant=answer, remaining_steps=runtime.max_steps - current.step_count
-                    )
-                except Tau2RuntimeError as exc:
-                    simulator_outage(exc)
-                    return
-                else:
-                    messages = nxt.get("messages")
-                    transcript += cleaned(messages, stop=bool(nxt.get("stop")))
-                    termination = progress().termination
-                    if termination is None and not messages:
-                        termination = "max_steps" if progress().step_count >= max_steps else "user_error"
-        if runtime.simulator_cost_usd is not None:
-            self.t.metrics["simulator_cost_usd"] = runtime.simulator_cost_usd
         self.tau2_recorded = cast(
-            JsonObject, {"transcript": transcript, "termination_reason": termination or "agent_error"}
+            JsonObject, {"transcript": dialogue.transcript, "termination_reason": dialogue.termination_reason}
         )
         self.t.extra["tau2_recorded"] = self.tau2_recorded
 

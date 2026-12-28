@@ -31,7 +31,8 @@ from parallax import provenance
 from parallax.ci import write_workflow
 from parallax.cli import OK, main
 from parallax.models import CostSource, Isolation, Verdict
-from parallax.runner import RunOptions, latest_results, run_async, serve_embedded
+from parallax.runner import RunOptions, latest_results, run_async
+from parallax.services import serve_embedded
 from parallax.task import resolve
 from parallax.track.compare import VERIFIED
 from parallax.track.projection import TrackedRun, project

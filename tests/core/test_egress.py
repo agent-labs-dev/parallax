@@ -11,8 +11,9 @@ from urllib.parse import urlsplit
 
 import pytest
 from parallax import egress, runner
+from parallax import services as services_module
 from parallax.models import Isolation
-from parallax.runner import Services
+from parallax.services import Services
 from parallax.task import load_task
 
 TASKS = Path(__file__).resolve().parents[2] / "tasks" / "core"
@@ -113,7 +114,7 @@ async def test_each_harness_proxy_reaches_its_own_hosts_and_no_other(monkeypatch
                 egress_internal="http://sidecar:7803",
             )  # fmt: skip
 
-    monkeypatch.setattr(runner, "Sidecar", FakeSidecar)
+    monkeypatch.setattr(services_module, "Sidecar", FakeSidecar)
     svc = Services(
         isolation=Isolation.DOCKER, public_url=None, need_meter=False, run_id="t",
         egress_hosts=("openrouter.ai",),
