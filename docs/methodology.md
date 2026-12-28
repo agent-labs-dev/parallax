@@ -322,3 +322,30 @@ status is as of the pre-release, before the first pilot:
 - Many harness manifests are unverified against real binaries (see
   [adapters.md](adapters.md#harness-matrix)).
 - Rows from `remote` isolation cannot rule out live web access.
+
+## Pair two harnesses
+
+Use `parallax pair RUN LEFT RIGHT` with the tracked run ID and two harness
+names, for example `parallax pair pilot hermes openclaw`. For multiple models,
+select a row with a quoted `harness|model` argument. Each side must
+resolve to one verified experiment. Use `parallax compare`
+for changes to the same harness over time.
+
+The report estimates the difference in pass@1 (left minus right) between
+products as run. A request for the same model does not establish that both
+products used it. Inspect the observed models, cost sources, tools, network
+access and effective clocks before drawing conclusions about the harness alone.
+
+A task hash and repeat index identify each planned pair. Full coverage
+requires PASS or FAIL on both sides for every pair. The report shows missing,
+invalid, ungraded and inapplicable trials separately. It withholds the delta
+when any pair is incomplete and refuses to reconstruct the plan if a whole
+task is missing on both sides. The confidence interval resamples tasks,
+keeping their repeats together. A small pilot can have a wide interval.
+
+For external runners, pass the predeclared sequence of `TrialKey` values and
+each side's selected `Outcome` values to `parallax.paired.compare`. Use the
+trusted grader's policy and judge identity. Select one attempt per key,
+preserve all other attempts as evidence and retain missing trials in the plan.
+The comparison uses structured verdicts only. The external runner owns trial
+execution, attempts and storage.

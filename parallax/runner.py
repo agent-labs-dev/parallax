@@ -2067,10 +2067,15 @@ def manifest_for(
     opts: RunOptions, plans: Sequence[TrialPlan], harnesses: Sequence[HarnessPlan], session: str, run_id: str
 ) -> RunManifest:
     tasks = {p.task.id: p.task.hash for p in plans}
+    by_model: dict[str, set[str]] = {}
+    if opts.pairs:
+        for task_id, model in opts.pairs:
+            by_model.setdefault(model, set()).add(task_id)
     return RunManifest(
         run_id=run_id, live_session=session, created_at=datetime.now(UTC), parallax_version=__version__,
         harnesses=tuple(h.info for h in harnesses),
         models=tuple(dict.fromkeys(p.model for p in plans)), tasks=tuple(sorted(tasks.items())),
+        tasks_by_model={model: tuple(sorted(ids)) for model, ids in by_model.items()},
         repeats=opts.repeats, judge=opts.judge, isolation=opts.isolation, selection=opts.selection,
         grading_policy=policy_identity(list({p.task.id: p.task for p in plans}.values())),
     )  # fmt: skip

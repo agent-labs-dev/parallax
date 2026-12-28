@@ -308,6 +308,34 @@ def cmd_report(a: argparse.Namespace) -> int:
     return OK
 
 
+def cmd_pair(a: argparse.Namespace) -> int:
+    from parallax.track.paired import paired_report
+    from parallax.track.projection import ItemInput, ItemOutput
+    from parallax.track.sink import connect, decode, experiment_items, list_runs
+
+    if a.left == a.right:
+        raise UsageError("choose two different harnesses")
+    client, _ = connect(write=False)
+    runs = [r for r in list_runs(client, a.dataset).runs if r.metadata.get("run_id") == a.run]
+
+    def product(name: str) -> RunRecord:
+        matches = [r for r in runs if r.metadata.get("harness") == name or r.row == name]
+        if len(matches) != 1:
+            raise UsageError(f"expected one experiment for {name} in {a.run}, found {len(matches)}")
+        (row,) = matches
+        return row
+
+    def items(row: RunRecord) -> list[tuple[ItemInput, ItemOutput]]:
+        return [
+            (ItemInput.model_validate(decode(item.input)), ItemOutput.model_validate(decode(item.output)))
+            for item in experiment_items(client, row.id, "core,io")
+        ]
+
+    left, right = product(a.left), product(a.right)
+    print(paired_report(left, right, items(left), items(right)))
+    return OK
+
+
 def cmd_compare(a: argparse.Namespace) -> int:
     from parallax.stats import MixedJudgeIdentities
     from parallax.track.compare import (
@@ -546,6 +574,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--link", action="append", default=[], metavar="LABEL=URL", help="a link under the report")
     add_dataset(p)
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("pair", help="compare two harnesses on the same planned trials")
+    p.add_argument("run", help="tracked run id")
+    p.add_argument("left", help="first harness")
+    p.add_argument("right", help="harness to subtract from the first")
+    add_dataset(p)
+    p.set_defaults(func=cmd_pair)
 
     p = sub.add_parser("compare", help="paired pass@1, cost and time deltas against a baseline run")
     p.add_argument("candidate", nargs="?", help="run id or experiment name (default: the newest run)")

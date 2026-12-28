@@ -1188,6 +1188,8 @@ class RunManifest(Model):
     harnesses: tuple[HarnessInfo, ...]
     models: tuple[str | None, ...]
     tasks: tuple[tuple[str, str], ...]  # (id, hash)
+    # A sparse --pair selection may give each model a different subset of the manifest.
+    tasks_by_model: dict[str, tuple[str, ...]] = Field(default={}, exclude_if=lambda v: not v)
     repeats: int
     judge: tuple[str, ...]
     isolation: Isolation

@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import statistics
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -47,7 +47,7 @@ DEFAULT_DATASET = "parallax"
 RESERVED_META = frozenset({
     "run_id", "row", "harness", "model", "harness_versions", "config_hashes", "validity_control",
     "parallax_version", "judge", "judge_policy", "judge_stop", "repeats", "isolation",
-    "selection_sha", "tasks", "started_at", "parallax_head", "judge_identity",
+    "selection_sha", "planned_task_sha256", "tasks", "started_at", "parallax_head", "judge_identity",
 })  # fmt: skip
 META_VALUE_MAX = 200  # Langfuse truncates longer experiment metadata values
 
@@ -339,6 +339,10 @@ def project(
     runs: list[RunSpec] = []
     for label, trials in group_rows(loaded.results).items():
         first = trials[0]
+        planned = manifest.tasks
+        if manifest.tasks_by_model:
+            selected = set(manifest.tasks_by_model[first.model or ""])
+            planned = tuple(pair for pair in planned if pair[0] in selected)
         by_task: dict[tuple[str, int], list[TrialResult]] = {}
         for t in trials:
             by_task.setdefault((t.task_id, t.task_version), []).append(t)
@@ -373,6 +377,7 @@ def project(
                         # Values are capped at META_VALUE_MAX characters; a selection can be far longer.
                         "selection_sha": hashlib.sha256(manifest.selection.encode()).hexdigest()[:12],
                         "tasks": len(by_task),
+                        "planned_task_sha256": planned_task_sha256(planned),
                         "started_at": manifest.created_at.isoformat(),
                         "parallax_head": parallax_head,
                     }.items()
@@ -389,3 +394,7 @@ def project(
         items=project_items(dataset, loaded.results),
         runs=tuple(runs),
     )
+
+
+def planned_task_sha256(tasks: Iterable[tuple[str, str]]) -> str:
+    return hashlib.sha256(json.dumps(sorted(tasks)).encode()).hexdigest()
