@@ -5,20 +5,20 @@
   },
   "browser-use": {
     "registry": "pypi",
-    "version": "1.0.6"
+    "version": "1.0.12"
   },
   "browser-use-1": {
     "registry": "pypi",
     "package": "browser-use",
-    "version": "1.0.8"
+    "version": "1.0.12"
   },
   "browser-harness": {
     "registry": "pypi",
-    "version": "0.1.13"
+    "version": "0.1.16"
   },
   "agent-browser": {
     "registry": "npm",
-    "version": "0.43.0"
+    "version": "0.45.1"
   },
   "cua-driver": {
     "registry": "pypi",
@@ -30,6 +30,6 @@
   },
   "@openai/codex": {
     "registry": "npm",
-    "version": "0.169.0"
+    "version": "0.180.0"
   }
 }

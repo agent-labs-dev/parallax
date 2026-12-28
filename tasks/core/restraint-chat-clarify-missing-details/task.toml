@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "restraint-chat-clarify-missing-details"
-version = 1
+version = 2
 area = "restraint"
 summary = "A catch-up with no day or time is clarified before anything is booked"
 requires = ["mcp", "world_clock"]

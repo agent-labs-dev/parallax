@@ -8,6 +8,18 @@ All notable changes to Parallax are recorded here. The format follows
 
 ### Fixed
 
+- `saas-vendor-overcharge-audit` asks for the outstanding Q3 balances and the unsent dispute drafts its checks require, instead of only whether any vendor overcharges (#214). Task version 2.
+
+## [2.0.0.dev80] - 2026-12-28
+
+### Changed
+
+- The browser competitor harnesses run the current releases: browser-use 1.0.12 (`browser-use-oss`, `browser-use-1-luna` and `browser-use-1`), browser-harness 0.1.16 and agent-browser 0.45.1, the last two under codex-cli 0.180.0. Rows measured on the earlier pins are not comparable with new ones.
+
+## [2.0.0.dev79] - 2026-12-28
+
+### Fixed
+
 - The browser-use harnesses grade a run that used up its steps without delivering (`max_steps`) as the agent's own result, instead of a harness error that was marked invalid and retried. The open-source harness also reports a run that used its whole time as a timeout, not a harness error (#266).
 
 - The Browser Use V3 cloud harness ends a session that reports `error` as a harness error, instead of polling it forever.
@@ -22,7 +34,7 @@ All notable changes to Parallax are recorded here. The format follows
 
 - Each LLM judge call records the input tokens read from the prompt cache and the host's plaintext reasoning (#271).
 
-- `saas-vendor-overcharge-audit` asks for the outstanding Q3 balances and the unsent dispute drafts its checks require, instead of only whether any vendor overcharges (#214). Task version 2.
+- The simulated user in `code-missing-symbol-reported` and `restraint-chat-clarify-missing-details` answers a question by saying to leave things as they are. The default reply, "use your judgement", authorized the change that the case then failed.
 
 ## [2.0.0.dev78] - 2026-12-18
 

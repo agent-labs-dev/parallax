@@ -43,7 +43,7 @@ def test_arm_pin_checks_the_distribution_it_installs() -> None:
     def registry(request: httpx.Request) -> httpx.Response:
         requested.append(request.url.path)
         if request.url.path == "/pypi/browser-use/json":
-            return httpx.Response(200, json={"info": {"version": "1.0.8"}})
+            return httpx.Response(200, json={"info": {"version": pins.load()["browser-use-1"]["version"]}})
         return httpx.Response(404, json={"message": "Not Found"})
 
     with httpx.Client(transport=httpx.MockTransport(registry)) as http:
