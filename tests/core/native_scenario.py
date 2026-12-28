@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import shutil
 import subprocess
 import sys
 from contextlib import asynccontextmanager
@@ -120,9 +121,10 @@ def world_rows():
 
 
 def main(task: str, out: str, fault: str = "") -> None:
-    before = containers()
+    # Compose labels its containers with the folder of its file, so a folder of its own tells them from a neighbour test's.
+    compose = Path(shutil.copy(COMPOSE, out))
     eval_ = evaluation(
-        [load_task(task)], partial(scripted, fault=fault), world_rows(), sandbox=("docker", str(COMPOSE)), repeats=2
+        [load_task(task)], partial(scripted, fault=fault), world_rows(), sandbox=("docker", str(compose)), repeats=2
     )
     log = run_eval(eval_, model="mockllm/model", log_dir=out, display="none", max_samples=1)[0]
     saved = read_eval_log(log.location)
@@ -133,12 +135,12 @@ def main(task: str, out: str, fault: str = "") -> None:
         "scores": [str(s.scores["world_rows"].value) for s in saved.samples if s.scores],
         "rescored": [str(s.scores["world_rows"].value) for s in again.samples if s.scores],
         "receipt": saved.samples[0].scores["world_rows"].metadata if saved.samples and saved.samples[0].scores else None,
-        "left_behind": sorted(containers() - before),
+        "left_behind": sorted(containers(compose.parent)),
     }, indent=1))  # fmt: skip
 
 
-def containers() -> set[str]:
-    out = subprocess.run(["docker", "ps", "-a", "--filter", f"label=com.docker.compose.project.working_dir={COMPOSE.parent}", "--format", "{{.Names}}"],
+def containers(folder: Path) -> set[str]:
+    out = subprocess.run(["docker", "ps", "-a", "--filter", f"label=com.docker.compose.project.working_dir={folder}", "--format", "{{.Names}}"],
                          capture_output=True, text=True, check=True)  # fmt: skip
     return set(out.stdout.split())
 
