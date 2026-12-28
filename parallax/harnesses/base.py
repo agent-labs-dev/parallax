@@ -23,7 +23,7 @@ from parallax.models import (
     TurnOutput,
     TurnStatus,
 )
-from parallax.protocols import BoxHandle, Harness
+from parallax.protocols import BoxHandle, Configured, Harness
 
 STDERR_TAIL_CHARS = 4000
 RAW_OUTPUT_CHARS = 2 * 1024 * 1024  # the newest raw harness output kept per trial for diagnosis
@@ -44,6 +44,10 @@ class HarnessError(RuntimeError):
 
 class UnknownHarness(HarnessError):
     pass
+
+
+def harness_config_hash(harness: Harness) -> str:
+    return harness.config_hash if isinstance(harness, Configured) else config_hash(harness.info)
 
 
 def config_hash(config: BaseModel) -> str:

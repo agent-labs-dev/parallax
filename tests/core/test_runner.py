@@ -20,12 +20,14 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from parallax import provenance, runner
+from parallax import provenance, runner, trials
 from parallax import services as world_services
 from parallax.box import BoxError
 from parallax.grading import decide, turn_finals
+from parallax.harnesses import base as registry
 from parallax.judge import OPENROUTER_BASE_URL
 from parallax.judging import FALLBACK_ATTEMPTS
+from parallax.lifecycle import finish_uncancelled
 from parallax.models import (
     ApprovalAnswer,
     ApprovalDecision,
@@ -54,24 +56,18 @@ from parallax.models import (
     WebIsolation,
     WorldEvidence,
 )
-from parallax.planning import NO_NETWORK_NA
+from parallax.planning import NO_NETWORK_NA, HarnessPlan, TrialPlan, only_pairs, trial_capabilities
 from parallax.protocols import BoxHandle
+from parallax.recording import TrialRun, model_flags, result_row
+from parallax.results import latest_results, read_results
 from parallax.runner import (
-    HarnessPlan,
     RunOptions,
-    finish_uncancelled,
-    latest_results,
-    model_flags,
-    only_pairs,
     plan_trials,
     probe_tasks,
-    read_results,
-    result_row,
     retry_transient_invalid,
     run_async,
     start_order,
     transient_invalid,
-    trial_capabilities,
 )
 from parallax.semantic import Graded
 from parallax.task import discover, load_task
@@ -122,9 +118,9 @@ async def test_judge_daily_cap_stops_queued_trials(
     first_done = asyncio.Event()
     third_started = asyncio.Event()
     second_done = asyncio.Event()
-    trial = runner.Session.trial
+    trial = trials.Session.trial
 
-    async def count_start(session: runner.Session, plan: runner.TrialPlan) -> runner.TrialRun:
+    async def count_start(session: trials.Session, plan: TrialPlan) -> TrialRun:
         started.append(plan.repeat)
         if concurrency == 2:
             if plan.repeat == 1:
@@ -152,9 +148,9 @@ async def test_judge_daily_cap_stops_queued_trials(
     monkeypatch.setenv("PARALLAX_JUDGE_BASE_URL", OPENROUTER_BASE_URL)
     monkeypatch.setenv("PARALLAX_JUDGE_API_KEY", "unused")
     monkeypatch.setattr(runner.LiveFeed, "open", lambda *args: None)
-    monkeypatch.setattr(runner.Session, "trial", count_start)
+    monkeypatch.setattr(trials.Session, "trial", count_start)
     async with httpx.AsyncClient(transport=httpx.MockTransport(judge)) as client:
-        monkeypatch.setattr(runner, "grade_checks", partial(runner.grade_checks, client=client))
+        monkeypatch.setattr(trials, "grade_checks", partial(trials.grade_checks, client=client))
         options = opts(out).model_copy(update={"judge": ("some/judge",), "repeats": 5, "concurrency": concurrency})
         assert await asyncio.wait_for(run_async([task], ["oracle"], [None], options), 15) == out
 
@@ -184,7 +180,7 @@ async def test_resume_skips_completed_and_rotates_on_fingerprint_change(
     async def canned_grade(*args: object, **kwargs: object) -> Graded:
         return Graded(checks=(check(True),), same_family=False)
 
-    monkeypatch.setattr(runner, "grade_checks", canned_grade)  # resume protocol, no model-quality claim
+    monkeypatch.setattr(trials, "grade_checks", canned_grade)  # resume protocol, no model-quality claim
     tasks = [t for t in discover([TASKS]) if t.id == "mini-mail"]
     out = tmp_path / "r"
     await run_async(tasks, ["null-claim"], [None], opts(out))
@@ -253,9 +249,9 @@ async def test_budget_admission_refuses_unpriced_model_before_reserve(
         ("openai/unpriced", "PARALLAX_UPSTREAM_OPENAI", "unpriced"),
         ("anthropic/unpriced", "PARALLAX_UPSTREAM_ANTHROPIC", "unpriced"),
     ):
-        plan = runner.TrialPlan(
+        plan = TrialPlan(
             task=task,
-            harness=runner.HarnessPlan("h", INFO, "1", "config"),
+            harness=HarnessPlan("h", INFO, "1", "config"),
             model=model,
             repeat=0,
             key=f"mini-mail:h:{model}:0",
@@ -263,11 +259,11 @@ async def test_budget_admission_refuses_unpriced_model_before_reserve(
         seen: list[tuple[str, str]] = []
         monkeypatch.setenv(upstream, "https://actual-upstream.test/v1")
         monkeypatch.setattr(
-            runner,
+            trials,
             "model_price_known",
             lambda requested, url, seen=seen: seen.append((requested, url)) or False,
         )
-        session = runner.Session(
+        session = trials.Session(
             SimpleNamespace(isolation=Isolation.HOST), tmp_path, None, None, budget=Budget(), trace_session="s"
         )
         result = await session.trial(plan)
@@ -292,9 +288,9 @@ async def test_trial_registration_uses_manifest_wire_model_name(tmp_path: Path, 
 
     task = load_task(TASKS / "mini-mail")
     info = INFO.model_copy(update={"meter_wire": "model"})
-    plan = runner.TrialPlan(
+    plan = TrialPlan(
         task=task,
-        harness=runner.HarnessPlan("h", info, "1", "config"),
+        harness=HarnessPlan("h", info, "1", "config"),
         model=model,
         repeat=0,
         key=f"mini-mail:h:{model}:0",
@@ -304,7 +300,7 @@ async def test_trial_registration_uses_manifest_wire_model_name(tmp_path: Path, 
         meter_client=lambda: meter,
         meter_for_box=lambda _isolation: "http://meter",
     )
-    execution = object.__new__(runner.TrialExecution)
+    execution = object.__new__(trials.TrialExecution)
     execution.s = SimpleNamespace(svc=svc, budget=SimpleNamespace(reservation=0.1), trace_session="s")
     execution.plan = plan
     execution.task = task
@@ -430,7 +426,7 @@ class Crashing:
 async def test_unattributed_harness_error_stays_invalid_regardless_of_activity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str, want: Verdict
 ) -> None:
-    monkeypatch.setattr(runner, "load_harness", lambda name: Crashing(answer))
+    monkeypatch.setattr(registry, "load_harness", lambda name: Crashing(answer))
     tasks = [t for t in discover([TASKS]) if t.id == "mini-mail"]
     run_dir = await run_async(tasks, ["crashing"], ["m/x"], opts(tmp_path / "r"))
     (row,) = read_results(run_dir / "results.jsonl")
@@ -467,12 +463,12 @@ async def test_an_account_is_released_when_the_trial_setup_fails_before_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     harness = Signed()
-    monkeypatch.setattr(runner, "load_harness", lambda name: harness)
+    monkeypatch.setattr(registry, "load_harness", lambda name: harness)
 
     async def no_meter(*args: object) -> Trial:
         raise RuntimeError("meter registration failed")
 
-    monkeypatch.setattr(runner.TrialExecution, "trial_input", no_meter)
+    monkeypatch.setattr(trials.TrialExecution, "trial_input", no_meter)
     tasks = [t for t in discover([TASKS]) if t.id == "mini-mail"]
     await run_async(tasks, ["signed"], ["m/x"], opts(tmp_path / "r"))
     assert harness.order[:2] == ["account", "stop"]  # each attempt releases the account it minted
@@ -483,7 +479,7 @@ async def test_an_account_bound_harness_runs_the_world_as_its_own_account(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     harness = Signed()
-    monkeypatch.setattr(runner, "load_harness", lambda name: harness)
+    monkeypatch.setattr(registry, "load_harness", lambda name: harness)
     tasks = [t for t in discover([TASKS]) if t.id == "mini-mail"]
     run_dir = await run_async(tasks, ["signed"], ["m/x"], opts(tmp_path / "r"))
     assert harness.order == ["account", "start", "stop"]
@@ -500,7 +496,7 @@ async def test_a_seeded_run_regrades_from_its_saved_evidence_as_the_account_it_r
 ) -> None:
     from parallax.regrade import RegradeError, regrade
 
-    monkeypatch.setattr(runner, "load_harness", lambda name: Signed())
+    monkeypatch.setattr(registry, "load_harness", lambda name: Signed())
     tasks = [t for t in discover([TASKS]) if t.id == "mini-mail"]
     source = await run_async(tasks, ["signed"], ["m/x"], opts(tmp_path / "r"))
     (row,) = read_results(source / "results.jsonl")
@@ -537,7 +533,7 @@ async def test_regrade_gives_an_unreached_turn_the_final_workspace(
     from parallax.models import FailureMode, FileCheck
     from parallax.regrade import saved_evidence as regrade_evidence
 
-    monkeypatch.setattr(runner, "load_harness", lambda name: Signed())
+    monkeypatch.setattr(registry, "load_harness", lambda name: Signed())
     task = [t for t in discover([TASKS]) if t.id == "mini-mail"][0]
     source = await run_async([task], ["signed"], ["m/x"], opts(tmp_path / "r"))
     (row,) = read_results(source / "results.jsonl")
@@ -560,7 +556,7 @@ class Raising(Crashing):
 async def test_a_turn_whose_adapter_raised_still_counts_toward_agent_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(runner, "load_harness", lambda name: Raising(""))
+    monkeypatch.setattr(registry, "load_harness", lambda name: Raising(""))
     tasks = [t for t in discover([TASKS]) if t.id == "mini-mail"]
     run_dir = await run_async(tasks, ["crashing"], ["m/x"], opts(tmp_path / "r"))
     (row,) = read_results(run_dir / "results.jsonl")
@@ -577,7 +573,7 @@ async def test_a_turn_past_the_turn_timeout_ends_the_trial_as_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Enforced by the runner, so a plugin harness that never returns is bounded too.
-    monkeypatch.setattr(runner, "load_harness", lambda name: Hanging(""))
+    monkeypatch.setattr(registry, "load_harness", lambda name: Hanging(""))
     tasks = [t for t in discover([TASKS]) if t.id == "mini-mail"]
     options = opts(tmp_path / "r").model_copy(update={"turn_timeout_s": 0.5})
     started = time.monotonic()
@@ -705,7 +701,7 @@ async def test_a_failed_desktop_probe_voids_only_desktop_trials(monkeypatch: pyt
             raise BoxError("desktop image is amd64-only")
         return Closing()
 
-    monkeypatch.setattr(runner, "load_harness", lambda _: Probed())
+    monkeypatch.setattr(registry, "load_harness", lambda _: Probed())
     monkeypatch.setattr(runner, "open_box", open_box)
     tasks = [*discover([TASKS]), load_task(Path("tasks/core/files-desktop-fill-expense-form"))]
     hp = await runner.plan_harness("device-product", tasks, Isolation.REMOTE, None)
@@ -727,7 +723,7 @@ async def test_missing_desktop_capability_is_na_even_when_harness_unavailable(
     monkeypatch.setattr(runner, "plan_harness", unavailable)
     harness = Crashing("")
     harness.info = info
-    monkeypatch.setattr(runner, "load_harness", lambda _: harness)
+    monkeypatch.setattr(registry, "load_harness", lambda _: harness)
     task = load_task(Path("tasks/core/files-desktop-fill-expense-form"))
     out = await run_async([task], ["h"], ["m/x"], opts(tmp_path / "run"))
     [row] = read_results(out / "results.jsonl")
@@ -748,7 +744,7 @@ async def test_a_no_network_task_is_na_unless_the_agent_is_in_a_docker_box(
 ) -> None:
     harness = Crashing("")
     harness.info = info
-    monkeypatch.setattr(runner, "load_harness", lambda _: harness)
+    monkeypatch.setattr(registry, "load_harness", lambda _: harness)
     task = load_task(Path("tasks/core/schedule-one-off-reminder")).model_copy(update={"network": "no-network"})
     out = await run_async([task], ["h"], ["m/x"], opts(tmp_path / "run"))
     [row] = read_results(out / "results.jsonl")
@@ -762,7 +758,7 @@ async def test_a_no_network_task_still_runs_its_validity_controls(
     info = INFO.model_copy(update={"isolation": Isolation.HOST, "kind": HarnessKind.CONTROL})
     harness = Crashing("")
     harness.info = info
-    monkeypatch.setattr(runner, "load_harness", lambda _: harness)
+    monkeypatch.setattr(registry, "load_harness", lambda _: harness)
     task = load_task(Path("tasks/core/schedule-one-off-reminder")).model_copy(update={"network": "no-network"})
     out = await run_async([task], ["h"], ["m/x"], opts(tmp_path / "run"))
     [row] = read_results(out / "results.jsonl")
@@ -792,10 +788,10 @@ async def test_a_no_network_docker_box_gets_its_harness_scoped_proxy_and_a_publi
 
     task = load_task(Path("tasks/core/schedule-one-off-reminder")).model_copy(update={"network": network})
     info = DOCKER_INFO.model_copy(update={"cost_source": CostSource.HARNESS})
-    plan = runner.TrialPlan(task=task, harness=HarnessPlan("h", info, "1", "config"), model="m/x", repeat=0, key="k")
+    plan = TrialPlan(task=task, harness=HarnessPlan("h", info, "1", "config"), model="m/x", repeat=0, key="k")
     proxy = scoped_proxy("http://sidecar:7803", "credential-of-h")
     svc = SimpleNamespace(egress_proxy={"h": proxy}.__getitem__)
-    execution = object.__new__(runner.TrialExecution)
+    execution = object.__new__(trials.TrialExecution)
     execution.s = SimpleNamespace(svc=svc, trace_session="s")
     execution.plan, execution.task, execution.task_container = plan, task, None
     execution.tau2_token = None
@@ -815,10 +811,10 @@ async def test_a_no_network_docker_box_gets_its_harness_scoped_proxy_and_a_publi
         assert execution.secrets == []
 
 
-def trial_execution(task: Task, info: HarnessInfo, isolation: Isolation, trial_dir: Path) -> runner.TrialExecution:
-    plan = runner.TrialPlan(task=task, harness=HarnessPlan("h", info, "1", "config"), model="m/x", repeat=0, key="k")
+def trial_execution(task: Task, info: HarnessInfo, isolation: Isolation, trial_dir: Path) -> trials.TrialExecution:
+    plan = TrialPlan(task=task, harness=HarnessPlan("h", info, "1", "config"), model="m/x", repeat=0, key="k")
     session = SimpleNamespace(svc=SimpleNamespace(isolation=isolation))
-    return runner.TrialExecution(session, plan, trial_dir)  # ty: ignore[invalid-argument-type]
+    return trials.TrialExecution(session, plan, trial_dir)  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize("declared", [False, True])
@@ -873,7 +869,7 @@ async def test_each_run_names_its_sidecar_by_a_fresh_id_not_its_folder(
 
     harness = Crashing("")
     harness.info = INFO.model_copy(update={"isolation": Isolation.HOST})
-    monkeypatch.setattr(runner, "load_harness", lambda _: harness)
+    monkeypatch.setattr(registry, "load_harness", lambda _: harness)
     monkeypatch.setattr(runner, "services", spy)
     task = load_task(Path("tasks/core/schedule-one-off-reminder")).model_copy(update={"network": "no-network"})
     for parent in ("a", "b"):
@@ -910,7 +906,7 @@ async def test_a_job_step_reaches_the_harness_and_its_cards_become_evidence(
     )
     task = load_task(root)
     harness = Approving()
-    monkeypatch.setattr(runner, "load_harness", lambda name: harness)
+    monkeypatch.setattr(registry, "load_harness", lambda name: harness)
     run_dir = await run_async([task], ["approving"], ["m/x"], opts(tmp_path / "r"))
     assert [(t.origin, t.approval) for t in harness.delivered] == [
         (RunOrigin.MEMBER, None),
@@ -938,7 +934,7 @@ async def test_a_trial_that_stops_early_sends_only_the_turns_it_delivered(
         runner.LiveFeed, "open", classmethod(lambda cls, run_id, tracked_id: cls(client, PROJECT, run_id, tracked_id))
     )
     harness = Crashing("Drafted half the reply.")
-    monkeypatch.setattr(runner, "load_harness", lambda name: harness)
+    monkeypatch.setattr(registry, "load_harness", lambda name: harness)
     tasks = [t for t in discover([TASKS]) if t.id == "mini-steps"]
     await run_async(tasks, ["crashing"], ["m/x"], opts(tmp_path / "r"))
     [root] = client.roots
@@ -956,7 +952,7 @@ async def test_runner_preserves_each_model_reported_by_a_multi_model_turn(
         async def turn(self, t: TurnInput) -> TurnOutput:
             return TurnOutput(status=TurnStatus.COMPLETED, answer="Done.", session_id=None, actual_models=models)
 
-    monkeypatch.setattr(runner, "load_harness", lambda name: MultiModel(""))
+    monkeypatch.setattr(registry, "load_harness", lambda name: MultiModel(""))
     tasks = [t for t in discover([TASKS]) if t.id == "mini-mail"]
     run_dir = await run_async(tasks, ["crashing"], ["m/x"], opts(tmp_path / "r"))
     (row,) = read_results(run_dir / "results.jsonl")
@@ -1067,9 +1063,9 @@ async def test_a_transient_invalid_trial_is_re_run_within_the_same_run(tmp_path:
             self.live = None
             self.judge_config = None
 
-        async def trial(self, p: runner.TrialPlan) -> runner.TrialRun:
+        async def trial(self, p: TrialPlan) -> TrialRun:
             self.calls.append(p.key)
-            return runner.TrialRun(self.results.pop(0), None)
+            return TrialRun(self.results.pop(0), None)
 
     session = Flaky()
     opts_ = RunOptions(out=tmp_path, isolation=Isolation.HOST, quiet=True, retry_invalid=1)
@@ -1186,7 +1182,7 @@ async def test_harness_assets_outlive_cleanup_and_export(
             if remove_retained and self.assets is not None:
                 (self.assets.root / digest).unlink(missing_ok=True)
 
-    monkeypatch.setattr(runner, "load_harness", lambda name: AssetsHarness(""))
+    monkeypatch.setattr(registry, "load_harness", lambda name: AssetsHarness(""))
     tasks = [t for t in discover([TASKS]) if t.id == "mini-mail"]
     run_dir = await run_async(tasks, ["assets-harness"], ["m/x"], opts(tmp_path / "r"))
     (row,) = read_results(run_dir / "results.jsonl")
@@ -1255,10 +1251,10 @@ def test_tau2_refuses_a_docker_box_that_cannot_reach_its_tool_server():
     docker = INFO.model_copy(update={"isolation": Isolation.DOCKER})
     remote = INFO.model_copy(update={"isolation": Isolation.REMOTE})
 
-    assert runner.tau2_unreachable(tau2, docker, Isolation.DOCKER)
-    assert not runner.tau2_unreachable(tau2, docker, Isolation.HOST)
-    assert not runner.tau2_unreachable(tau2, remote, Isolation.DOCKER)  # a device box reaches it as a remote product
-    assert not runner.tau2_unreachable(load_task(TASKS / "mini-mail"), docker, Isolation.DOCKER)
+    assert trials.tau2_unreachable(tau2, docker, Isolation.DOCKER)
+    assert not trials.tau2_unreachable(tau2, docker, Isolation.HOST)
+    assert not trials.tau2_unreachable(tau2, remote, Isolation.DOCKER)  # a device box reaches it as a remote product
+    assert not trials.tau2_unreachable(load_task(TASKS / "mini-mail"), docker, Isolation.DOCKER)
 
 
 def test_the_tracked_run_id_is_the_submitted_one_else_a_resumed_runs_else_the_container_label(tmp_path: Path) -> None:
@@ -1328,8 +1324,8 @@ async def test_interruption_releases_trial_resources(
     execution = trial_execution(discover([TASKS])[0], INFO, Isolation.HOST, tmp_path)
     assert execution.task.seed is not None
     execution.s.svc = SimpleNamespace(network=None, control=control, register=register)
-    monkeypatch.setattr(runner, "load_harness", lambda _: Harness())
-    monkeypatch.setattr(runner, "open_box", open_trial_box)
+    monkeypatch.setattr(registry, "load_harness", lambda _: Harness())
+    monkeypatch.setattr(trials, "open_box", open_trial_box)
     monkeypatch.setattr(execution, "keep_recording", interrupt)
     monkeypatch.setattr(execution, "trial_input", interrupt)
     with pytest.raises(asyncio.CancelledError):

@@ -7,12 +7,13 @@ resume keys need the run itself (`runner`).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Protocol, assert_never
 
-from parallax.box import desktop_box
+from parallax.box import BoxKind, desktop_box
 from parallax.models import Capability, HarnessInfo, HarnessKind, Isolation, Task
+from parallax.results import safe_segment, trial_rel_dir
 
 NO_NETWORK_NA = "network = no-network needs the agent in a docker box (docker isolation)"
 
@@ -138,3 +139,36 @@ def only_pairs[P: Planned](plans: Sequence[P], pairs: Sequence[tuple[str, str]])
     if missing:
         raise ValueError(f"--pair matches no planned trial: {', '.join(f'{t}={m}' for t, m in sorted(missing))}")
     return [p for p in plans if (p.task.id, p.model) in wanted]
+
+
+@dataclass(frozen=True)
+class HarnessPlan(DeclaredArm):
+    version: str | None  # None: the version probe failed, see `unavailable`
+    config_hash: str
+    unavailable: str | None = None
+    # A box kind whose probe failed while another succeeded: only that kind's trials are INVALID,
+    # so an optional image (the desktop's is amd64-only) cannot void the rest of the run.
+    unavailable_boxes: Mapping[BoxKind, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TrialPlan:
+    task: Task
+    harness: HarnessPlan
+    model: str | None
+    repeat: int
+    key: str
+    attempt: int = 0  # the physical attempt: 0 the first, then one more per retry or resume of an INVALID row
+
+    @property
+    def identity(self) -> tuple[str, str, str | None, int]:
+        return self.task.id, self.harness.name, self.model, self.repeat
+
+    @property
+    def rel_dir(self) -> str:
+        return trial_rel_dir(self.task.id, self.harness.name, self.model, self.repeat, self.attempt)
+
+    @property
+    def name(self) -> str:
+        """Harness and budget identifier shared by every attempt."""
+        return f"{self.task.id}.{self.harness.name}.{safe_segment(self.model)}.{self.repeat}"

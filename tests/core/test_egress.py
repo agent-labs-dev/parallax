@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
-from parallax import egress, runner
+from parallax import egress, trials
 from parallax import services as services_module
 from parallax.models import Isolation
 from parallax.services import Services
@@ -50,12 +50,12 @@ async def test_a_refused_target_gets_403_and_a_plain_request_is_not_proxied() ->
 def test_a_docker_box_gets_the_proxy_for_a_no_network_or_harness_launched_desktop_task_only() -> None:
     plain = load_task(TASKS / "files-desktop-fill-expense-form")
     assert plain.meta.desktop is not None
-    assert not runner.box_egress(plain, Isolation.DOCKER)  # public: the internal network reaches only the sidecar
-    assert runner.box_egress(plain.model_copy(update={"network": "no-network"}), Isolation.DOCKER)
+    assert not trials.box_egress(plain, Isolation.DOCKER)  # public: the internal network reaches only the sidecar
+    assert trials.box_egress(plain.model_copy(update={"network": "no-network"}), Isolation.DOCKER)
     desktop = plain.meta.desktop.model_copy(update={"session": "hyprland", "launch_by": "harness"})
     harness = plain.model_copy(update={"meta": plain.meta.model_copy(update={"desktop": desktop})})
-    assert runner.box_egress(harness, Isolation.DOCKER)
-    assert not runner.box_egress(harness, Isolation.HOST)
+    assert trials.box_egress(harness, Isolation.DOCKER)
+    assert not trials.box_egress(harness, Isolation.HOST)
 
 
 def connect(host: str, credential: str | None = None) -> bytes:

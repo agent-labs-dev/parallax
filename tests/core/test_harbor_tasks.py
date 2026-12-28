@@ -14,8 +14,10 @@ import pytest
 from parallax import harbor_tasks as harbor
 from parallax.egress import proxy_env
 from parallax.extensions import GradeRequest
+from parallax.harnesses import base as registry
 from parallax.judge import JudgeConfig, JudgePanel
 from parallax.models import Capability
+from parallax.results import read_results
 from parallax.task import task_from_record
 
 FIXTURES = Path(__file__).parent / "fixtures" / "harbor"
@@ -507,7 +509,7 @@ def _tiny_task(tmp_path: Path, **data_overrides):
 async def test_a_no_network_tb2_trial_without_the_sidecar_is_a_boot_error(tmp_path, monkeypatch):
     # No sidecar (host isolation): the trial network cannot be made, and the trial records it rather than crashing.
     from parallax.models import Isolation, TrajectoryStatus, Verdict
-    from parallax.runner import RunOptions, read_results, run_async
+    from parallax.runner import RunOptions, run_async
 
     async def no_docker(_run_id: str) -> None:
         return None
@@ -531,7 +533,7 @@ async def test_tb2_runner_oracle_passes_null_fails_and_start_failure_and_cancel_
     # Through the runner itself: the oracle control passes on the tiny fixture and the null
     # control fails, each in the runner-owned labelled container, removed afterwards.
     from parallax.models import Isolation, Verdict
-    from parallax.runner import RunOptions, read_results, run_async
+    from parallax.runner import RunOptions, run_async
 
     task = _tiny_task(tmp_path / "ok")
     out = tmp_path / "run-ok"
@@ -690,13 +692,13 @@ async def test_tb2_agent_timeout_still_verifies_and_scores_the_reward(tmp_path, 
         async def version(self, box):
             return "hanging-1"
 
-    monkeypatch.setattr(runner, "load_harness", lambda name: HangingHarness())
+    monkeypatch.setattr(registry, "load_harness", lambda name: HangingHarness())
     task = _tiny_task(tmp_path / "hang", agent_timeout_s=1)
     out = tmp_path / "run-hang"
     await runner.run_async(
         [task], ["oracle"], [None], runner.RunOptions(out=out, isolation=Isolation.DOCKER, quiet=True, retry_invalid=0)
     )
-    (row,) = runner.read_results(out / "results.jsonl")
+    (row,) = read_results(out / "results.jsonl")
     # The agent phase, not the run's wall time (which includes the run's sidecar start), is bounded.
     assert row.agent_ms is not None and row.agent_ms < 10_000
     assert row.status is not None and row.status.value == "timeout"

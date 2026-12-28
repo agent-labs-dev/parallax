@@ -12,10 +12,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from parallax import runner
+from parallax import runner, trials
 from parallax.judging import FallbackCall
 from parallax.models import Isolation, RunManifest, Verdict
-from parallax.runner import RunOptions, read_results, run_async
+from parallax.planning import TrialPlan
+from parallax.recording import TrialRun
+from parallax.results import read_results
+from parallax.runner import RunOptions, run_async
 from parallax.task import discover
 from parallax.track import live
 from parallax.track.live import FINISHED_EVENT, RUN_EVENT, STARTED_EVENT, Event, LiveFeed, progress, runs, trial_ids
@@ -280,14 +283,14 @@ async def test_a_failure_reason_reaches_the_feed_redacted(tmp_path: Path, monkey
     monkeypatch.setattr(
         runner.LiveFeed, "open", classmethod(lambda cls, run_id, tracked_id: cls(client, PROJECT, run_id, tracked_id))
     )
-    real_trial = runner.Session.trial
+    real_trial = trials.Session.trial
 
-    async def leaking(self: runner.Session, plan: runner.TrialPlan) -> runner.TrialRun:
+    async def leaking(self: trials.Session, plan: TrialPlan) -> TrialRun:
         run = await real_trial(self, plan)
         leaked = run.result.model_copy(update={"verdict": Verdict.INVALID, "invalid_reason": f"boom {secret}"})
-        return runner.TrialRun(leaked, run.evidence)
+        return TrialRun(leaked, run.evidence)
 
-    monkeypatch.setattr(runner.Session, "trial", leaking)
+    monkeypatch.setattr(trials.Session, "trial", leaking)
     await run_async(
         discover([TASKS]), ["null-claim"], [None], RunOptions(out=tmp_path / "r", isolation=Isolation.HOST, quiet=True)
     )
@@ -417,16 +420,16 @@ async def test_a_resumed_retry_is_pending_while_this_run_has_retries_left(
     monkeypatch.setattr(
         runner.LiveFeed, "open", classmethod(lambda cls, run_id, tracked_id: cls(client, PROJECT, run_id, tracked_id))
     )
-    real_trial = runner.Session.trial
+    real_trial = trials.Session.trial
 
-    async def flaky(self: runner.Session, plan: runner.TrialPlan) -> runner.TrialRun:
+    async def flaky(self: trials.Session, plan: TrialPlan) -> TrialRun:
         run = await real_trial(self, plan)
         if plan.attempt < 3:  # an earlier invocation already used attempts 0 to 2
-            run = runner.TrialRun(run.result.model_copy(update={"verdict": Verdict.INVALID, "attempt": plan.attempt,
+            run = TrialRun(run.result.model_copy(update={"verdict": Verdict.INVALID, "attempt": plan.attempt,
                                   "invalid_reason": "environment interruption: site down"}), run.evidence)  # fmt: skip
         return run
 
-    monkeypatch.setattr(runner.Session, "trial", flaky)
+    monkeypatch.setattr(trials.Session, "trial", flaky)
     monkeypatch.setattr(runner, "transient_invalid", lambda r: r.verdict is Verdict.INVALID)
     real_execute = runner.execute_all
 

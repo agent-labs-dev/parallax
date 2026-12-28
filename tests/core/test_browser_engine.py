@@ -14,9 +14,10 @@ from pathlib import Path
 
 import httpx
 import pytest
-from parallax import browser_evidence, extensions, runner, semantic
+from parallax import browser_evidence, extensions, runner, semantic, trials
 from parallax.browser_evidence import BrowserEvidence, BrowserPage, BrowserStep, parts
 from parallax.grading import decide
+from parallax.harnesses import base as registry
 from parallax.judge import JudgeConfig, JudgePanel
 from parallax.judging import Decision, FallbackCall, JudgePolicy, Judgment, combined, identity
 from parallax.models import (
@@ -33,15 +34,20 @@ from parallax.models import (
     StepKind,
     TaskRecord,
     Timing,
+    TrajectoryStatus,
     Trial,
     TrialResult,
     TurnInput,
     TurnOutput,
     TurnStatus,
     Verdict,
+    WebIsolation,
 )
+from parallax.planning import HarnessPlan
 from parallax.protocols import BoxHandle
-from parallax.runner import RunOptions, read_results, run_async
+from parallax.recording import Transcript, TrialRun, result_row
+from parallax.results import read_results
+from parallax.runner import RunOptions, run_async
 from parallax.stats import MixedJudgeIdentities, judge_identity
 from parallax.task import TaskError, discover, fill_dates, record_hash, select, task_from_record
 from parallax.track.live import trial_ids
@@ -132,7 +138,7 @@ async def run_browsing(
     task=None,
     **opts: object,
 ) -> Path:
-    monkeypatch.setattr(runner, "load_harness", lambda name: harness)
+    monkeypatch.setattr(registry, "load_harness", lambda name: harness)
     options = RunOptions(**{"out": tmp_path / "run", "isolation": Isolation.HOST, "quiet": True, **opts})  # type: ignore[arg-type]
     return await run_async([source_task() if task is None else task], ["browsing"], [None], options)
 
@@ -317,11 +323,9 @@ async def test_missing_task_secret_is_invalid_before_the_harness_starts(
         }
     )
     task = task_from_record("shop", record)
-    harness_plan = runner.HarnessPlan(
-        name="browser-use-cloud", info=BrowserHarnessCloud.info, version="1", config_hash="c"
-    )
+    harness_plan = HarnessPlan(name="browser-use-cloud", info=BrowserHarnessCloud.info, version="1", config_hash="c")
     (plan,) = runner.plan_trials([task], [harness_plan], ["bu-4.0"], RunOptions(out=tmp_path, isolation=Isolation.HOST))
-    session = runner.Session(SimpleNamespace(isolation=Isolation.HOST), tmp_path, None, None, trace_session="s")
+    session = trials.Session(SimpleNamespace(isolation=Isolation.HOST), tmp_path, None, None, trace_session="s")
     result = await session.trial(plan)
     assert result.result.verdict is Verdict.INVALID
     assert result.result.invalid_reason is not None
@@ -369,12 +373,12 @@ async def test_a_judges_prompt_and_reply_are_scrubbed_of_the_trials_secret_in_it
         model="judge", attempt=1, latency_ms=1, prompt="the agent said kettle-pw-5521", reply="kettle-pw-5521"
     )
     judged = Judgment(policy="p", state_sha256="x", questions={}, fallback_calls=(call,))
-    grade_checks = runner.grade_checks
+    grade_checks = trials.grade_checks
 
     async def with_a_judgment(*args: object, **kwargs: object) -> semantic.Graded:
         return (await grade_checks(*args, **kwargs)).model_copy(update={"judgments": (judged,)})  # type: ignore[arg-type]
 
-    monkeypatch.setattr(runner, "grade_checks", with_a_judgment)
+    monkeypatch.setattr(trials, "grade_checks", with_a_judgment)
     harness = Browsing([TurnOutput(status=TurnStatus.COMPLETED, answer="done", session_id=None)])
     run_dir = await run_browsing(tmp_path, monkeypatch, harness, task=task)
     journals = list(run_dir.rglob("judgments.jsonl"))
@@ -394,14 +398,14 @@ def test_reported_cost_components_are_the_trials_cost(
     tmp_path: Path, costs: dict[str, float | None], total: float | None, kept: dict[str, float]
 ) -> None:
     (plan,) = runner.plan_trials(
-        [source_task()], [runner.HarnessPlan(name="h", info=INFO, version="1", config_hash="c")], [None],
+        [source_task()], [HarnessPlan(name="h", info=INFO, version="1", config_hash="c")], [None],
         RunOptions(out=tmp_path, isolation=Isolation.HOST),
     )  # fmt: skip
-    row = runner.result_row(
+    row = result_row(
         plan, verdict=Verdict.FAIL, invalid_reason=None, na_reason=None, status=None, checks=(), usage=(),
         cost_source=CostSource.HARNESS, actual=(), unobserved=False, timings=(None, None, None, None), judge=(),
-        same_family=False, web=runner.WebIsolation.NONE, rel_dir=None,
-        reported=runner.Transcript(answers=[], costs=costs),
+        same_family=False, web=WebIsolation.NONE, rel_dir=None,
+        reported=Transcript(answers=[], costs=costs),
     )  # fmt: skip
     assert row.cost_usd == (pytest.approx(total) if total is not None else None)
     assert row.cost_by_component == kept
@@ -488,7 +492,7 @@ async def test_the_budget_settles_a_trial_with_its_judges_spend(
     run_dir = await run_browsing(tmp_path, monkeypatch, Browsing(), retry_invalid=0)
     [row] = read_results(run_dir / "results.jsonl")
     update = {"harness_kind": kind, "model": model, "cost_usd": harness_usd}
-    trial = runner.TrialRun(row.model_copy(update=update), None, judge_usd)
+    trial = TrialRun(row.model_copy(update=update), None, judge_usd)
     assert trial.spent() == (None if spent is None else pytest.approx(spent))
 
 
@@ -590,7 +594,7 @@ async def test_the_browser_policy_answers_both_questions(
     seen: list[JsonObject] = []
     answers = {"evidence_available": available, "task_satisfied": satisfied}
     graded = await grade({"browser": OBSERVED.model_dump(mode="json")}, panel_answering(answers, seen))
-    assert decide(None, [], runner.TrajectoryStatus.COMPLETED, graded.checks)[0] is verdict
+    assert decide(None, [], TrajectoryStatus.COMPLETED, graded.checks)[0] is verdict
     (body,) = seen
     state = body["evidence"]
     assert state["data"] == RECORD.data and state["answer"] == "$24.00"
@@ -611,7 +615,7 @@ async def test_a_judge_found_site_failure_is_an_environment_interruption_that_is
 ) -> None:
     answers = {"evidence_available": False, "task_satisfied": None, "site_interruption": site}
     graded = await grade({"browser": OBSERVED.model_dump(mode="json")}, panel_answering(answers, []))
-    verdict, reason = decide(None, [], runner.TrajectoryStatus.COMPLETED, graded.checks)
+    verdict, reason = decide(None, [], TrajectoryStatus.COMPLETED, graded.checks)
     assert verdict is Verdict.INVALID and reason is not None
     assert reason.startswith(ENVIRONMENT_INTERRUPTION) is interruption
     # The same row policy that retries a harness-reported outage reads the reason, whatever harness produced it.
@@ -623,18 +627,16 @@ async def test_a_judge_reason_holding_a_semicolon_does_not_hide_a_site_failure_f
     answers = {"evidence_available": False, "task_satisfied": None, "site_interruption": True}
     transport = panel_answering(answers, [], why="the site returned 503; a transient outage")
     graded = await grade({"browser": OBSERVED.model_dump(mode="json")}, transport)
-    _, reason = decide(None, [], runner.TrajectoryStatus.COMPLETED, graded.checks)
+    _, reason = decide(None, [], TrajectoryStatus.COMPLETED, graded.checks)
     assert reason is not None and reason.startswith(ENVIRONMENT_INTERRUPTION)
-    row = TrialResult.model_construct(
-        verdict=Verdict.INVALID, invalid_reason=reason, status=runner.TrajectoryStatus.COMPLETED
-    )
+    row = TrialResult.model_construct(verdict=Verdict.INVALID, invalid_reason=reason, status=TrajectoryStatus.COMPLETED)
     assert runner.transient_invalid(row) is True
 
 
 async def test_a_site_failure_the_agent_did_not_cause_is_not_asked_about_when_the_evidence_is_available() -> None:
     answers = {"evidence_available": True, "task_satisfied": False, "site_interruption": True}
     graded = await grade({"browser": OBSERVED.model_dump(mode="json")}, panel_answering(answers, []))
-    assert decide(None, [], runner.TrajectoryStatus.COMPLETED, graded.checks)[0] is Verdict.FAIL
+    assert decide(None, [], TrajectoryStatus.COMPLETED, graded.checks)[0] is Verdict.FAIL
 
 
 async def test_a_page_read_again_as_the_final_page_is_listed_once() -> None:

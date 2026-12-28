@@ -45,3 +45,9 @@ def attempts_recorded(path: Path) -> dict[str, int]:
     for row in read_results(path):
         found[row.key] = max(found.get(row.key, 0), row.attempt + 1)
     return found
+
+
+def trial_rel_dir(task_id: str, harness: str, model: str | None, repeat: int, attempt: int = 0) -> str:
+    """A trial's directory. A retry (`attempt` > 0) gets its own beside the first, so no attempt overwrites another."""
+    suffix = f"-attempt{attempt}" if attempt else ""
+    return f"trials/{task_id}/{harness}/{safe_segment(model)}/{repeat}{suffix}"

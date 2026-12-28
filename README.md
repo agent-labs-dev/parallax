@@ -84,6 +84,18 @@ workflow, including the task controls, `show`, and gating pull requests
 with `parallax ci init`. [Troubleshooting](docs/troubleshooting.md) covers
 common setup failures.
 
+## Comparing harnesses
+
+Use `parallax harnesses` to list installed adapters and `parallax doctor hermes versus`
+to check which tasks their declared capabilities support. For a recorded run,
+`parallax pair RUN_ID LEFT RIGHT` compares two products by task and repeat.
+Use `parallax pair --local RUN_DIR LEFT RIGHT` to inspect a saved run offline.
+Incomplete coverage withholds the overall difference.
+
+An external engine can supply selected verdicts to `parallax.paired.compare`
+without loading the campaign runner. To schedule Parallax trials in an existing
+Inspect installation, see [Inspect AI scheduling](docs/inspect.md).
+
 ## Agent harnesses
 
 Parallax focuses on general-purpose agents: connected services, multi-step

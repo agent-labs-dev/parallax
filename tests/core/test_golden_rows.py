@@ -17,9 +17,10 @@ from dataclasses import asdict
 from pathlib import Path
 
 import pytest
-from parallax import runner, semantic
+from parallax import semantic, trials
 from parallax.models import CheckResult, FailureMode, Isolation, RunManifest, TrialResult
-from parallax.runner import RunOptions, read_results, run_async
+from parallax.results import read_results
+from parallax.runner import RunOptions, run_async
 from parallax.semantic import Graded
 from parallax.task import discover
 from parallax.track.projection import project
@@ -72,7 +73,7 @@ async def _live(tmp: Path, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, ob
             )
         )  # fmt: skip
 
-    monkeypatch.setattr(runner, "grade_checks", canned)
+    monkeypatch.setattr(trials, "grade_checks", canned)
     out = await run_async(
         discover([FIXTURES / "tasks"]),
         ["null-claim"],

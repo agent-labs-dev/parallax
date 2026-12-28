@@ -52,3 +52,24 @@ def test_refuse_ambiguous_or_changed_evidence() -> None:
         compare([A], [PASS], [FAIL, PASS], judge_identity="policy")
     with pytest.raises(ValueError, match="judge identity mismatch"):
         compare([A], [PASS], [Outcome(A, Verdict.FAIL, "other")], judge_identity="policy")
+
+
+def test_evaluation_modules_load_without_campaign_execution() -> None:
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """import sys
+import parallax.paired
+assert 'langfuse' not in sys.modules
+import parallax.regrade
+import parallax.controls
+assert 'parallax.runner' not in sys.modules
+assert 'inspect_ai' not in sys.modules
+""",
+        ],
+        check=True,
+    )

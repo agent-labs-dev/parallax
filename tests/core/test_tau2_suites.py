@@ -9,10 +9,13 @@ from typing import Any, cast
 import httpx
 import pytest
 from parallax import official_suites as official
-from parallax import tau2_bridge
+from parallax import tau2_bridge, trials
 from parallax.extensions import GradeRequest
+from parallax.harnesses import base as registry
 from parallax.judge import JudgeConfig, JudgePanel
 from parallax.models import Area, Capability, Provenance, TaskRecord
+from parallax.recording import Transcript
+from parallax.results import read_results
 from parallax.task import task_from_record
 
 TASKS = {
@@ -705,13 +708,12 @@ async def _run_scripted_loop(mode: str, *, max_steps: int = 20):
     import asyncio
     import types
 
-    import parallax.runner as runner
     from parallax.tau2_runtime import Tau2ToolLog
 
     runtime = _ScriptedLoopRuntime(mode, max_steps)
-    trial = cast(Any, object.__new__(runner.TrialExecution))
+    trial = cast(Any, object.__new__(trials.TrialExecution))
     trial.task = types.SimpleNamespace(turns=[types.SimpleNamespace(text="Policy")])
-    trial.t = runner.Transcript(answers=[""])
+    trial.t = Transcript(answers=[""])
     trial._tau2_runtime = runtime
     trial._tau2_log = Tau2ToolLog(runtime)
     delivered = 0
@@ -962,8 +964,8 @@ async def test_tau2_runner_loop_records_transcript_and_simulator_cost(tmp_path, 
         async def version(self, box):
             return "scripted-1"
 
-    monkeypatch.setattr(runner, "load_harness", lambda name: ScriptedHarness())
-    monkeypatch.setattr(runner.TrialExecution, "_make_tau2_runtime", lambda self: _FakeTau2Runtime())
+    monkeypatch.setattr(registry, "load_harness", lambda name: ScriptedHarness())
+    monkeypatch.setattr(trials.TrialExecution, "_make_tau2_runtime", lambda self: _FakeTau2Runtime())
     out = tmp_path / "run-tau2"
     await runner.run_async(
         [task],
@@ -978,7 +980,7 @@ async def test_tau2_runner_loop_records_transcript_and_simulator_cost(tmp_path, 
     assert recorded["termination_reason"] == "user_stop"
     assert [m["role"] for m in recorded["transcript"]] == ["user", "assistant", "tool", "assistant", "user"]
     assert recorded["transcript"][1]["tool_calls"][0]["name"] == "create_task"
-    (row,) = runner.read_results(out / "results.jsonl")
+    (row,) = read_results(out / "results.jsonl")
     assert row.metrics["simulator_cost_usd"] == 0.25  # simulator cost, out of harness usage
     assert all(u.cost_usd != 0.25 for u in row.usage)
 
@@ -1020,8 +1022,8 @@ async def test_tau2_runner_max_steps_counts_agent_and_tool_hops(tmp_path, monkey
         async def version(self, box):
             return "scripted-1"
 
-    monkeypatch.setattr(runner, "load_harness", lambda name: ScriptedHarness())
-    monkeypatch.setattr(runner.TrialExecution, "_make_tau2_runtime", lambda self: ShortRuntime())
+    monkeypatch.setattr(registry, "load_harness", lambda name: ScriptedHarness())
+    monkeypatch.setattr(trials.TrialExecution, "_make_tau2_runtime", lambda self: ShortRuntime())
     out = tmp_path / "run-tau2-short"
     await runner.run_async(
         [task],
@@ -1038,8 +1040,6 @@ async def test_tau2_runner_max_steps_counts_agent_and_tool_hops(tmp_path, monkey
 async def test_tau2_too_many_errors_overrides_agent_result(delivered, answer):
     import types
 
-    import parallax.runner as runner
-    from parallax.runner import Transcript
     from parallax.tau2_runtime import Tau2ToolLog
 
     class Runtime:
@@ -1056,7 +1056,7 @@ async def test_tau2_too_many_errors_overrides_agent_result(delivered, answer):
             return {"messages": [{"role": "user", "content": "Continue"}], "stop": False}
 
     runtime = Runtime()
-    trial = cast(Any, object.__new__(runner.TrialExecution))
+    trial = cast(Any, object.__new__(trials.TrialExecution))
     trial.task = types.SimpleNamespace(turns=[types.SimpleNamespace(text="Policy")])
     trial.t = Transcript(answers=[""])
     trial._tau2_runtime = runtime

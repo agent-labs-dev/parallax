@@ -21,9 +21,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
-from parallax.models import HarnessInfo, JsonObject, Persona, Timing, Trial, TurnInput, TurnOutput
+from parallax.models import HarnessInfo, JsonObject, Persona, Task, Timing, Trial, TurnInput, TurnOutput
+
+if TYPE_CHECKING:
+    from parallax.harnesses.base import OutputTail
 
 
 class Proc(Protocol):
@@ -125,3 +128,69 @@ class WorldState(Protocol):
     def new_id(self, prefix: str) -> str:
         """Deterministic: prefix + per-world counter."""
         ...
+
+
+@runtime_checkable
+class TaskBound(Protocol):
+    """A harness that needs task declarations before setup (oracle replay or real accounts)."""
+
+    def bind_task(self, task: Task) -> None: ...
+
+
+@runtime_checkable
+class AccountBound(Protocol):
+    """A harness whose agent acts as an account the task cannot choose, such as a product login minted
+    per trial. `account` runs after `bind_task` and before the world is seeded, and returns that account's
+    email (None: the persona's own). The task is then rebound to it (`rebind_persona`) and bound again, so
+    the world and its grading know the user by the one address the agent sees."""
+
+    async def account(self, trial_id: str) -> str | None: ...
+
+
+@runtime_checkable
+class Configured(Protocol):
+    @property
+    def config_hash(self) -> str: ...
+
+
+@runtime_checkable
+class RawLogged(Protocol):
+    """A harness that keeps its raw process output (bounded) for the trial's harness.log."""
+
+    output_tail: OutputTail
+
+
+@runtime_checkable
+class StderrTailed(Protocol):
+    stderr_tail: str
+
+
+@runtime_checkable
+class Caveated(Protocol):
+    """A harness that learns, as late as its own cleanup, what the trial's row must carry: reasons the
+    verdict is INVALID, and notes beside it. Read after `stop`."""
+
+    trial_invalid: list[str]
+    trial_notes: list[str]
+
+
+@runtime_checkable
+class TrialMetadata(Protocol):
+    """Secret-free structured setup facts that semantic evidence may need to interpret."""
+
+    trial_metadata: JsonObject
+
+
+@runtime_checkable
+class TrialMetrics(Protocol):
+    """Named measurements a harness reports for the trial row (`TrialResult.metrics`). Read after `stop`."""
+
+    trial_metrics: dict[str, float]
+
+
+@runtime_checkable
+class TurnTimed(Protocol):
+    """A harness that can say how much of a turn that raised was the agent's own time: its wait on
+    the agent, not the bookkeeping it does after (reading usage back, say). None when it cannot say."""
+
+    def agent_elapsed_ms(self) -> int | None: ...

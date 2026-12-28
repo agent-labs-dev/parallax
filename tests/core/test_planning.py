@@ -7,8 +7,10 @@ from pathlib import Path
 
 import pytest
 from parallax import cli, runner
+from parallax.harnesses import base as registry
 from parallax.harnesses.base import load_harness
 from parallax.models import CostSource, HarnessInfo, HarnessKind, Isolation, Task, XFail
+from parallax.planning import TrialPlan
 from parallax.runner import RunOptions, run_async
 from parallax.task import discover
 from parallax.track import sink
@@ -44,7 +46,7 @@ def fixtures() -> list[Task]:
 @pytest.fixture(autouse=True)
 def offline(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, "load_harness", fake_load)
-    monkeypatch.setattr(runner, "load_harness", fake_load)
+    monkeypatch.setattr(registry, "load_harness", fake_load)
     monkeypatch.setattr(cli, "tasks_for", lambda select, roots: fixtures())
 
 
@@ -66,9 +68,7 @@ async def test_dry_run_lists_the_keys_the_run_plans(
 ) -> None:
     planned: list[tuple[str, str, str | None, int]] = []
 
-    async def capture(
-        session: object, todo: Sequence[runner.TrialPlan], *args: object, **kwargs: object
-    ) -> list[object]:
+    async def capture(session: object, todo: Sequence[TrialPlan], *args: object, **kwargs: object) -> list[object]:
         planned.extend(p.identity for p in todo)
         return []
 

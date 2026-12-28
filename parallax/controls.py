@@ -16,7 +16,7 @@ from pathlib import Path
 from parallax import __version__
 from parallax.box import seed_dir, trusted_verify
 from parallax.grading import judge_setup
-from parallax.harnesses.base import load_harness
+from parallax.harnesses.base import harness_config_hash, load_harness
 from parallax.judge import JudgeConfig, JudgePanel
 from parallax.lifecycle import run_to_teardown
 from parallax.models import (
@@ -36,16 +36,12 @@ from parallax.models import (
     WorldCall,
     WorldEvidence,
 )
-from parallax.runner import (
-    HarnessPlan,
-    Session,
-    TrialPlan,
-    TrialRun,
-    harness_config_hash,
-)
+from parallax.planning import HarnessPlan, TrialPlan
+from parallax.recording import TrialRun
 from parallax.semantic import grade_checks, record_grade
 from parallax.services import services
 from parallax.task import lint
+from parallax.trials import Session
 from parallax.world.core import WorldError, diff_states, patch_state
 
 ORACLE, NULL_CLAIM, NULL_REFUSE = "oracle", "null-claim", "null-refuse"

@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from parallax import cli, extensions, plugins, provenance, runner
 from parallax.models import TrialResult, Verdict
+from parallax.recording import REDACTED, redact
 from parallax.track import sink
 from parallax.track import upload as uploader
 from parallax.track.rows import LoadedRun, load_run
@@ -188,5 +189,5 @@ def test_a_secret_is_redacted_however_many_json_layers_escape_it() -> None:
     secret = 'pa"ss\\word\nline'
     text = secret
     for _ in range(4):
-        assert runner.redact(text, (secret,)).count(runner.REDACTED) == 1
+        assert redact(text, (secret,)).count(REDACTED) == 1
         text = json.dumps({"v": text})
