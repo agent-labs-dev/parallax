@@ -193,14 +193,15 @@ def run(
         raise ValueError("the judge's share must be smaller than the trial's reservation")
     evals = list(evals)
     plans = {e.name: (e.metadata or {}).get(PLAN) for e in evals}
-    for info in list_eval_logs(str(log_dir)) if log_dir.exists() else []:
+    earlier = list_eval_logs(str(log_dir)) if log_dir.exists() else []
+    for info in earlier:
         saved = read_eval_log(info, header_only=True).eval
         if saved.task in plans and (saved.metadata or {}).get(PLAN) != plans[saved.task]:  # Inspect compares ids alone
             raise ValueError(f"{log_dir} ran other tasks, or other versions of them; start a new directory")
     if _campaign is not None:
         raise RuntimeError("a campaign is already running in this process")
     journal = log_dir / "budget.jsonl"
-    if log_dir.exists() and list_eval_logs(str(log_dir)) and not (journal.exists() and journal.read_text().strip()):
+    if earlier and not (journal.exists() and journal.read_text().strip()):
         raise ValueError(f"{log_dir} holds logs but not their budget.jsonl, so what they spent is unknown")
     with CampaignBudget(budget_usd, reserve_usd, journal) as budget, sigterm_as_interrupt():
         _campaign = Campaign(budget, judge_usd)
