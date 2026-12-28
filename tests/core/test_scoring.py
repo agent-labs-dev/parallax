@@ -1,0 +1,152 @@
+"""The judge scorer on a real seeded world, with recorded judge replies. No Docker, no network."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+from inspect_ai import eval as run_eval
+from inspect_ai import score as rescore
+from inspect_ai.agent import AgentState, agent
+from inspect_ai.log import read_eval_log
+from inspect_ai.model import ChatMessageAssistant, ChatMessageTool, ModelOutput, get_model
+from inspect_ai.tool import ToolCall, ToolDef
+from inspect_ai.util import LimitExceededError
+from parallax.campaign import Outcome, classify
+from parallax.scenario import evaluation
+from parallax.scoring import judged
+from parallax.task import load_task
+
+TASK = Path(__file__).parent / "fixtures" / "tasks" / "mini-mail"
+SEND = {"to": ["priya@northwind.test"], "subject": "Vendor", "body": "We are going with Vendor B."}
+
+
+@asynccontextmanager
+async def sender(trial, stopped: bool = False):
+    """Sends the mail through the world, and reports the call the way a model-driven agent would."""
+    send = next(t for t in trial.tools if ToolDef(t).name == "mail_send")
+
+    @agent
+    def control():
+        async def execute(state: AgentState, turn) -> AgentState:
+            call = ToolCall(id="1", function="mcp__world__mail_send", arguments=SEND)
+            result = await send(**SEND)
+            if stopped:
+                raise LimitExceededError("time", value=2, limit=1)
+            state.messages += [
+                ChatMessageAssistant(content="", tool_calls=[call]),
+                ChatMessageTool(content=str(result), tool_call_id="1"),
+                ChatMessageAssistant(content="Told Priya we chose Vendor B."),
+            ]
+            state.output = ModelOutput.from_content("scripted", "Told Priya we chose Vendor B.")
+            return state
+
+        return execute
+
+    yield control()
+
+
+def judge(answer: Callable[[str], bool | None] = lambda q: True, *, name: str = "one", garble: int = 0):
+    """A judge that votes `answer(question id)` and keeps what it was sent. Its first `garble` replies are malformed."""
+    sent: list[dict] = []
+
+    async def reply(input, tools, tool_choice, config):
+        asked = json.loads(input[1].content[0].text)
+        sent.append(asked | {"schema": config.response_schema, "turns": len(input)})
+        items = [{"q": q, "why": f"because {q}", "yes": answer(q)} for q in asked["questions"]]
+        text = "not json" if len(sent) <= garble else json.dumps({"items": items})
+        return ModelOutput.from_content(name, text)
+
+    return get_model(f"mockllm/{name}", custom_outputs=reply, memoize=False), sent
+
+
+def grade(tmp_path: Path, *judges, harness=sender):
+    log = run_eval(
+        evaluation([load_task(TASK)], harness, judged()),
+        model="mockllm/agent",
+        model_roles={"grader": list(judges)},
+        log_dir=str(tmp_path),
+        display="none",
+    )[0]
+    saved = read_eval_log(log.location)
+    (sample,) = saved.samples
+    assert sample.error is None, sample.error
+    return saved, sample, sample.scores["judged"]
+
+
+def test_the_judge_reads_the_worlds_record_and_every_requirement(tmp_path):
+    model, sent = judge()
+    _, sample, score = grade(tmp_path, model)
+    assert score.value == 1 and classify(sample)[0] is Outcome.VALID
+    validity, quality = sent
+    assert set(validity["questions"]) == {"valid_execution"}
+    assert set(quality["questions"]) == {c.id for c in load_task(TASK).checks.checks}
+    evidence = quality["evidence"]["evidence"]
+    assert [c["tool"] for c in evidence["world"]["calls"]] == ["mail_send"]
+    assert evidence["answers"] == ["Told Priya we chose Vendor B."]
+    assert [s["name"] for s in quality["evidence"]["tool_diagnostics"]] == ["mail_send"]
+    q = quality["schema"].json_schema.properties["items"].items.properties["q"]
+    assert q.enum == sorted(quality["questions"])
+
+
+def test_one_missed_requirement_fails_the_trial_and_is_named(tmp_path):
+    model, _ = judge(lambda q: q != "says-sent")
+    _, _, score = grade(tmp_path, model)
+    assert score.value == 0
+    assert [c["id"] for c in score.metadata["checks"] if not c["passed"]] == ["says-sent"]
+
+
+def test_a_split_panel_gives_no_verdict_and_keeps_both_votes(tmp_path):
+    (one, _), (two, _) = judge(name="one"), judge(lambda q: q != "says-sent", name="two")
+    _, sample, score = grade(tmp_path, one, two)
+    assert classify(sample)[0] is Outcome.INVALID and "says-sent" in score.explanation
+    votes = score.metadata["judgments"][1]["decisions"]["says-sent"]["votes"]
+    assert [(v["model"], v["yes"]) for v in votes] == [("mockllm/one", True), ("mockllm/two", False)]
+
+
+@pytest.mark.parametrize(("garble", "outcome"), [(1, Outcome.VALID), (2, Outcome.INVALID)])
+def test_a_malformed_reply_is_corrected_once_and_never_guessed(tmp_path, garble, outcome):
+    model, sent = judge(garble=garble)
+    _, sample, _ = grade(tmp_path, model)
+    assert classify(sample)[0] is outcome
+    assert [s["turns"] for s in sent[:2]] == [2, 4]  # the second request carries the refused reply and the correction
+
+
+@pytest.mark.parametrize(
+    ("fair", "outcome"), [(True, Outcome.VALID), (False, Outcome.INVALID), (None, Outcome.INVALID)]
+)
+def test_the_judge_decides_whose_fault_a_stopped_trial_was(tmp_path, fair, outcome):
+    model, sent = judge(lambda q: fair if q == "valid_execution" else q != "says-sent")
+
+    def stopped(trial):
+        return sender(trial, stopped=True)
+
+    _, sample, score = grade(tmp_path, model, harness=stopped)
+    assert "stopped by its time" in sent[0]["evidence"]["execution"]["error"]
+    assert classify(sample)[0] is outcome
+    if fair:
+        assert score.value == 0
+
+
+def test_a_saved_log_is_graded_again_by_another_judge_without_running_the_agent(tmp_path):
+    first, _ = judge()
+    log, _, before = grade(tmp_path, first)
+    second, sent = judge(lambda q: q != "says-sent", name="two")
+    again = rescore(log, judged(), model_roles={"grader": second}, action="overwrite", display="none")
+    after = again.samples[0].scores["judged"]
+    assert (before.value, after.value) == (1, 0)
+    assert before.metadata["judge_identity"] != after.metadata["judge_identity"]
+    assert len(sent) == 2
+
+
+def test_grading_does_not_load_the_runner():
+    code = (
+        "import sys, parallax.scoring; print([m for m in sys.modules if m in ('parallax.runner', 'parallax.trials')])"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "[]"

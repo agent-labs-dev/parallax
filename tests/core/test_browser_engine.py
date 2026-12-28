@@ -40,11 +40,12 @@ from parallax.models import (
     Verdict,
 )
 from parallax.protocols import BoxHandle
-from parallax.runner import RunOptions, decide, read_results, run_async
+from parallax.runner import RunOptions, read_results, run_async
 from parallax.stats import MixedJudgeIdentities, judge_identity
 from parallax.task import TaskError, discover, fill_dates, record_hash, select, task_from_record
 from parallax.track.live import trial_ids
 from parallax.track.rows import load_run, row_scores
+from parallax.verdict import decide
 
 TASKS = Path(__file__).parent / "fixtures" / "tasks"
 RECORD = TaskRecord(

@@ -43,7 +43,8 @@ from parallax.harnesses.browser.harnesses import (
 )
 from parallax.harnesses.browser.toolchain import Toolchain
 from parallax.models import Capability, CheckResult, FailureMode, TurnInput, TurnStatus, Usage, Verdict
-from parallax.runner import decide, turn_status
+from parallax.runner import turn_status
+from parallax.verdict import decide
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 RUN_ID = UUID("00000000-0000-0000-0000-000000000001")

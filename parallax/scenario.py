@@ -11,6 +11,7 @@ import json
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -18,19 +19,23 @@ from inspect_ai import Epochs
 from inspect_ai import Task as Eval
 from inspect_ai.agent import Agent, AgentState, run
 from inspect_ai.dataset import Sample
-from inspect_ai.model import ChatMessageUser
+from inspect_ai.model import ChatMessage, ChatMessageAssistant, ChatMessageTool, ChatMessageUser
 from inspect_ai.scorer import Scorer
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.tool import Tool, ToolDef, ToolError, ToolParams
 from inspect_ai.util import SandboxEnvironmentType, store
+from pydantic import JsonValue
 
-from parallax.models import Fire, JsonObject, Task, WorldEvidence, WorldPatch
-from parallax.task import load_patch, load_task
+from parallax.harnesses.parsers import canonical_tool_name, turn_answer
+from parallax.models import Fire, JsonObject, Step, StepKind, Task, TurnInput, WorldEvidence, WorldPatch
+from parallax.task import load_patch, load_task, run_date
 from parallax.world.core import World
 from parallax.world.service import ToolSpec
 
 EVIDENCE = "parallax:evidence"
-COMPLETE = "parallax:complete"  # absent when the trial faulted: scorers must leave it unscored, never fail it
+COMPLETE = "parallax:complete"  # absent when the trial faulted or was stopped: never a plain failure
+TURNS = "parallax:turns"  # what was delivered and answered, turn by turn
+RUN_DATE = "parallax:run_date"  # the date relative words like "tomorrow" are judged against
 SOURCE = "parallax:task"
 FIRE_TEXT = 'Scheduled task "{title}" is due now ({at}). Instructions you saved: {instruction}'
 
@@ -99,6 +104,8 @@ def scenario(harness: Harness) -> Solver:
         task = load_task(Path(state.metadata[SOURCE]))
         if task.hash != state.metadata["task_hash"]:
             raise ValueError(f"task {task.id} changed on disk since the eval was planned")
+        # Nothing here moves a sandbox's clock, so the agent ran on today's date, not the seed's.
+        store().set(RUN_DATE, run_date(task.seed, datetime.now(UTC), world_clock=False))
         world = World.for_task(task)
         trial = Trial(task, tuple(world_tool(world, spec) for spec in world.specs()))
         try:
@@ -112,14 +119,48 @@ def scenario(harness: Harness) -> Solver:
     return solve
 
 
+def steps(messages: Sequence[ChatMessage], turn: int) -> list[JsonValue]:
+    """The agent's own account of a turn. It explains the world's record of what happened, and never replaces it."""
+    results = {m.tool_call_id: m for m in messages if isinstance(m, ChatMessageTool)}
+    found: list[Step] = []
+    for message in messages:
+        if not isinstance(message, ChatMessageAssistant):
+            continue
+        if message.text:
+            found.append(Step(turn=turn, kind=StepKind.MESSAGE, output=message.text, t_ms=0))
+        for call in message.tool_calls or []:
+            done = results.get(call.id)
+            found.append(
+                Step(
+                    turn=turn,
+                    kind=StepKind.TOOL_CALL,
+                    name=canonical_tool_name(call.function),
+                    args=call.arguments,
+                    output=done.text if done else None,
+                    ok=done.error is None if done else None,
+                    t_ms=0,
+                )
+            )
+    return [s.model_dump(mode="json") for s in found]
+
+
 async def converse(state: TaskState, task: Task, world: World, agent: Agent) -> None:
     session = 1
+    turns: list[JsonObject] = []
 
     async def deliver(index: int, name: str, text: str, new_session: bool) -> None:
         history = [] if index == 1 or new_session else list(state.messages)
         turn = TurnContext(index, name, new_session)
+        given = TurnInput(index=index, text=text, new_session=new_session)
+        turns.append({"input": given.model_dump(mode="json"), "answer": "", "steps": []})
+        store().set(TURNS, turns)  # recorded before the agent runs, so a turn cut short still shows it was asked
         result = await run(agent, AgentState(messages=[*history, ChatMessageUser(content=text)]), turn=turn)
         state.messages, state.output = result.messages, result.output
+        seen = {m.id for m in history}
+        new = [m for m in result.messages if m.id not in seen]
+        said = turn_answer(m.text for m in new if isinstance(m, ChatMessageAssistant))
+        turns[-1] |= {"answer": said or result.output.completion, "steps": steps(new, index)}
+        store().set(TURNS, turns)
 
     for turn in task.turns:
         session += turn.index > 1 and turn.new_session

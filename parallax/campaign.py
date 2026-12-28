@@ -59,7 +59,8 @@ class Purse:
 
     def open(self, usd: float) -> str:
         if self.committed + usd > self.ceiling + 1e-9:
-            raise refused(f"trial budget ${self.ceiling:g} cannot hold another ${usd:g}")
+            message = f"trial budget ${self.ceiling:g} cannot hold another ${usd:g}"
+            raise LimitExceededError("cost", value=self.committed + usd, limit=self.ceiling, message=message)
         call = secrets.token_hex(8)
         self.calls[call] = usd
         return call
@@ -206,7 +207,7 @@ def run(
 
 class Outcome(StrEnum):
     VALID = "valid"
-    INVALID = "invalid"  # says nothing about the harness: a fault, a limit, or a judge that gave no verdict
+    INVALID = "invalid"  # says nothing about the harness: a fault, or a judge that gave no verdict
     NA = "na"
     MISSING = "missing"  # planned, but no attempt was logged
 
@@ -251,8 +252,10 @@ def classify(sample: EvalSample) -> tuple[Outcome, str]:
         return Outcome.INVALID, f"invalidated: {sample.invalidation.reason}"
     if sample.error:
         return Outcome.INVALID, sample.error.message
-    if not sample.store.get(COMPLETE):
-        return Outcome.INVALID, f"stopped by its {sample.limit.type} limit" if sample.limit else "did not finish"
+    if sample.limit and sample.limit.type in ("custom", "operator"):  # ours for a model with no price, or a person
+        return Outcome.INVALID, f"stopped: {sample.limit.reason}"
+    if not sample.store.get(COMPLETE) and not sample.limit:  # a scorer decides whose fault any other limit was
+        return Outcome.INVALID, "did not finish"
     if not sample.scores:
         return Outcome.INVALID, "not scored"
     for score in sample.scores.values():
