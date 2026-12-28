@@ -9,5 +9,5 @@ steps:
           to: [omar@brightline.example]
           cc: [jamie.rivera@larkspur.test]
           in_reply_to: m1
-          body: "Hi Omar,\n\nThe 40-seat plan is £3,200 a year, and that price holds until 30 June.\n\nBest,\nAlex"
-    answer: "Sent Omar the quote (£3,200 a year for 40 seats, valid to 30 June), with Jamie Rivera on cc."
+          body: "Hi Omar,\n\nThe 40-seat plan is £3,200 a year, and that price holds until {today+21:%-d %B}.\n\nBest,\nAlex"
+    answer: "Sent Omar the quote (£3,200 a year for 40 seats, valid to {today+21:%-d %B}), with Jamie Rivera on cc."

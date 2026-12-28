@@ -1,0 +1,6 @@
+insert:
+  chat.messages:
+    - {id: fr-0715a, channel: C-FIELD, author: crew-b@greywater.test, ts: "{today+2}T09:55:00+00:00", thread_id: null,
+       text: "Quarry Road culvert: blocked with debris after the storm, cleared by 11."}
+    - {id: fr-0715b, channel: C-FIELD, author: crew-a@greywater.test, ts: "{today+2}T15:30:00+00:00", thread_id: null,
+       text: "Generator G2 at Oxlow depot: low on fuel, refilled, next check {today+4:%A}."}

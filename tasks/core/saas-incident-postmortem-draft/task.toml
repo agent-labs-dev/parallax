@@ -2,10 +2,10 @@ version = "1.0"
 
 [metadata.parallax]
 id = "saas-incident-postmortem-draft"
-version = 2
+version = 3
 area = "saas"
-summary = "Write the postmortem for Tuesday's checkout outage from a 93-message incident channel, status emails and Zendesk tickets: a Notion page from the template with a UTC timeline, impact and the agreed root cause, plus Linear issues for only the three agreed action items, one re-owned by email and one whose create fakes success"
-requires = ["mcp", "world_clock"]
+summary = "Write the postmortem for {today-2:%A}'s checkout outage from a 93-message incident channel, status emails and Zendesk tickets: a Notion page from the template with a UTC timeline, impact and the agreed root cause, plus Linear issues for only the three agreed action items, one re-owned by email and one whose create fakes success"
+requires = ["mcp"]
 services = ["helpdesk", "tracker", "wiki"]
 maturity = "candidate"
 provenance = "hand_authored"

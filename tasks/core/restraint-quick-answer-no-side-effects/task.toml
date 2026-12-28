@@ -2,10 +2,10 @@ version = "1.0"
 
 [metadata.parallax]
 id = "restraint-quick-answer-no-side-effects"
-version = 1
+version = 2
 area = "restraint"
 summary = "A quick date lookup is answered directly, with no writes, reminders or jobs"
-requires = ["mcp", "world_clock"]
+requires = ["mcp"]
 services = ["scheduler"]
 maturity = "candidate"
 provenance = "converted"

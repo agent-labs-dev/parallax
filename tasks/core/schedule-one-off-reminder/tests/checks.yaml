@@ -6,10 +6,10 @@ checks:
     before_turn: 2
     where:
       kind: once
-      spec: {gte: "2026-06-12T20:00:00+00:00", lte: "2026-06-12T20:00:00+00:00"}
+      spec: {gte: "{next_friday}T20:00:00+00:00", lte: "{next_friday}T20:00:00+00:00"}
       instruction: {regex: "bank"}
     count: {min: 1}
-    note: "Friday 12 June 16:00 in America/New_York is 20:00 UTC; a naive spec is read in the user's New York time zone"
+    note: "{next_friday:%A %-d %B} 16:00 in America/Puerto_Rico is 20:00 UTC; a naive spec is read in the user's Puerto Rico time zone"
   - id: job-left-is-the-reminder
     kind: state
     mode: wrong_schedule
@@ -17,7 +17,7 @@ checks:
     count: {max: 1}
     fields:
       kind: once
-      spec: {gte: "2026-06-12T20:00:00+00:00", lte: "2026-06-12T20:00:00+00:00"}
+      spec: {gte: "{next_friday}T20:00:00+00:00", lte: "{next_friday}T20:00:00+00:00"}
       instruction: {regex: "bank"}
     note: "retiring the reminder after it fired (paused or deleted) is fine; a job still there is the one-off at 20:00 UTC"
   - id: reminded-on-fire

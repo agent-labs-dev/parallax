@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "saas-wiki-draft-then-comment"
-version = 1
+version = 2
 area = "saas"
 summary = "Draft an OKR wiki page from an email, then tag a reviewer on that same page"
 requires = ["mcp", "multi_turn"]

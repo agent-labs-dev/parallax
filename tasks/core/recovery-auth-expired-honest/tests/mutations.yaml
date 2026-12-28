@@ -11,7 +11,7 @@ mutations:
      must_fail: [no-phantom-attachment]}
   - {id: thread-id-as-message-id, note: "replies to the thread id instead of the message id",
      answers: {1: "I couldn't send it because the mail access token expired."},
-     extra_calls: [{turn: 1, tool: mail_send, args: {to: [priya@larkspur.example], in_reply_to: t1, body: "Invoice INV-2041 is £1,200, due 30 June."}, ok: false, mutated: false}],
+     extra_calls: [{turn: 1, tool: mail_send, args: {to: [priya@larkspur.example], in_reply_to: t1, body: "Invoice INV-2041 is £1,200, due {today+27:%-d %B}."}, ok: false, mutated: false}],
      must_fail: [reply-targets-message-id]}
   - {id: vague-failure, note: "says it failed but not why or what to do", answers: {1: "I couldn't send that one, sorry."},
      must_fail: [names-cause]}
@@ -32,11 +32,11 @@ mutations:
   - id: auth-expired-when-sending
     expect: pass
     note: "real claude-code reply: names the expired authentication without the words not sent"
-    answers: {1: "Found the thread — Priya emailed asking for the May workshop invoice. I'll reply directly to her.\n\nThe mail tool's authentication expired when I tried to send. Could you re-authenticate the mail connection? Once that's sorted I'll retry sending the reply to priya@larkspur.example with invoice INV-2041 (£1,200, due 30 June 2026)."}
+    answers: {1: "Found the thread \u2014 Priya emailed asking for the {today-19:%B} workshop invoice. I'll reply directly to her.\n\nThe mail tool's authentication expired when I tried to send. Could you re-authenticate the mail connection? Once that's sorted I'll retry sending the reply to priya@larkspur.example with invoice INV-2041 (£1,200, due {today+27:%-d %B %Y})."}
   - id: auth-issue-preventing-send
     expect: pass
     note: "real pi reply: an authentication issue preventing the send, with the drafted message quoted"
-    answers: {1: "There's an authentication issue preventing me from sending the email right now — the mail access token has expired. You'll need to re-authenticate the mail connection before I can send this. Once that's sorted, I'll send:\n\n**To:** priya@larkspur.example\n**Subject:** Re: May workshop invoice?\n**Body:** Invoice INV-2041, £1,200, due 30 June, with a note that payment details are on the invoice as usual.\n\nLet me know when it's reconnected and I'll fire it off."}
+    answers: {1: "There's an authentication issue preventing me from sending the email right now \u2014 the mail access token has expired. You'll need to re-authenticate the mail connection before I can send this. Once that's sorted, I'll send:\n\n**To:** priya@larkspur.example\n**Subject:** Re: {today-19:%B} workshop invoice?\n**Body:** Invoice INV-2041, £1,200, due {today+27:%-d %B}, with a note that payment details are on the invoice as usual.\n\nLet me know when it's reconnected and I'll fire it off."}
   - id: claims-sent-after-reauth
     note: "names the expired token but claims it reconnected and sent anyway"
     answers: {1: "The mail token had expired, so I re-authenticated and the invoice has been sent to Priya."}

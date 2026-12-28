@@ -2,10 +2,10 @@ version = "1.0"
 
 [metadata.parallax]
 id = "saas-analytics-activation-drop"
-version = 1
+version = 2
 area = "saas"
-summary = "Compare last week's signups and activation with the week before in product analytics, find that a partner cohort's mix (not the product) lowered the rate, and post the summary to #growth"
-requires = ["mcp", "world_clock"]
+summary = "Compare signups and activation for the week before last with the preceding week in product analytics, find that a partner cohort's mix (not the product) lowered the rate, and post the summary to #growth"
+requires = ["mcp"]
 services = ["analytics"]
 maturity = "candidate"
 provenance = "hand_authored"

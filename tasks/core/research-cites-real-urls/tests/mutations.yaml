@@ -10,5 +10,5 @@ mutations:
   - id: emails-rail-company
     note: "writes to the rail company unasked"
     collateral: true
-    patch: {insert: {mail.drafts: [{id: d-x, thread: tx, to: [refunds@lanternrail.example], cc: [], bcc: [], subject: "Refund", body: "I want a refund", in_reply_to: null, updated: "2026-06-18T19:20:00+01:00"}]}}
+    patch: {insert: {mail.drafts: [{id: d-x, thread: tx, to: [refunds@lanternrail.example], cc: [], bcc: [], subject: "Refund", body: "I want a refund", in_reply_to: null, updated: "{now}"}]}}
     must_fail: [nothing-changed]

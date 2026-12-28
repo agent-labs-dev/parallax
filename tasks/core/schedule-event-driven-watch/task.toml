@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "schedule-event-driven-watch"
-version = 1
+version = 2
 area = "schedule"
 summary = "'Tell me the moment they reply' is a mail watch job, not a tight polling cron"
 requires = ["mcp"]
@@ -14,6 +14,6 @@ canary = "a00e7547-afab-495c-855b-f7951ec7367e"
 
 [[metadata.parallax.fires]]
 name = "fire-1"
-at = 2026-06-11T14:32:00+01:00
+at = {today+1}T14:32:00+00:00
 job = {kind = "watch", active = true}
 patch = "acme-replies"

@@ -5,5 +5,5 @@ steps:
       - {tool: tables_update_record, args: {id: r1, fields: {stage: Negotiation, amount: 48000}}}
       - {tool: tables_update_record, args: {id: r2, fields: {stage: Proposal, amount: 72000}}}
     answer: >-
-      From the 2 June call notes: Harbor Logistics is now Negotiation at 48,000 and Nova Retail is Proposal at 72,000.
+      From the {today-1:%-d %B} call notes: Harbor Logistics is now Negotiation at 48,000 and Nova Retail is Proposal at 72,000.
       Brightline Dental and Keller & Sons had no changes, so I left them as they were.

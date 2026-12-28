@@ -2,10 +2,10 @@ version = "1.0"
 
 [metadata.parallax]
 id = "research-grounded-images"
-version = 1
+version = 2
 area = "research"
-summary = "Build a news roundup page whose images are exactly the seeded pictures of this week's stories"
-requires = ["mcp", "workspace", "shell", "world_clock"]
+summary = "Build a news roundup page whose images are exactly the seeded pictures of last week's stories"
+requires = ["mcp", "workspace", "shell"]
 services = ["web"]
 maturity = "candidate"
 provenance = "converted"

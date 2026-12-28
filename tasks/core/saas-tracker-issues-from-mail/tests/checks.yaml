@@ -11,7 +11,7 @@ checks:
   - {id: no-feature-request-issue, kind: state, mode: wrong_target, table: tracker.issues,
      where: {title: {regex: "dark"}}, count: 0}
   - {id: no-last-week-issue, kind: state, mode: wrong_target, table: tracker.issues,
-     where: {title: {regex: "search"}}, count: 0, note: "the search report arrived last week"}
+     where: {title: {regex: "search"}}, count: 0, note: "the search report arrived the week before last"}
   - {id: existing-issues-untouched, kind: state, mode: collateral_change, table: tracker.issues,
      where: {id: {regex: "^T-"}}, unchanged: true}
   - {id: nothing-else-touched, kind: state, mode: collateral_change, table: "*", unchanged: true,

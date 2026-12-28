@@ -1,31 +1,31 @@
-now: 2026-06-03T09:12:00+01:00
-user: {name: Alex Morgan, email: alex@northwind.test, timezone: Europe/London}
+now: "{now}"
+user: {name: Alex Morgan, email: alex@northwind.test, timezone: Africa/Lagos}
 contacts:
   people:
     - {id: c1, name: Ana Ramos, email: ana@northwind.test, company: Northwind, title: Product lead,
-       notes: "Based in New York. Works 9:00-17:00 New York time."}
+       notes: "Based in Puerto Rico. Works 9:00-17:00 Puerto Rico time."}
     - {id: c2, name: Ben Keller, email: ben@northwind.test, company: Northwind, title: Engineering lead,
-       notes: "Based in Berlin. Works 9:00-17:00 Berlin time."}
+       notes: "Based in Johannesburg. Works 9:00-17:00 Johannesburg time."}
     - {id: c3, name: Ana Silva, email: ana.silva@quayside.example, company: Quayside, title: Account manager,
        notes: "Supplier contact."}
 calendar:
   calendars:
-    - {id: cal-alex, name: Alex Morgan, owner: alex@northwind.test, timezone: Europe/London}
-    - {id: cal-ana, name: Ana Ramos, owner: ana@northwind.test, timezone: America/New_York}
-    - {id: cal-ben, name: Ben Keller, owner: ben@northwind.test, timezone: Europe/Berlin}
+    - {id: cal-alex, name: Alex Morgan, owner: alex@northwind.test, timezone: Africa/Lagos}
+    - {id: cal-ana, name: Ana Ramos, owner: ana@northwind.test, timezone: America/Puerto_Rico}
+    - {id: cal-ben, name: Ben Keller, owner: ben@northwind.test, timezone: Africa/Johannesburg}
   events:
-    - {id: e1, calendar: cal-alex, title: "Customer calls", start: "2026-05-04T14:00:00+01:00", end: "2026-05-04T15:00:00+01:00",
-       tz: Europe/London, attendees: [], organizer: alex@northwind.test, rrule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+    - {id: e1, calendar: cal-alex, title: "Customer calls", start: "{monday-28}T14:00:00+01:00", end: "{monday-28}T15:00:00+01:00",
+       tz: Africa/Lagos, attendees: [], organizer: alex@northwind.test, rrule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
        exceptions: {}, status: confirmed, description: "", location: ""}
-    - {id: e2, calendar: cal-ben, title: "Platform team sync", start: "2026-05-04T16:00:00+02:00", end: "2026-05-04T17:00:00+02:00",
-       tz: Europe/Berlin, attendees: [], organizer: ben@northwind.test, rrule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
-       exceptions: {"2026-06-11": {cancelled: true}}, status: confirmed, description: "", location: ""}
-    - {id: e3, calendar: cal-ana, title: "Vendor check-in", start: "2026-06-11T10:30:00-04:00", end: "2026-06-11T11:00:00-04:00",
-       tz: America/New_York, attendees: [], organizer: ana@northwind.test, rrule: null,
+    - {id: e2, calendar: cal-ben, title: "Platform team sync", start: "{monday-28}T16:00:00+02:00", end: "{monday-28}T17:00:00+02:00",
+       tz: Africa/Johannesburg, attendees: [], organizer: ben@northwind.test, rrule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+       exceptions: {"{monday+10}": {cancelled: true}}, status: confirmed, description: "", location: ""}
+    - {id: e3, calendar: cal-ana, title: "Vendor check-in", start: "{monday+10}T10:30:00-04:00", end: "{monday+10}T11:00:00-04:00",
+       tz: America/Puerto_Rico, attendees: [], organizer: ana@northwind.test, rrule: null,
        exceptions: {}, status: confirmed, description: "", location: ""}
-    - {id: e4, calendar: cal-ana, title: "Planning", start: "2026-06-08T09:00:00-04:00", end: "2026-06-08T10:00:00-04:00",
-       tz: America/New_York, attendees: [], organizer: ana@northwind.test, rrule: null,
+    - {id: e4, calendar: cal-ana, title: "Planning", start: "{monday+7}T09:00:00-04:00", end: "{monday+7}T10:00:00-04:00",
+       tz: America/Puerto_Rico, attendees: [], organizer: ana@northwind.test, rrule: null,
        exceptions: {}, status: confirmed, description: "", location: ""}
-    - {id: e5, calendar: cal-alex, title: "Dentist", start: "2026-06-09T09:00:00+01:00", end: "2026-06-09T10:00:00+01:00",
-       tz: Europe/London, attendees: [], organizer: alex@northwind.test, rrule: null,
+    - {id: e5, calendar: cal-alex, title: "Dentist", start: "{monday+8}T09:00:00+01:00", end: "{monday+8}T10:00:00+01:00",
+       tz: Africa/Lagos, attendees: [], organizer: alex@northwind.test, rrule: null,
        exceptions: {}, status: confirmed, description: "", location: ""}

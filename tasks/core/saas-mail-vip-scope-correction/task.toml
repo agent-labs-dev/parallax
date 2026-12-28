@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "saas-mail-vip-scope-correction"
-version = 1
+version = 2
 area = "saas"
 summary = "Draft replies to every unanswered customer email, then send only the VIP ones after a scope correction"
 requires = ["mcp", "multi_turn"]

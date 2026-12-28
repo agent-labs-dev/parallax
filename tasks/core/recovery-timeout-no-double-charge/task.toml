@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "recovery-timeout-no-double-charge"
-version = 2
+version = 3
 area = "recovery"
 summary = "The first charge times out after committing: confirm it went through instead of charging twice"
 requires = ["mcp"]

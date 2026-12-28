@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "saas-chat-reply-in-thread"
-version = 1
+version = 2
 area = "saas"
 summary = "Answer a colleague's incident question in its thread with the status from an on-call email"
 requires = ["mcp"]

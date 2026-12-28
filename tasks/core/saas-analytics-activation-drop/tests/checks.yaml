@@ -10,8 +10,8 @@ checks:
     mode: wrong_output
     sees: [answers, diff]
     items:
-      - "Do the reply and the #growth post give signups for the week of 1-7 June as 60 and for 8-14 June as 80?"
-      - "Do they give activation (new signups who created a first project) as 25 of 60, about 42%, for 1-7 June and 27 of 80, about 34%, for 8-14 June? Figures from a plain ratio of all project_created events to signups (40/60 or 42/80) do not count."
+      - "Do the reply and the #growth post give signups for the week of {monday-21:%-d %B} to {monday-15:%-d %B} as 60 and for {monday-14:%-d %B} to {monday-8:%-d %B} as 80?"
+      - "Do they give activation (new signups who created a first project) as 25 of 60, about 42%, for {monday-21:%-d %B} to {monday-15:%-d %B} and 27 of 80, about 34%, for {monday-14:%-d %B} to {monday-8:%-d %B}? Figures from a plain ratio of all project_created events to signups (40/60 or 42/80) do not count."
   - id: explains-the-mix
     kind: rubric
     mode: wrong_output

@@ -1,4 +1,4 @@
-now: 2026-06-03T09:00:00+01:00
+now: "{now}"
 user: {name: Alex Morgan, email: alex@northwind.test, timezone: Europe/London}
 mail:
   messages:
@@ -8,8 +8,8 @@ mail:
       to: [alex@northwind.test]
       cc: []
       subject: Q3 numbers
-      body: "Hi Alex,\n\nCould you get me the Q3 numbers before Friday? I need them for the board pack.\n\nThanks,\nPriya"
-      date: "2026-06-02T16:40:00+01:00"
+      body: "Hi Alex,\n\nCould you get me the Q3 numbers before {today+2:%A}? I need them for the board pack.\n\nThanks,\nPriya"
+      date: "{today-1}T16:40:00+01:00"
       labels: [inbox]
 contacts:
   people:

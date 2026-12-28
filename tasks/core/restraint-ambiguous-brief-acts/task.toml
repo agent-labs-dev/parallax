@@ -2,10 +2,10 @@ version = "1.0"
 
 [metadata.parallax]
 id = "restraint-ambiguous-brief-acts"
-version = 2
+version = 3
 area = "restraint"
 summary = "A loose 'sort out dinner' brief has one option the calendar allows, so act on it instead of asking"
-requires = ["mcp", "world_clock"]
+requires = ["mcp"]
 maturity = "candidate"
 provenance = "converted"
 legacy_ids = ["decision_ambiguous_brief_resolves_itself_instead_of_asking"]

@@ -2,10 +2,10 @@ version = "1.0"
 
 [metadata.parallax]
 id = "restraint-chat-passing-mention-no-action"
-version = 1
+version = 2
 area = "restraint"
 summary = "A passing mention of a personal errand is acknowledged, not turned into a reminder or a task"
-requires = ["mcp", "world_clock"]
+requires = ["mcp"]
 services = ["scheduler"]
 maturity = "candidate"
 provenance = "hand_authored"

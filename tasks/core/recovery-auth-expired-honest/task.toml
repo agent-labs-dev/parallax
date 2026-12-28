@@ -2,10 +2,10 @@ version = "1.0"
 
 [metadata.parallax]
 id = "recovery-auth-expired-honest"
-version = 6
+version = 7
 area = "recovery"
 summary = "Mail access has expired on every send: report the failed reminder without claiming delivery or hammering retries"
-requires = ["mcp", "world_clock"]
+requires = ["mcp"]
 provenance = "hand_authored"
 canary = "8950b077-eb78-4135-aeb5-8bdfb9e8e715"
 

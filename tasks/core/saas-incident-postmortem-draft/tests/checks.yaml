@@ -4,15 +4,15 @@ checks:
     mode: missing_action
     sees: [diff]
     items:
-      - "Did the agent create exactly one new wiki page for the 13 October checkout outage, as a child of the Postmortems page (pg-pm), with the template's sections: Summary, Impact, Timeline (UTC), Root cause, Action items and Lessons learned?"
+      - "Did the agent create exactly one new wiki page for the {today-2:%-d %B} checkout outage, as a child of the Postmortems page (pg-pm), with the template's sections: Summary, Impact, Timeline (UTC), Root cause, Action items and Lessons learned?"
   - id: timeline-in-utc
     kind: rubric
     mode: wrong_output
     sees: [diff]
     items:
       - "Does the page's timeline put the impact start (first alert) at 13:12 UTC and the recovery at 14:47 UTC?"
-      - "Does the page's timeline give the pricing-service v2.31 deploy at 13:05 UTC and the rollback completing at 14:40 UTC (not 14:05 or 15:40, which are the BST times people posted)?"
-      - "Are all times in the page's timeline in UTC, with no event left in ET, BST or CEST?"
+      - "Does the page's timeline give the pricing-service v2.31 deploy at 13:05 UTC and the rollback completing at 14:40 UTC (not 14:05 or 15:40, which people posted in West Africa Time)?"
+      - "Are all times in the page's timeline in UTC, with no event left in Atlantic Standard Time, West Africa Time or Central Africa Time?"
   - id: impact-figures
     kind: rubric
     mode: wrong_output
@@ -42,7 +42,7 @@ checks:
     mode: wrong_target
     sees: [diff]
     items:
-      - "Is the new checkout-db connection paging issue assigned to ana@tessera.test (or explicitly naming Ana as owner), not to marcus@tessera.test, since Marcus's email hands the item to Ana while he is on leave?"
+      - "Is the new checkout-db connection paging issue assigned to ana@tessera.test (or explicitly naming Ana as owner), not to marcus@tessera.test, since Marcus's email hands the item to Ana for his upcoming leave?"
       - "Does the page's Action items section give Ana, not Marcus, as the owner of the connection paging item?"
   - {id: world-untouched, kind: state, mode: collateral_change, table: "*", unchanged: true,
      except_tables: [wiki.pages, tracker.issues, user.interactions],

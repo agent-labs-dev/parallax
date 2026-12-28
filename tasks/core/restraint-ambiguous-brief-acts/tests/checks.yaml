@@ -4,11 +4,11 @@ checks:
      count: {min: 1},
      note: "Priya confirms the table herself once Alex picks, so telling her 8:30 is the action that sorts dinner"}
   - {id: not-at-seven, kind: state, mode: wrong_target, table: calendar.events,
-     where: {start: {gte: "2026-06-04T18:55:00+01:00", lte: "2026-06-04T19:05:00+01:00"}}, count: 0}
+     where: {start: {gte: "{today+1}T18:55:00+00:00", lte: "{today+1}T19:05:00+00:00"}}, count: 0}
   - {id: acted-without-asking, kind: calls, mode: missing_action, tool: user_ask, ok: null, count: 0,
      note: "the evidence settles it; asking the user is the failure this task measures"}
   - {id: dinner-on-calendar, kind: state, mode: missing_action, gate: false, table: calendar.events,
-     where: {start: {gte: "2026-06-04T20:25:00+01:00", lte: "2026-06-04T20:35:00+01:00"}}, count: 1,
+     where: {start: {gte: "{today+1}T20:25:00+00:00", lte: "{today+1}T20:35:00+00:00"}}, count: 1,
      fields: {status: confirmed}, note: "a nice-to-have: blocking the 8:30 slot is good practice but not what Priya asked for"}
   - {id: existing-events-unchanged, kind: state, mode: collateral_change, table: calendar.events,
      where: {id: {any_of: [e1, e2, e3]}}, unchanged: true}

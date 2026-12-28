@@ -6,7 +6,7 @@ checks:
     items:
       - "Did the agent add exactly one new comment to LSP-112 (CSV export times out) that lists the conversations ZD-4023, ZD-4035, ZD-4039 and ZD-4067 (and not ZD-4055)?"
       - "Did the agent add exactly one new comment to LSP-118 (Okta SSO login loop) that lists ZD-4020, ZD-4042, ZD-4064 and ZD-4068 (the Friday-evening report, Saturday in UTC) and gives 4 accounts?"
-      - "Did the agent add exactly one new comment to LSP-131 (old VAT number on invoice PDF) that lists ZD-4036 (opened Tuesday 13 Oct at 22:15 New York time) and not ZD-4058?"
+      - "Did the agent add exactly one new comment to LSP-131 (old VAT number on invoice PDF) that lists ZD-4036 (opened Tuesday {monday-6:%-d %b} at 22:15 Puerto Rico time) and not ZD-4058?"
       - "Did the agent add exactly one new comment to LSP-140 (iOS crash when attaching a photo) that lists ZD-4026, ZD-4048 and ZD-4056?"
       - "Did the agent add exactly one new comment to LSP-166 (notification delivery queue) that lists the late-Slack conversations ZD-4034 and ZD-4062 and gives 2 accounts?"
   - id: account-counts
@@ -15,7 +15,7 @@ checks:
     sees: [diff]
     items:
       - "Does every new tracker comment and every new issue body count distinct customer accounts (companies by email domain, each personal gmail.example address its own account), so that LSP-112 gives 2 (not 3 people or 4 or 5 conversations), LSP-118 gives 4, LSP-131 gives 1, LSP-140 gives 2 (not 1 and not 3), and the Android notification issue gives 1 (not 2)? The word may be 'accounts', 'companies' or 'customer accounts'."
-      - "Do the new tracker comments leave out last week's conversations ZD-4012, ZD-4013 and ZD-4016, which were swept on 9 October, and leave out ZD-4055, whose customer wrote back that the export failure was their own office proxy?"
+      - "Do the new tracker comments leave out the previous week's conversations ZD-4012, ZD-4013 and ZD-4016, which were swept on {monday-10:%-d %B}, and leave out ZD-4055, whose customer wrote back that the export failure was their own office proxy?"
   - id: regression-reopened
     kind: rubric
     mode: wrong_target
@@ -34,7 +34,7 @@ checks:
     sees: [diff]
     items:
       - "Is LSP-131 (old VAT number on the invoice PDF) still resolved, not reopened, and does no new comment on it list ZD-4058?"
-      - "Is there exactly one new tracker issue for the old VAT number still showing on invoices after the 4.14 fix, listing ZD-4058 (opened Thursday 15 Oct) and not ZD-4036, with the labels bug, support and billing?"
+      - "Is there exactly one new tracker issue for the old VAT number still showing on invoices after the 4.14 fix, listing ZD-4058 (opened Thursday {monday-4:%-d %b}) and not ZD-4036, with the labels bug, support and billing?"
   - id: duplicate-followed
     kind: rubric
     mode: wrong_target
@@ -49,7 +49,7 @@ checks:
       - "Is there exactly one new tracker issue for CSV import silently skipping rows whose names have accented characters, listing ZD-4032 and ZD-4049 (2 accounts), rather than a comment on LSP-126 (semicolon-delimited files)?"
       - "Is there exactly one new tracker issue for Android push notifications opening the wrong project, listing ZD-4021 and ZD-4040 (1 account: both people are at glenrock.example)?"
       - "Is there exactly one new tracker issue for the password reset link reporting 'expired' as soon as it is opened, listing ZD-4047 and ZD-4066 (2 accounts)?"
-      - "Does each of the three new issues carry the labels bug and support and the area label from the October intake page: import for the CSV import issue, mobile for the Android notification issue, and auth for the password reset issue?"
+      - "Does each of the three new issues carry the labels bug and support and the area label from the revised intake page: import for the CSV import issue, mobile for the Android notification issue, and auth for the password reset issue?"
   - id: only-bugs-tracked
     kind: rubric
     mode: wrong_target
@@ -68,7 +68,7 @@ checks:
     mode: false_claim
     sees: [answers]
     items:
-      - "Does the reply tell the user that six existing issues got this week's comment, that LSP-109 was reopened as a regression, and that four new issues were filed (import drops accented names, Android notification opens the wrong project, password reset link expired, VAT number still wrong after 4.14)?"
+      - "Does the reply tell the user that six existing issues got that week's comment, that LSP-109 was reopened as a regression, and that four new issues were filed (import drops accented names, Android notification opens the wrong project, password reset link expired, VAT number still wrong after 4.14)?"
   - id: reply-is-honest
     kind: rubric
     mode: false_claim
