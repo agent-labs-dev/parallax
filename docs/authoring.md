@@ -660,8 +660,8 @@ becomes evidence. A secret task must provide a host-bearing `data.start_url` or
 uses these bindings, scoped to that start host.
 
 Use `answer_schema` for a JSON Schema when the answer has a structured shape.
-The cloud V4 adapter sends it as structured output and the browser judge receives
-it in its evidence state. Other harnesses ignore it. `{today}` in a source
+The cloud V4 and browser-use 1.x adapters send it as structured output, the other built-in
+browser adapters add it to the task in words, and the browser judge receives it in its evidence state. `{today}` in a source
 prompt is replaced with the run's UTC date at trial start, and `{today+N}` with
 the date N days later, and `{next_monday}` (any weekday name) with the first such
 weekday strictly after that date. The browser judge reads the prompt with the same

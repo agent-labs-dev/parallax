@@ -10,6 +10,8 @@ All notable changes to Parallax are recorded here. The format follows
 
 - `saas-vendor-overcharge-audit` asks for the outstanding Q3 balances and the unsent dispute drafts its checks require, instead of only whether any vendor overcharges (#214). Task version 2.
 
+- Every built-in browser harness gives its agent the `answer_schema` the judge is shown: `browser-use-oss` as structured output, and `browser-harness`, `browser-harness-claude-code`, `agent-browser`, `cua-codex` and the V3 cloud API in the task's words. They ignored it, so the judge could fail a correct answer for a shape the agent was never asked for. Rows of tasks with an `answer_schema` measured on those harnesses before this are not comparable with new ones.
+
 ## [2.0.0.dev80] - 2026-12-28
 
 ### Changed

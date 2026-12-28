@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import sys
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -28,6 +29,7 @@ from browser_use_sdk.v4 import (
 )
 from parallax.harnesses.browser import oss_worker
 from parallax.harnesses.browser.harnesses import (
+    BrowserHarness,
     BrowserHarnessBrowserUse1,
     BrowserHarnessCloud,
     BrowserHarnessLuna,
@@ -1053,6 +1055,7 @@ async def test_the_oss_worker_reports_how_its_run_ended(monkeypatch: pytest.Monk
                 status=reported,
                 is_done=lambda: False,
                 final_result=lambda: None,  # browser-use answers only a completed run
+                structured_output=None,
                 error=None,
                 messages=[],
                 usage={},
@@ -1065,6 +1068,91 @@ async def test_the_oss_worker_reports_how_its_run_ended(monkeypatch: pytest.Monk
     monkeypatch.setattr(sys, "stdin", io.StringIO("\n"))
     await oss_worker.run({"goal": "find it", "browser_minutes": 5, "proxy_country": None})
     assert [e["status"] for e in emitted if e["event"] == "result"] == [reported]
+
+
+async def test_the_oss_worker_answers_to_the_schema_the_judge_is_shown(monkeypatch: pytest.MonkeyPatch) -> None:
+    from parallax.harnesses.browser.clock import AttemptClock
+    from parallax.models import Trial
+
+    seen: dict[str, object] = {}
+
+    class Browser:
+        cloud_cdp_url = live_url = id = "fake"
+
+        def __init__(self, **_kwargs: object) -> None: ...
+
+        async def start(self) -> None: ...
+
+        async def stop(self) -> None: ...
+
+    class Agent:
+        def __init__(self, **kwargs: object) -> None:
+            seen.update(kwargs)
+
+        async def run(self, **_kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(
+                status="completed", final_result=lambda: "1.2", structured_output={"version": "1.2"}, error=None,
+                messages=[], usage={}, cost_usd=None,
+            )  # fmt: skip
+
+    schema = {"type": "object", "properties": {"version": {"type": "string"}}}
+    harness = BrowserHarnessOSS()
+    harness._trial = Trial.model_construct(model=None, env={})
+    harness._clock = AttemptClock(bounded=False)
+    harness._answer_schema = schema
+    emitted: list[dict[str, object]] = []
+    monkeypatch.setitem(sys.modules, "browser_use", SimpleNamespace(Agent=Agent, Browser=Browser))
+    monkeypatch.setitem(sys.modules, "pydantic_ai", SimpleNamespace(StructuredDict=lambda s: ("structured", s)))
+    monkeypatch.setattr(oss_worker, "emit", emitted.append)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n"))
+    await oss_worker.run(harness._worker_request(TurnInput(index=1, text="find it", new_session=True)))
+    assert seen["output_model_schema"] == ("structured", schema)
+    assert next(e for e in emitted if e["event"] == "result")["answer"] == {"version": "1.2"}
+
+
+@pytest.mark.parametrize("harness_type", [BrowserHarnessRunner, CuaCodexHarness])
+async def test_an_agent_with_no_schema_input_is_told_the_shape_the_judge_is_shown(
+    monkeypatch, tmp_path, harness_type: type[BrowserHarness]
+) -> None:
+    import contextlib
+
+    from parallax.harnesses.browser import harnesses
+    from parallax.harnesses.browser.clock import AttemptClock
+    from parallax.models import Trial
+
+    sent: list[dict[str, object]] = []
+
+    @contextlib.asynccontextmanager
+    async def paid_browser(http: object, *, screen: object, minutes: int, proxy_country: str | None = "us"):  # noqa: ANN202
+        yield SimpleNamespace(cdp_url="wss://cdp.test", cost=(), browser_id="browser-1", live_url=None)
+
+    class Worker:
+        def __init__(self, *_args: object, **_kwargs: object) -> None: ...
+
+        async def __aenter__(self) -> Worker:
+            return self
+
+        async def __aexit__(self, *_: object) -> None: ...
+
+        async def send(self, message: dict[str, object]) -> None:
+            sent.append(message)
+            raise RuntimeError("sent")
+
+    monkeypatch.setattr(harnesses, "cloud_browser", paid_browser)
+    monkeypatch.setattr(harnesses, "JsonWorker", Worker)
+    schema = {"type": "object", "properties": {"version": {"type": "string"}}}
+    for declared in (None, schema):
+        harness = harness_type()
+        if isinstance(harness, BrowserHarnessRunner):
+            harness._toolchain = Toolchain(agent_bin=tmp_path, bin_dir=tmp_path, skill=tmp_path, version="v")
+        harness._trial = Trial.model_construct(model="m", home=tmp_path, env={})
+        harness._clock = AttemptClock(bounded=False)
+        harness._answer_schema = declared
+        with pytest.raises(RuntimeError, match="sent"):
+            await harness.execute(TurnInput(index=1, text="find it", new_session=True))
+        await harness.stop()
+    assert sent[0]["goal"] == "find it"
+    assert str(sent[1]["goal"]).startswith("find it\n") and json.dumps(schema) in str(sent[1]["goal"])
 
 
 def test_v4_steps_are_the_finished_tool_calls_of_the_event_stream() -> None:
