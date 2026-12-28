@@ -113,3 +113,11 @@ def test_a_task_changed_on_one_side_is_refused(tmp_path):
     run(tmp_path / "logs", "b", tasks=(changed,))
     with pytest.raises(ValueError, match="not planned on the same"):
         compare(side(tmp_path / "logs", "a"), side(tmp_path / "logs", "b"))
+
+
+def test_one_task_gives_a_difference_and_no_interval(tmp_path):
+    run(tmp_path, "a", tasks=(MAIL,))
+    run(tmp_path, "b", {(MAIL, 1): 0}, tasks=(MAIL,))
+    result = compare(side(tmp_path, "a"), side(tmp_path, "b"))
+    assert (result.delta, result.interval) == (0.5, None)
+    assert "+50.0 points (no interval from one task)" in render(result)
