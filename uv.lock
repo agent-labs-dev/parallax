@@ -1737,7 +1737,7 @@ verify = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", specifier = ">=2.25,<3" },
+    { name = "anthropic", specifier = ">=2.0,<3" },
     { name = "browser-use-sdk", marker = "extra == 'browser'", specifier = "==3.12.1" },
     { name = "croniter" },
     { name = "cryptography", marker = "extra == 'browser'", specifier = ">=43" },
