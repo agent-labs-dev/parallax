@@ -147,17 +147,15 @@ def served(which: Side) -> Counter[tuple[str, str]]:
 
 def routing(left: Side, right: Side) -> list[str]:
     """What served each side, and whether that supports calling it one model."""
-    calls = {one.name: served(one) for one in (left, right)}
-    lines = [
-        f"{name} was served by "
-        + (
-            ", ".join(f"{model} ({host}) x{n}" for (model, host), n in found.most_common())
-            or "models the logs do not show"
-        )
-        + "."
-        for name, found in calls.items()
-    ]
-    models = [{model for model, _ in found} for found in calls.values()]
+    lines, models = [], []
+    for one in (left, right):
+        found = served(one)
+        models.append(sorted({model for model, _ in found}))
+        parts = [
+            f"{model} ({', '.join(f'{host} {n}' for (m, host), n in found.most_common() if m == model)})"
+            for model in models[-1]
+        ]
+        lines.append(f"{one.name} was served by {'; '.join(parts) or 'models the logs do not show'}.")
     if left.model == right.model and (models[0] != models[1] or len(models[0]) != 1):
         lines.append(f"Both asked for {left.model}, but the logs do not show that it alone served both sides.")
     return lines

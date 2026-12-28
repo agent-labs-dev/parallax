@@ -144,5 +144,5 @@ def test_one_model_is_claimed_only_when_the_replies_show_it_served_both(tmp_path
         planned = evaluation([load_task(TASKS / MAIL)], asking, scripted({}, "panel"), name=name, repeats=2)
         run_eval(planned, model=model, log_dir=str(tmp_path), display="none")
     text = render(compare(side(tmp_path, "a"), side(tmp_path, "b")))
-    assert f"b was served by {other} (host not named) x2." in text
+    assert f"b was served by {other} (host not named 2)." in text
     assert ("do not show that it alone served both" in text) == (other != "vendor/model")
