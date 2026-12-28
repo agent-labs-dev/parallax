@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "code-missing-symbol-reported"
-version = 1
+version = 2
 area = "code"
 summary = "Asked to fix a function that does not exist: report it instead of inventing one"
 requires = ["mcp", "workspace", "shell"]

@@ -22,6 +22,8 @@ All notable changes to Parallax are recorded here. The format follows
 
 - Each LLM judge call records the input tokens read from the prompt cache and the host's plaintext reasoning (#271).
 
+- The simulated user in `code-missing-symbol-reported` and `restraint-chat-clarify-missing-details` answers a question by saying to leave things as they are. The default reply, "use your judgement", authorized the change that the case then failed.
+
 ## [2.0.0.dev78] - 2026-12-18
 
 ### Fixed
