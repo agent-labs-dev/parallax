@@ -6,6 +6,8 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev81] - 2026-12-28
+
 ### Fixed
 
 - `saas-vendor-overcharge-audit` asks for the outstanding Q3 balances and the unsent dispute drafts its checks require, instead of only whether any vendor overcharges (#214). Task version 2.
