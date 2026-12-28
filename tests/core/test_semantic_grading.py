@@ -1,6 +1,7 @@
 """What the judges are asked about a trial, and what their votes decide. The panel here is canned."""
 
 import hashlib
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -286,3 +287,29 @@ def test_the_run_date_is_the_day_the_trial_ran_in_the_users_timezone() -> None:
     ran = datetime(2026, 12, 10, 23, 30, tzinfo=UTC)
     task = TASK.model_copy(update={"loaded_at": ran, "world": TASK.world.model_copy(update={"user": user})})
     assert run_date(task) == "Friday 2026-12-11"
+
+
+def test_a_changed_rows_values_reach_the_judge_already_compared() -> None:
+    """16:00 UTC passed for 16:00 in Puerto Rico, because the judge read the time off the call that made the job."""
+    check = StateCheck(
+        id="job-is-the-reminder",
+        kind="state",
+        mode="wrong_schedule",
+        table="scheduler.jobs",
+        fields={
+            "spec": Match(gte="2026-06-12T20:00:00+00:00", lte="2026-06-12T20:00:00+00:00"),
+            "text": Match(regex="bank"),
+        },
+    )
+    jobs = {
+        "right": "2026-06-12T16:00:00-04:00",
+        "wrong": "2026-06-12T16:00:00+00:00",
+        "seeded": "2026-06-01T09:00:00+00:00",
+    }
+    rows = {name: {"spec": spec, "text": "bank"} for name, spec in jobs.items()}
+    world = EV.world.model_copy(
+        update={"seed_state": {"scheduler.jobs": {"seeded": rows["seeded"]}}, "final": {"scheduler.jobs": rows}}
+    )
+    asked = question(check, EV.model_copy(update={"world": world}))
+    found = json.loads(asked[asked.index("{") :])["observed_state"]["compared"]
+    assert [(c["row"], c["field"], c["meets"]) for c in found] == [("right", "spec", True), ("wrong", "spec", False)]

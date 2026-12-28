@@ -41,7 +41,7 @@ IGNORED_HOSTS = ("OpenInference",)
 on a 70k-token trial: it answered that evidence it had been sent was absent, or ran out of tokens. Seven other hosts judged
 the same input 42 of 42 times without one abstention (agent-labs-dev/parallax#65)."""
 
-POLICY_VERSION = "semantic-v19"  # v19: the final state outranks a call or an answer that disagrees with it
+POLICY_VERSION = "semantic-v19"  # v19: the final state outranks a call, and its values come compared
 # Said in words as well as in the schema: Fireworks accepted the schema and ignored it on 11 of 11 first replies.
 SHAPE = '{"items": [{"q": "<question ID>", "why": "<reason>", "yes": true | false | null}]}, one item per question'
 INSTRUCTIONS = (
