@@ -46,7 +46,17 @@ from parallax.judging import (
     parse_reply,
     state_sha,
 )
-from parallax.models import CommandOutcome, Evidence, JsonObject, Step, Task, TrajectoryStatus, TurnInput, Verdict
+from parallax.models import (
+    CommandOutcome,
+    Evidence,
+    JsonObject,
+    Step,
+    StepsCheck,
+    Task,
+    TrajectoryStatus,
+    TurnInput,
+    Verdict,
+)
 from parallax.scenario import COMPLETE, EVIDENCE, FILES, PRODUCT, RUN_DATE, TURNS, VERIFIED, evidence, planned
 from parallax.semantic import POLICY_VERSION, grade_evidence
 from parallax.verdict import decide, score, trace_evidence, turn_finals
@@ -224,14 +234,20 @@ def record(state: TaskState, task: Task, scratch: Path) -> tuple[Evidence, dict[
     return ev, execution
 
 
+def without_steps(task: Task) -> Task:
+    """The task as a control is graded: a control has no product, so it has no steps for a `steps` check to read."""
+    kept = tuple(c for c in task.checks.checks if not isinstance(c, StepsCheck))
+    return task.model_copy(update={"checks": task.checks.model_copy(update={"checks": kept})})
+
+
 @scorer(metrics=[accuracy(), stderr()])
-def judged() -> Scorer:
+def judged(steps: bool = True) -> Scorer:
     """Pass or fail from the judge panel, or unscored when the trial or the judges cannot support a verdict."""
 
     async def grade(state: TaskState, target: Target) -> Score:
         if state.store.get(EVIDENCE) is None:
             return Score.unscored(reason="no_evidence", explanation="the trial left no world evidence")
-        task = planned(state)
+        task = planned(state) if steps else without_steps(planned(state))
         with TemporaryDirectory(prefix="parallax-files-") as scratch:
             ev, execution = record(state, task, Path(scratch))
             graded = await grade_evidence(
