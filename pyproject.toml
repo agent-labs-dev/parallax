@@ -26,6 +26,8 @@ dependencies = [
     # Langfuse holds every result; 5.1 for caller-supplied experiment ids.
     "langfuse>=5.2.0,<6",
     "opentelemetry-sdk",
+    # Runs tasks: samples, sandboxes, limits, scoring and logs (`parallax.scenario`).
+    "inspect-ai>=0.3.298,<0.4",
 ]
 
 [project.optional-dependencies]
