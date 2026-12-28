@@ -16,7 +16,7 @@ exits 3 when it does not:
   `PARALLAX_LANGFUSE_PROJECT`. Parallax refuses rather than write eval data into
   another project, such as a production tracing project.
 
-`--dry-run` lists the selected tasks without contacting Langfuse.
+`--dry-run` lists the planned trials without contacting Langfuse.
 
 ## The upload failed
 

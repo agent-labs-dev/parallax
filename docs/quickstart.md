@@ -68,12 +68,11 @@ parallax run lite --harness hermes --model openai/gpt-6-sol
 ```
 
 `--harness` and `--model` take comma-separated lists; every harness runs with
-every model, `--repeats` times (default 3). `--dry-run` lists the selected tasks
-and runs nothing. A turn waits for the harness to finish, however long it takes;
-`--turn-timeout SECONDS` kills a turn still running after that and records the
-trial as a timeout, so a hung harness cannot hold up a paid run. Parallax never
-caps spend itself, so size a paid run by its trial count. A run goes through
-these steps:
+each requested model, `--repeats` times (default 3). Model-free controls run
+once per repeat. `--dry-run` lists the planned
+trials, marking any that are not applicable, and runs nothing. Use
+`--turn-timeout SECONDS` to limit each turn. Set `--budget` and `--reserve`
+together to limit campaign spending. A run proceeds as follows.
 
 1. It confirms Langfuse accepts writes for the configured project, before
    anything is spent.

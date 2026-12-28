@@ -43,7 +43,6 @@ from parallax.box import (
     DockerBox,
     Sidecar,
     box_kind,
-    desktop_box,
     open_box,
     seed_dir,
     snapshot,
@@ -89,7 +88,6 @@ from parallax.models import (
     FileCheck,
     Fire,
     HarnessInfo,
-    HarnessKind,
     Isolation,
     JsonObject,
     JudgeStop,
@@ -117,6 +115,15 @@ from parallax.models import (
     WorldEvidence,
     WorldPatch,
     fingerprint,
+)
+from parallax.planning import (
+    DeclaredArm,
+    harness_isolation,
+    matrix,
+    not_applicable,
+    only_pairs,
+    selected_tasks,
+    trial_capabilities,
 )
 from parallax.protocols import Harness, TrialCosts, TrialDetails, TrialSecrets, TrialTiming, TrialTraceLinks
 from parallax.semantic import Graded, grade_checks, policy_identity, record_grade
@@ -231,6 +238,17 @@ class RunOptions(Model):
     # The id `compare`, `show` and `report` select the tracked run by (its `run_id` metadata), chosen by whoever
     # submits the run; None keeps a resumed run's id, else records the run's container label uuid.
     run_id: str | None = None
+
+    def validate_budget(self) -> None:
+        if (self.budget_usd is None) != (self.reserve_usd is None):
+            raise ValueError(
+                "a campaign budget needs both its limit (--budget) and each trial's reservation (--reserve)"
+            )
+        if self.budget_journal is not None and self.budget_usd is None and not self.budget_journal.is_file():
+            # A named journal is a budget to reopen; without limits to create it, a missing one must not mean no budget.
+            raise ValueError(
+                f"no campaign budget journal at {self.budget_journal}; pass --budget and --reserve to start one"
+            )
 
 
 @runtime_checkable
@@ -665,9 +683,7 @@ async def services(
 
 
 @dataclass(frozen=True)
-class HarnessPlan:
-    name: str
-    info: HarnessInfo
+class HarnessPlan(DeclaredArm):
     version: str | None  # None: the version probe failed, see `unavailable`
     config_hash: str
     unavailable: str | None = None
@@ -771,36 +787,6 @@ def summed_split(turns: Sequence[LatencySplit | None]) -> LatencySplit | None:
     )
 
 
-def harness_isolation(info: HarnessInfo, run_isolation: Isolation) -> Isolation:
-    """Controls always run on the host and remote-only harnesses remotely; the rest follow the run."""
-    match info.isolation:
-        case Isolation.HOST | Isolation.REMOTE:
-            return info.isolation
-        case Isolation.DOCKER:
-            return run_isolation
-        case _:
-            assert_never(info.isolation)
-
-
-def trial_capabilities(info: HarnessInfo, run_isolation: Isolation) -> frozenset[Capability]:
-    """What a trial can rely on: the harness's capabilities, plus the world's clock where it holds.
-    A docker box runs the harness under px-clock, and a control (always on the host) reads no clock.
-    An agent run with `--isolation host` reads the machine's real date, and a remote product keeps
-    its own clock, so neither has it unless the harness declares `world_clock`."""
-    caps = info.capabilities
-    # A control writes the desktop app's evidence itself; an agent needs the box's desktop session to reach it.
-    if info.kind is not HarnessKind.CONTROL and not desktop_box(info, harness_isolation(info, run_isolation)):
-        caps -= {Capability.DESKTOP}
-    match harness_isolation(info, run_isolation):
-        case Isolation.DOCKER:
-            caps |= {Capability.WORLD_CLOCK}
-        case Isolation.HOST if info.isolation is Isolation.HOST:
-            caps |= {Capability.WORLD_CLOCK}
-        case _:
-            pass
-    return caps
-
-
 def trial_web_isolation(info: HarnessInfo, isolation: Isolation) -> WebIsolation:
     """A remote harness has no egress the runner controls, but one whose adapter switches its native
     web off (`web_disabled_by`) is as isolated as a host harness doing the same by flag or config."""
@@ -808,11 +794,6 @@ def trial_web_isolation(info: HarnessInfo, isolation: Isolation) -> WebIsolation
     if web is WebIsolation.NONE and info.web_disabled_by != "none":
         return WebIsolation.FLAGS
     return web
-
-
-# Only a docker box confines the agent itself. A host agent has the machine's network, and a remote product's agent
-# runs in its own cloud with its server-side web tools, so confining its device box would not make the trial no-network.
-NO_NETWORK_NA = "network = no-network needs the agent in a docker box (docker isolation)"
 
 
 def box_egress(task: Task, box_isolation: Isolation) -> bool:
@@ -888,17 +869,8 @@ class Session:
 
     async def trial(self, plan: TrialPlan) -> TrialRun:
         task, hp = plan.task, plan.harness
-        missing = task.meta.requires - trial_capabilities(hp.info, self.svc.isolation)
-        if missing:
-            na = f"requires {', '.join(sorted(c.value for c in missing))}"
+        if (na := not_applicable(task, hp.info, self.svc.isolation)) is not None:
             return TrialRun(self.unrun(plan, na=na), None)
-        # A control replays evidence on the host and runs no agent, so there is no agent to confine.
-        if (
-            task.network == "no-network"
-            and hp.info.kind is not HarnessKind.CONTROL
-            and harness_isolation(hp.info, self.svc.isolation) is not Isolation.DOCKER
-        ):
-            return TrialRun(self.unrun(plan, na=NO_NETWORK_NA), None)
         missing_secrets = missing_task_secret_env(task)
         if missing_secrets:
             alias, env_name = missing_secrets[0]
@@ -1999,51 +1971,19 @@ async def plan_harness(name: str, tasks: Sequence[Task], run_isolation: Isolatio
     return HarnessPlan(name=name, info=info, version=version, config_hash=cfg, unavailable_boxes=failed)
 
 
-def models_for(info: HarnessInfo, models: Sequence[str | None]) -> tuple[str | None, ...]:
-    match info.kind:
-        case HarnessKind.CONTROL:
-            # A model-driven control (a plugin's baseline agent) still needs a model to drive it.
-            if not info.pins_model:
-                return (None,)
-        case HarnessKind.OPEN | HarnessKind.PRODUCT:
-            pass
-        case _:
-            assert_never(info.kind)
-    chosen = tuple(m for m in models if m is not None)
-    if chosen:
-        return chosen
-    if info.pins_model:
-        raise ValueError(f"harness {info.name} pins a model: pass --model")
-    return (None,)
-
-
 def plan_trials(
     tasks: Sequence[Task], harnesses: Sequence[HarnessPlan], models: Sequence[str | None], opts: RunOptions
 ) -> list[TrialPlan]:
     plans: list[TrialPlan] = []
     policy = policy_identity(tasks)
-    for hp in harnesses:
-        for model in models_for(hp.info, models):
-            for task in tasks:
-                for repeat in range(opts.repeats):
-                    key = fingerprint(
-                        task.hash, hp.name, hp.version or "unavailable", hp.config_hash, model, repeat, opts.judge,
-                        f"{__version__}:{policy}", isolation=opts.isolation, capabilities=hp.info.capabilities,
-                    )  # fmt: skip
-                    plans.append(TrialPlan(task=task, harness=hp, model=model, repeat=repeat, key=key))
+    for slot in matrix(tasks, harnesses, models, opts.repeats):
+        task, hp = slot.task, slot.harness
+        key = fingerprint(
+            task.hash, hp.name, hp.version or "unavailable", hp.config_hash, slot.model, slot.repeat, opts.judge,
+            f"{__version__}:{policy}", isolation=opts.isolation, capabilities=hp.info.capabilities,
+        )  # fmt: skip
+        plans.append(TrialPlan(task=task, harness=hp, model=slot.model, repeat=slot.repeat, key=key))
     return plans
-
-
-def only_pairs(plans: Sequence[TrialPlan], pairs: Sequence[tuple[str, str]]) -> list[TrialPlan]:
-    """The plans of the named (task id, model) pairs, in planned order; every plan when no pair is named. A pair
-    that matches no plan is an error, so a typo never shrinks a run in silence."""
-    if not pairs:
-        return list(plans)
-    wanted = set(pairs)
-    missing = wanted - {(p.task.id, p.model) for p in plans}
-    if missing:
-        raise ValueError(f"--pair matches no planned trial: {', '.join(f'{t}={m}' for t, m in sorted(missing))}")
-    return [p for p in plans if (p.task.id, p.model) in wanted]
 
 
 def transient_invalid(result: TrialResult) -> bool:
@@ -2139,20 +2079,14 @@ def manifest_for(
 async def run_async(
     tasks: Sequence[Task], harnesses: Sequence[str], models: Sequence[str | None], opts: RunOptions
 ) -> Path:
-    chosen = [t for t in tasks if opts.include_xfail or t.meta.xfail is None]
+    chosen = selected_tasks(tasks, include_xfail=opts.include_xfail)
     extensions.check_lanes(chosen, harnesses, opts.concurrency)
-    if not chosen:
-        raise ValueError("no tasks to run (xfail tasks need --include-xfail)")
-    if (opts.budget_usd is None) != (opts.reserve_usd is None):
-        raise ValueError("a campaign budget needs both its limit (--budget) and each trial's reservation (--reserve)")
-    if opts.budget_journal is not None and opts.budget_usd is None and not opts.budget_journal.is_file():
-        # A named journal is a budget to reopen; without limits to create it, a missing one must not mean no budget.
-        raise ValueError(
-            f"no campaign budget journal at {opts.budget_journal}; pass --budget and --reserve to start one"
-        )
+    opts.validate_budget()
     panel, judge_config = judge_setup(opts.judge)
     opts = opts.model_copy(update={"judge": panel.models if panel else ()})
     infos = [load_harness(h).info for h in harnesses]
+    arms = [DeclaredArm(name, info) for name, info in zip(harnesses, infos, strict=True)]
+    only_pairs(matrix(chosen, arms, models, opts.repeats), opts.pairs)  # a bad matrix fails before anything boots
     need_meter = any(i.cost_source is CostSource.METERED for i in infos)
     # A fresh uuid per run (never the output basename, which two runs can share): it names the run's sidecar and
     # network, labels every task container this run starts, is manifest.json's run_id unless the caller chose one or a

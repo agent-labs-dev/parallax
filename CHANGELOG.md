@@ -6,6 +6,10 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `parallax run --dry-run` lists the trials the run would plan, one per task, harness, model and repeat, with the reason beside each one that is not applicable. It applies `--pair`, leaves out xfail tasks unless `--include-xfail` is set, gives a model-free control one trial whatever `--model` names, and fails on an unknown harness or pair. The same static matrix is available from `parallax.planning`, and a run checks it before booting anything.
+
 ## [2.0.0.dev80] - 2026-12-28
 
 ### Changed

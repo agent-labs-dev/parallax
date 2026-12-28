@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from parallax import __version__
 from parallax.box import BoxError
-from parallax.harnesses.base import HarnessError
+from parallax.harnesses.base import HarnessError, load_harness
 from parallax.judge import JudgeConfigError
 from parallax.models import Isolation, Task, TrialResult, Verdict
 from parallax.task import SelectError, TaskError, discover, lint, lint_suites, rebind_persona, resolve, suite_roots
@@ -92,6 +92,31 @@ def summary(results: Sequence[TrialResult]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def preview_run(
+    tasks: Sequence[Task],
+    harnesses: Sequence[str],
+    models: Sequence[str | None],
+    pinned: Sequence[tuple[str, str]],
+    a: argparse.Namespace,
+    out: Path,
+) -> None:
+    """`--dry-run`: the run's static trial matrix, each trial that cannot be attempted with its reason."""
+    from parallax.extensions import check_lanes
+    from parallax.planning import DeclaredArm, matrix, not_applicable, only_pairs, selected_tasks
+
+    chosen = selected_tasks(tasks, include_xfail=a.include_xfail)
+    check_lanes(chosen, harnesses, a.concurrency)
+    arms = [DeclaredArm(name, load_harness(name).info) for name in harnesses]
+    slots = only_pairs(matrix(chosen, arms, models, a.repeats), pinned)
+    skipped = 0
+    for slot in slots:
+        na = not_applicable(slot.task, slot.harness.info, a.isolation)
+        skipped += na is not None
+        line = f"{slot.task.id} {slot.harness.name} {slot.model or '-'} #{slot.repeat}"
+        print(line if na is None else f"{line} NA: {na}")
+    print(f"{len(slots)} trials ({skipped} NA) -> {out}")
+
+
 def cmd_run(a: argparse.Namespace) -> int:
     from parallax.models import RunManifest
     from parallax.provenance import check_caller_keys
@@ -123,12 +148,6 @@ def cmd_run(a: argparse.Namespace) -> int:
         check_caller_keys(extra)
     except ValueError as exc:
         raise UsageError(f"--provenance: {exc}") from exc
-    if a.dry_run:
-        print("\n".join(t.id for t in tasks))
-        print(f"{len(tasks)} tasks x {len(harnesses)} harnesses x {len(models)} models x {a.repeats} repeats -> {out}")
-        return OK
-    # Refuse before spending anything: a run Langfuse cannot take has nowhere to go.
-    connect(write=True)
     opts = RunOptions(
         out=out, repeats=a.repeats, isolation=a.isolation, concurrency=a.concurrency,
         world_public_url=a.world_public_url, world_port=a.world_port, judge=csv(a.judge) if a.judge else (),
@@ -137,6 +156,12 @@ def cmd_run(a: argparse.Namespace) -> int:
         budget_usd=a.budget, reserve_usd=a.reserve, budget_journal=a.budget_journal, videos=a.videos,
         run_id=a.run_id,
     )  # fmt: skip
+    if a.dry_run:
+        opts.validate_budget()
+        preview_run(tasks, harnesses, models, pinned, a, out)
+        return OK
+    # Refuse before spending anything: a run Langfuse cannot take has nowhere to go.
+    connect(write=True)
     try:
         run_dir = run(tasks, harnesses, models, opts)
     except KeyboardInterrupt:
@@ -490,7 +515,7 @@ def run_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None
     )  # fmt: skip
     p.add_argument("--note", default="", help="experiment description, e.g. what changed")
     p.add_argument("--meta", action="append", default=[], metavar="KEY=VALUE", help="extra experiment metadata")
-    p.add_argument("--dry-run", action="store_true", help="list the tasks; run nothing")
+    p.add_argument("--dry-run", action="store_true", help="list the planned trials; run nothing")
     p.set_defaults(func=cmd_run)
 
 
