@@ -130,7 +130,6 @@ class Area(StrEnum):
     # declares it: whether it speaks or stays silent per line, and what it says, looks up and hands off.
     VOICE = "voice"
     # Work in a web browser on live sites, graded from the evidence the browser harness reports.
-    BROWSER = "browser"
     CONFORMANCE = "conformance"
 
 
@@ -246,8 +245,7 @@ DesktopLaunch = Literal["box", "harness"]
 
 class Desktop(Model):
     apps: tuple[DesktopApp, ...] = Field(min_length=1)
-    # x11: Xvfb, openbox and cua-driver. hyprland: deskpilot's standalone headless Hyprland session (a Wayland
-    # desktop on the host's vkms display), for harnesses that drive the desktop through deskpilot.
+    # The windowing system the apps need: x11, or hyprland for a Wayland desktop.
     session: DesktopSession = Field(default="x11", exclude_if=lambda v: v == "x11")
     # box: every app is open, its window up, before the trial. harness: the apps are the commands
     # the harness may start itself.
@@ -371,7 +369,7 @@ class CallError(StrEnum):
 
 
 class WorldCall(Model):
-    """One line of world_log.jsonl."""
+    """One call the agent made to the world."""
 
     seq: int
     turn: int
@@ -417,7 +415,7 @@ State = dict[str, dict[str, JsonObject]]  # "svc.table" -> id -> row
 
 
 class WorldEvidence(Model):
-    """GET /_control/{token}/evidence"""
+    """What the world itself recorded: its state before and after, and every call."""
 
     seed_now: AwareDatetime  # the seed clock: year-less dates and "Tuesday 14:00" in checks resolve against it
     seed_state: State
@@ -490,7 +488,7 @@ class CallsCheck(CheckBase):
 
 class StepsCheck(CheckBase):
     """A tool the agent runs itself (a product's builtin) is a harness `Step`, never a world call: this reads
-    `TurnOutput.steps` where `calls` reads the world call log."""
+    the steps a harness reports where `calls` reads the world call log."""
 
     kind: Literal["steps"]
     tool: str  # the tool name the harness reports; fnmatch glob allowed
@@ -634,8 +632,8 @@ class Evidence(Model):
     seed_files: Path | None  # environment/files
     verify: dict[str, CommandOutcome]  # check id -> outcome (`workspace.verify`)
     persona_tz: str
-    # The product's approval cards and the scripted answers; absent from dumps when there were none.
-    approvals: tuple[ApprovalAnswer, ...] = Field(default=(), exclude_if=lambda v: not v)
+    # The product's approval cards and the scripted answers. Empty: it raised none. None: it does not report them.
+    approvals: tuple[ApprovalAnswer, ...] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 # ---------------------------------------------------------------------------
@@ -655,8 +653,6 @@ class TurnInput(Model):
 class StepKind(StrEnum):
     MESSAGE = "message"
     TOOL_CALL = "tool_call"
-    TOOL_RESULT = "tool_result"
-    APPROVAL = "approval"
 
 
 class Step(Model):

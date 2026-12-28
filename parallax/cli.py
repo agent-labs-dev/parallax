@@ -109,8 +109,10 @@ def cmd_run(a: argparse.Namespace) -> int:
 
 
 def cmd_show(a: argparse.Namespace) -> int:
-    from parallax.paired import summary
+    from parallax.paired import harnesses, summary
 
+    if not harnesses(a.run):
+        raise UsageError(f"{a.run}: no saved run there")
     print(summary(a.run))
     return OK
 

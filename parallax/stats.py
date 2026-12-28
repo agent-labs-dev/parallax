@@ -1,4 +1,4 @@
-"""Statistics for comparing runs: pass^k, task-clustered bootstrap, paired deltas.
+"""Statistics for comparing runs: task-clustered bootstrap, paired deltas.
 
 Stdlib only. Every resampling routine takes an explicit seed so a comparison is reproducible.
 """

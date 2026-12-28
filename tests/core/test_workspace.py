@@ -19,11 +19,13 @@ from inspect_ai.agent import agent
 from inspect_ai.log import read_eval_log
 from inspect_ai.model import ModelOutput, get_model
 from inspect_ai.util import LimitExceededError, sandbox
+from parallax.agents import controls
 from parallax.campaign import Outcome, classify
+from parallax.models import CommandCheck
 from parallax.scenario import evaluation
 from parallax.scoring import judged
 from parallax.task import load_task
-from parallax.workspace import restore
+from parallax.workspace import restore, run_check
 
 FIXTURES = Path(__file__).parent / "fixtures"
 # What agent-written test code could try: break its own copy, the saved files and the next check's tools, and linger.
@@ -130,3 +132,40 @@ def test_a_link_out_of_the_workspace_is_dropped_and_the_rest_kept(tmp_path):
         tar.addfile(kept, io.BytesIO(b"ok"))
     out = restore(base64.b64encode(raw.getvalue()).decode(), tmp_path / "out")
     assert [p.name for p in out.iterdir()] == ["kept.txt"]
+
+
+async def test_a_sandbox_that_stops_answering_is_missing_evidence_not_a_failed_check():
+    class Silent:
+        async def exec(self, *args, **kwargs):
+            raise TimeoutError("no response")
+
+    found = await run_check(Silent(), CommandCheck.model_validate(CHECKS[1]))  # ty: ignore[invalid-argument-type]
+    assert found.error and "no response" in found.error
+
+
+def test_an_attachment_arrives_with_its_own_turn_and_is_named_in_it(docker, tmp_path):
+    seen = []
+
+    @asynccontextmanager
+    async def looks(trial):
+        @agent
+        def control():
+            async def execute(state, turn):
+                found = await sandbox().exec(["sh", "-c", "cat attachments/* 2>/dev/null"], cwd="/workspace")
+                seen.append((turn.attachments, "Attached: " in state.messages[-1].text, bool(found.stdout)))
+                state.output = ModelOutput.from_content("scripted", "Done.")
+                return state
+
+            return execute
+
+        yield control()
+
+    task = load_task(Path(__file__).parents[2] / "tasks" / "core" / "files-repeat-is-idempotent")
+    run_eval(
+        evaluation([task], looks, judged(), sandbox=("docker", str(controls.COMPOSE))),
+        model="mockllm/agent",
+        model_roles={"grader": judge()[0]},
+        log_dir=str(tmp_path),
+        display="none",
+    )
+    assert seen == [((), False, False), (("attachments/sales-2026-06.csv",), True, True)]

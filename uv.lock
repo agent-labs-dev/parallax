@@ -1530,6 +1530,7 @@ name = "parallax-evals"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
+    { name = "anyio" },
     { name = "croniter" },
     { name = "httpx" },
     { name = "httpx2" },
@@ -1551,13 +1552,11 @@ dev = [
     { name = "ruff" },
     { name = "ty" },
 ]
-verify = [
-    { name = "pytest" },
-]
 
 [package.metadata]
 requires-dist = [
     { name = "anthropic", specifier = ">=2.0,<3" },
+    { name = "anyio", specifier = ">=4" },
     { name = "croniter" },
     { name = "httpx" },
     { name = "httpx2" },
@@ -1579,7 +1578,6 @@ dev = [
     { name = "ruff" },
     { name = "ty", specifier = "==0.0.109" },
 ]
-verify = [{ name = "pytest" }]
 
 [[package]]
 name = "pathlib-abc"

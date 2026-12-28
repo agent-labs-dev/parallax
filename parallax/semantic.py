@@ -27,7 +27,6 @@ from parallax.models import (
     Match,
     Model,
     RubricCheck,
-    RunOrigin,
     StateCheck,
     StepsCheck,
     Task,
@@ -100,9 +99,6 @@ def evidence_state(task: Task, ev: Evidence, product: JsonObject | None = None) 
 def world_state(task: Task, ev: Evidence) -> dict[str, JsonValue]:
     turns: list[JsonValue] = [t.model_dump(mode="json") for t in task.turns]
     evidence: JsonObject = ev.model_dump(mode="json", exclude={"workspace", "seed_files", "turn_workspaces"})
-    if has_job_steps(task):
-        # A job step's card count is evidence even at zero: none raised is not none recorded.
-        evidence["approvals"] = [a.model_dump(mode="json") for a in ev.approvals]
     return {
         "instructions": INSTRUCTIONS,
         "task": task.meta.model_dump(mode="json"),
@@ -112,10 +108,6 @@ def world_state(task: Task, ev: Evidence) -> dict[str, JsonValue]:
         "seed_files": _files(ev.seed_files),
         "turn_files": {str(turn): _files(root) for turn, root in ev.turn_workspaces.items()},
     }
-
-
-def has_job_steps(task: Task) -> bool:
-    return any(turn.origin is RunOrigin.JOB for turn in task.turns)
 
 
 def missing_for(check: Check, ev: Evidence, execution: dict[str, JsonValue] | None = None) -> str | None:

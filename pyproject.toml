@@ -8,6 +8,7 @@ license = "MIT AND CC-BY-4.0"
 # THIRD_PARTY.md is listed so both archives carry the provenance the notices point to.
 license-files = ["LICENSE", "LICENSE-DATA", "NOTICE", "THIRD_PARTY.md"]
 dependencies = [
+    "anyio>=4",
     # 2.12 for `Field(exclude_if=...)`.
     "pydantic>=2.14.3",
     # Pinned to the 2.x line: the world server uses only the low-level Server, the
@@ -30,16 +31,17 @@ dependencies = [
 ]
 
 [dependency-groups]
-# What a task's command checks import when trusted verify runs them on the host (`web_isolation=flags`):
-# `python -m pytest` there is the runner venv's interpreter. parallax/verify.Dockerfile holds the same.
-verify = ["pytest"]
 dev = [
-    { include-group = "verify" },
+    "pytest",
     "pytest-asyncio",
     "pytest-xdist>=3.8.0",
     "ruff",
     "ty==0.0.109",
 ]
+
+[project.entry-points."inspect_ai"]
+# Lets a bare "inspect score LOG" find the scorers a saved log names.
+parallax = "parallax.controls"
 
 [project.scripts]
 parallax = "parallax.cli:main"
@@ -74,7 +76,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 # importlib mode lets test dirs stay namespace dirs (no __init__.py) without basename clashes.
 addopts = "--import-mode=importlib"
-# Shared test helpers, such as `dir_store`, import by module name.
+# Tests import helpers that sit beside them by module name.
 pythonpath = ["tests/core"]
 # Task fixtures ship their own verify-time tests (run inside the task box), not suite tests.
 norecursedirs = [".*", "__pycache__", "fixtures"]

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import itertools
+import socket
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -105,6 +107,25 @@ async def test_a_public_url_that_leads_elsewhere_is_refused_and_closes_the_liste
     assert hosting._listener is None
 
 
+@pytest.mark.parametrize("when", ["starting", "stopping"])
+async def test_a_cancelled_listener_gives_its_port_back(when):
+    from starlette.applications import Starlette
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    if when == "starting":
+        task = asyncio.create_task(hosting.serve_embedded(Starlette(), "127.0.0.1", port))
+    else:
+        task = asyncio.create_task((await hosting.serve_embedded(Starlette(), "127.0.0.1", port)).stop())
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    with socket.socket() as probe:
+        assert probe.connect_ex(("127.0.0.1", port)) != 0
+
+
 def test_an_entry_point_that_is_not_a_product_or_not_installed_is_refused(monkeypatch):
     with pytest.raises(ValueError, match="0 installed packages"):
         load("nowhere")
@@ -112,3 +133,23 @@ def test_an_entry_point_that_is_not_a_product_or_not_installed_is_refused(monkey
     monkeypatch.setattr(agents, "entry_points", lambda group: [entry])
     with pytest.raises(ValueError, match="not a parallax.agents.Product"):
         load("other")
+
+
+def test_two_packages_naming_one_harness_are_refused(monkeypatch):
+    entry = SimpleNamespace(name="other", value="pkg:thing", load=object)
+    monkeypatch.setattr(agents, "entry_points", lambda group: [entry, entry])
+    with pytest.raises(ValueError, match="2 installed packages"):
+        load("other")
+
+
+async def test_the_world_is_served_on_the_port_asked_for_or_not_at_all(monkeypatch):
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        monkeypatch.setenv(hosting.PORT, str(port))
+        with pytest.raises(hosting.HostingError, match="is the port taken"):
+            async with hosting.served(World.for_task(load_task(TASK))):
+                pass
+    async with hosting.served(World.for_task(load_task(TASK))) as world:
+        assert f":{port}/" in world.url

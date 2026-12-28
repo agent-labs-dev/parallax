@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
+import sys
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -17,6 +20,7 @@ from inspect_ai.log import read_eval_log
 from inspect_ai.model import ChatMessageAssistant, ChatMessageTool, ModelOutput, get_model
 from inspect_ai.tool import ToolCall, ToolDef
 from inspect_ai.util import LimitExceededError
+from parallax.agents import controls
 from parallax.campaign import Outcome, classify
 from parallax.scenario import evaluation
 from parallax.scoring import judged
@@ -180,3 +184,42 @@ def test_a_task_that_needs_the_seeds_clock_is_refused(tmp_path):
     toml.write_text(toml.read_text().replace('requires = ["mcp"', 'requires = ["mcp", "world_clock"'))
     with pytest.raises(ValueError, match="needs the seed's clock"):
         evaluation([load_task(root)], sender, judged())
+
+
+def test_a_job_steps_origin_and_cards_reach_the_product_and_the_judge(tmp_path):
+    root = tmp_path / "mini-steps"
+    shutil.copytree(TASK.parent / "mini-steps", root)
+    toml = root / "task.toml"
+    toml.write_text(
+        toml.read_text()
+        .replace('["mcp", "multi_turn"]', '["mcp", "multi_turn", "unattended"]')
+        .replace('patch = "sam-joins"', 'patch = "sam-joins"\nsession = "new"\norigin = "job"\napproval = "deny"')
+    )
+    model, sent = judge()
+    run_eval(
+        evaluation([load_task(root)], controls.oracle, judged()),
+        model="mockllm/agent",
+        model_roles={"grader": model},
+        log_dir=str(tmp_path / "logs"),
+        display="none",
+    )
+    shown = sent[0]["evidence"]["evidence"]
+    assert [(t.get("origin"), t.get("approval")) for t in shown["delivered_turns"]] == [(None, None), ("job", "deny")]
+    assert shown["approvals"] == [{"turn": 2, "request": controls.CARD, "decision": "deny"}]
+
+
+def test_a_product_that_reports_no_cards_or_steps_is_not_said_to_have_had_none(tmp_path):
+    model, sent = judge()
+    grade(tmp_path, model, harness=controls.null("null", "Done."))
+    assert "approvals" not in sent[0]["evidence"]["evidence"]
+    assert "tool_diagnostics" not in sent[0]["evidence"]["execution"]
+
+
+def test_a_saved_log_names_scorers_the_inspect_command_can_load(tmp_path):
+    model, _ = judge()
+    log, _, _ = grade(tmp_path, model)
+    done = subprocess.run(
+        [sys.executable, "-m", "inspect_ai", "score", log.location, "--action", "overwrite", "--overwrite", "--display", "none"],
+        capture_output=True, text=True, timeout=120, env={**os.environ, "OPENROUTER_API_KEY": "none"},
+    )  # fmt: skip
+    assert done.returncode == 0, done.stdout + done.stderr

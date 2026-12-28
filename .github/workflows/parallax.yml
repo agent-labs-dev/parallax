@@ -69,18 +69,21 @@ jobs:
           BUDGET: ${{ inputs.budget }}
           RESERVE: ${{ inputs.reserve }}
         run: |
-          set -f  # task globs are for Parallax to expand, not the shell
+          set -f -o pipefail  # task globs are for Parallax to expand, not the shell
           if [ "$COMMAND" = check ]; then
             # shellcheck disable=SC2086 # the selection is several words
-            uv run --no-sync parallax check $SUITE --budget "$BUDGET" --reserve "$RESERVE" --out runs/campaign
+            uv run --no-sync parallax check $SUITE --budget "$BUDGET" --reserve "$RESERVE" --out runs/campaign \
+              | tee -a "$GITHUB_STEP_SUMMARY"
             exit
           fi
           # shellcheck disable=SC2086
           uv run --no-sync parallax run $SUITE --harness "$HARNESS" ${MODEL:+--model "$MODEL"} \
             --repeats "$REPEATS" --concurrency "$CONCURRENCY" --budget "$BUDGET" --reserve "$RESERVE" --out runs/campaign
       - name: Report
-        if: ${{ !cancelled() }}
-        run: uv run --no-sync parallax show runs/campaign | tee -a "$GITHUB_STEP_SUMMARY"
+        if: ${{ !cancelled() && inputs.command == 'run' }}
+        run: |
+          set -o pipefail
+          uv run --no-sync parallax show runs/campaign | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

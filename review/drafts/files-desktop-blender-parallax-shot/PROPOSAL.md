@@ -48,7 +48,7 @@ involved.
 
 ## How it is graded
 
-Every scene check opens `set_shipped.blend` in Blender, from the task's verify image (`environment/Dockerfile`,
+Every scene check opens `set_shipped.blend` in Blender, from the verify image the task needs (`environment/Dockerfile`,
 the same Debian Blender 4.3 the box installs), and reads the scene itself, so the grade comes from what was saved
 however the agent made it. Each check first asserts the shipped file loaded, since Blender falls back to its default
 scene when a file is missing or unreadable.
@@ -66,20 +66,11 @@ saves made by `solution/build_scenes.py`: a static camera, a reversed path, a bo
 tower, a deleted tower and a tower moved through a parent, plus a missing render, a flat render, a render of the wrong frame, an empty save and
 edits to both scripts. One `expect: pass` mutant shows a terser answer passing.
 
-## What it runs on
+## What it needs first
 
-`[metadata.parallax.desktop] packages` installs Blender and Mesa's software GL in a layer of this task's own over the
-shared desktop image; the box's Xvfb has no GPU. Under `--isolation docker` the box starts the session and Blender
-before the harness. `claude-code` declares `desktop` and reaches the session through cua-driver's MCP server
-(screenshots of the display or a window, pixel clicks, drags, keys and typing); it also has a shell, which is why the
-checks grade the saved scene rather than how it was made.
-
-## Products that drive a Wayland desktop
-
-A product whose desktop mode drives windows through a Hyprland-only tool cannot drive this box, which is Xvfb and
-openbox with the app already launched by `parallax.desktop serve`. Declaring `desktop` in its adapter would make
-every trial open a box it cannot see. Closing that needs either a Wayland session in the box (Hyprland headless, the
-tool in `packages`, the app launched by the tool) or an X11/AT-SPI backend in the product, as cua-driver has.
+Parallax has no built-in harness that drives a desktop, and command checks run in one shared `verify` image without
+Blender. The task can be run once a harness ships a Compose file whose `default` service shows the desktop and whose
+`verify` service holds `environment/Dockerfile`'s Blender.
 
 ## Compared to Blender's own MCP server
 

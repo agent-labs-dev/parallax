@@ -78,6 +78,7 @@ def test_a_dry_run_names_what_is_left_out_and_writes_nothing(offline, tmp_path, 
         ["run", "conformance", "--harness", "oracle,oracle", *BUDGET],
         ["run", "conformance", "--harness", "no-such-harness", *BUDGET, "--dry-run"],
         ["compare", "nowhere", "nowhere"],
+        ["show", "nowhere"],
     ],
 )
 def test_bad_invocations_are_usage_errors(argv: list[str]) -> None:
