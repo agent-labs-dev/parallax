@@ -22,6 +22,7 @@ from inspect_ai.hooks import (
     BeforeModelGenerate,
     Hooks,
     ModelCacheUsageData,
+    ModelRetry,
     ModelUsageData,
     SampleAttemptEnd,
     SampleScoring,
@@ -33,7 +34,7 @@ from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import LimitExceededError, store
 
 from parallax.budget import CampaignBudget, Hold
-from parallax.scenario import COMPLETE
+from parallax.scenario import COMPLETE, PLAN
 
 ADMITTED = "parallax:admitted"
 NOT_APPLICABLE = "not_applicable"  # a scorer's `Score.unscored` reason when the task does not apply to the harness
@@ -113,10 +114,12 @@ def remote_spend(max_usd: float | None = None) -> Generator[list[float]]:
     trial, bill = purse(), []
     held = trial.ceiling - trial.committed if max_usd is None else max_usd
     call = trial.open(held)
+    final = False
     try:
         yield bill
-    finally:
-        trial.settle(call, math.fsum(bill) if bill else held)
+        final = bool(bill)
+    finally:  # a product cut off mid-call may still be billed for it, so a partial bill frees nothing
+        trial.settle(call, math.fsum(bill) if final else max(held, math.fsum(bill)))
 
 
 def worst_case(data: BeforeModelGenerate) -> float:
@@ -127,7 +130,7 @@ def worst_case(data: BeforeModelGenerate) -> float:
         raise refused(f"{data.model_name} has no known price or output limit")
     tokens = sum(len(m.model_dump_json().encode()) for m in [*data.input, *data.tools])  # a token is a byte or more
     output *= data.config.num_choices or 1
-    return (tokens * max(cost.input, cost.input_cache_write) + output * cost.output) / 1e6
+    return (tokens * max(cost.input, cost.input_cache_write, cost.input_cache_read) + output * cost.output) / 1e6
 
 
 @hooks(name="parallax_campaign", description="Keeps every model call, judges included, inside the campaign's budget.")
@@ -143,6 +146,10 @@ class Spend(Hooks):
             raise
         except Exception as exc:  # Inspect logs any other hook error and sends the call anyway
             raise refused(f"the budget could not price a call: {exc!r}") from exc
+
+    async def on_model_retry(self, data: ModelRetry) -> None:
+        if data.status_code is not None and 400 <= data.status_code < 500:  # refused, so never billed
+            purse().settle(_call.get(), 0.0)
 
     async def on_model_usage(self, data: ModelUsageData) -> None:
         trial, cost = purse(), data.usage.total_cost
@@ -186,9 +193,19 @@ def run(
     global _campaign
     if not 0 <= judge_usd < reserve_usd:
         raise ValueError("the judge's share must be smaller than the trial's reservation")
+    evals = list(evals)
+    plans = {e.name: (e.metadata or {}).get(PLAN) for e in evals}
+    earlier = list_eval_logs(str(log_dir)) if log_dir.exists() else []
+    for info in earlier:
+        saved = read_eval_log(info, header_only=True).eval
+        if saved.task in plans and (saved.metadata or {}).get(PLAN) != plans[saved.task]:  # Inspect compares ids alone
+            raise ValueError(f"{log_dir} ran other tasks, or other versions of them; start a new directory")
     if _campaign is not None:
         raise RuntimeError("a campaign is already running in this process")
-    with CampaignBudget(budget_usd, reserve_usd, log_dir / "budget.jsonl") as budget, sigterm_as_interrupt():
+    journal = log_dir / "budget.jsonl"
+    if earlier and not (journal.exists() and journal.read_text().strip()):
+        raise ValueError(f"{log_dir} holds logs but not their budget.jsonl, so what they spent is unknown")
+    with CampaignBudget(budget_usd, reserve_usd, journal) as budget, sigterm_as_interrupt():
         _campaign = Campaign(budget, judge_usd)
         try:
             eval_set(
@@ -204,6 +221,8 @@ def run(
             )
         finally:
             _campaign = None
+        if budget.failed:  # Inspect logs a hook's error and carries on
+            raise RuntimeError(f"the spend journal at {journal} could not be written") from budget.failed
     return trials(log_dir)
 
 

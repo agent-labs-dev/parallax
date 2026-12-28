@@ -44,9 +44,21 @@ class Embedded:
     port: int
 
     async def stop(self) -> None:
+        """Close the listener, however often the caller is cancelled meanwhile: a kept port blocks the next trial."""
+        closing, cancelled = asyncio.create_task(self._close()), None
+        while not closing.done():
+            try:
+                await asyncio.shield(closing)
+            except asyncio.CancelledError as exc:
+                cancelled = exc
+        if cancelled:
+            raise cancelled
+
+    async def _close(self) -> None:
+        while not (self.server.started or self.task.done()):  # uvicorn told to exit while starting leaves the port open
+            await asyncio.sleep(0.01)
         self.server.should_exit = True
-        with contextlib.suppress(asyncio.CancelledError):
-            await self.task
+        await asyncio.wait([self.task])
 
 
 async def serve_embedded(app: ASGIApp, host: str, port: int = 0) -> Embedded:
@@ -58,14 +70,18 @@ async def serve_embedded(app: ASGIApp, host: str, port: int = 0) -> Embedded:
         sock.close()
         raise HostingError(f"cannot serve on {host}:{port} (is the port taken?): {exc.strerror}") from exc
     port = int(sock.getsockname()[1])
-    server = _QuietServer(uvicorn.Config(app, log_level="warning", lifespan="on"))
-    task = asyncio.create_task(server.serve(sockets=[sock]))
-    while not server.started:
-        if task.done():
-            task.result()
-            raise HostingError(f"embedded server on {host}:{port} exited during startup")
-        await asyncio.sleep(0.01)
-    return Embedded(server=server, task=task, port=port)
+    server = _QuietServer(uvicorn.Config(app, log_level="warning", lifespan="on", timeout_graceful_shutdown=5))
+    embedded = Embedded(server=server, task=asyncio.create_task(server.serve(sockets=[sock])), port=port)
+    try:
+        while not server.started:
+            if embedded.task.done():
+                embedded.task.result()
+                raise HostingError(f"embedded server on {host}:{port} exited during startup")
+            await asyncio.sleep(0.01)
+    except BaseException:
+        await embedded.stop()
+        raise
+    return embedded
 
 
 PUBLIC_WORLD_WAIT_S = 60.0  # a fresh quick tunnel's hostname can take some seconds to resolve
