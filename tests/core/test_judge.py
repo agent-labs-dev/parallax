@@ -18,7 +18,7 @@ def test_the_panel_is_the_one_named_then_the_environments_then_the_default(monke
 
 def test_judges_are_served_only_by_hosts_that_enforce_the_reply(monkeypatch):
     monkeypatch.delenv(judge.PROVIDERS_ENV, raising=False)
-    assert judge.routing() == {"require_parameters": True, "ignore": ["OpenInference"]}
+    assert judge.routing() == {"require_parameters": True, "ignore": ["OpenInference", "Anyscale"]}
     monkeypatch.setenv(judge.PROVIDERS_ENV, "deepinfra, fireworks")
     hosts = ["deepinfra", "fireworks"]
     assert judge.routing() == {"require_parameters": True, "only": hosts, "order": hosts, "allow_fallbacks": False}

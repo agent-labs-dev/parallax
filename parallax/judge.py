@@ -36,10 +36,11 @@ PROVIDERS_ENV = "PARALLAX_JUDGE_PROVIDERS"
 """Comma-separated OpenRouter hosts the judges may be served by, in preference order. Not every host enforces a strict
 reply schema: on 2026-11-16 four hosts of DeepSeek V4.1 Flash 1017 ignored it on 23 of 23 calls and invented their own
 keys, while six others matched it on every call."""
-IGNORED_HOSTS = ("OpenInference",)
+IGNORED_HOSTS = ("OpenInference", "Anyscale")
 """Hosts the judge is never served by unless `PROVIDERS_ENV` names them. On 2026-11-17 OpenInference failed 30 of 30 times
 on a 70k-token trial: it answered that evidence it had been sent was absent, or ran out of tokens. Seven other hosts judged
-the same input 42 of 42 times without one abstention (agent-labs-dev/parallax#65)."""
+the same input 42 of 42 times without one abstention (agent-labs-dev/parallax#65). On 2026-12-28 Anyscale answered 5 of 11
+calls with an empty list, and no other host did in over 200, so its trials ended without a verdict."""
 
 POLICY_VERSION = "semantic-v19"  # v19: the final state outranks a call, and its values come compared
 # Said in words as well as in the schema: Fireworks accepted the schema and ignored it on 11 of 11 first replies.

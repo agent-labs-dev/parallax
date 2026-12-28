@@ -178,9 +178,10 @@ async def kill(task: Task, oracle: Evidence, m: Mutation) -> MutantOutcome:
             }
         except (WorldError, ValueError) as exc:
             return MutantOutcome(id=m.id, expect=m.expect, ok=False, detail=f"does not apply to the oracle: {exc}")
-        commands = [c for c in named if isinstance(c, CommandCheck)]
+        # All of them, not only the named: the judge reads every outcome, and an old one contradicts the changed files.
+        commands = [c for c in task.checks.checks if isinstance(c, CommandCheck)]
         if commands and (m.files or m.files_from or m.base == "seed"):
-            changed["verify"] = {**oracle.verify, **await verify(archive(ws), commands)}
+            changed["verify"] = await verify(archive(ws), commands)
         graded = await grade(task, oracle.model_copy(update=changed))
     ids = {c.id for c in named}
     return outcome(m, [c for c in graded.checks if c.id in ids])
