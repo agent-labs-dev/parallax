@@ -107,14 +107,16 @@ def admit() -> Solver:
 
 
 @contextmanager
-def remote_spend(max_usd: float) -> Generator[list[float]]:
-    """Hold `max_usd` for a product that bills its own calls; append what it reports. No report costs the maximum."""
+def remote_spend(max_usd: float | None = None) -> Generator[list[float]]:
+    """Hold `max_usd`, or all the agent has left, for a product that bills its own calls; append what it reports.
+    No report costs the maximum."""
     trial, bill = purse(), []
-    call = trial.open(max_usd)
+    held = trial.ceiling - trial.committed if max_usd is None else max_usd
+    call = trial.open(held)
     try:
         yield bill
     finally:
-        trial.settle(call, math.fsum(bill) if bill else max_usd)
+        trial.settle(call, math.fsum(bill) if bill else held)
 
 
 def worst_case(data: BeforeModelGenerate) -> float:

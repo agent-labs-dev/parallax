@@ -56,6 +56,7 @@ VERIFIED = "parallax:verified"  # command check id -> its outcome on the final f
 RUN_DATE = "parallax:run_date"  # the date relative words like "tomorrow" are judged against
 SOURCE = "parallax:task"
 NOW = "parallax:now"  # what the task's dates were counted from, so a later grading reads the same ones
+PRODUCT = "parallax:product"  # what the product reported about its own state, for the grading policies that read it
 ACCOUNT = "parallax:account"  # the address the product signed in as, when it was not the seed's
 PLAN = "parallax:plan"  # every planned task and its hash, in the log's header even when a trial leaves no sample
 FIRE_TEXT = 'Scheduled task "{title}" is due now ({at}). Instructions you saved: {instruction}'
