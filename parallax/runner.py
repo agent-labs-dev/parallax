@@ -137,6 +137,9 @@ from parallax.task import (
 if TYPE_CHECKING:
     from parallax.tau2_runtime import Tau2BridgeRuntime, Tau2ToolLog
 
+from parallax.results import RESULTS as RESULTS
+from parallax.results import attempts_recorded, read_results
+from parallax.results import latest_results as latest_results
 from parallax.track.live import LiveFeed, trial_ids
 from parallax.track.live import label as live_label
 from parallax.track.rows import is_validity_control
@@ -147,7 +150,6 @@ from parallax.world.server import WorldServer
 logger = logging.getLogger(__name__)
 
 TOKEN_ENV = "PARALLAX_WORLD_TOKEN"
-RESULTS = "results.jsonl"
 BUDGET_JOURNAL = "budget.jsonl"
 INVALID_EXIT_SHARE = 0.10
 # Every reason a trial's own execution can go INVALID for and another attempt can plausibly avoid (a run whose status
@@ -2153,33 +2155,6 @@ def only_pairs(plans: Sequence[TrialPlan], pairs: Sequence[tuple[str, str]]) -> 
     return [p for p in plans if (p.task.id, p.model) in wanted]
 
 
-def read_results(path: Path) -> list[TrialResult]:
-    if not path.is_file():
-        return []
-    return [TrialResult.model_validate_json(line) for line in path.read_text().splitlines() if line.strip()]
-
-
-def latest_results(path: Path) -> list[TrialResult]:
-    """One row per resume key, the last winning: a retried or resumed trial supersedes its own attempt.
-
-    `results.jsonl` is append-only, so a transient-invalid trial that was re-run has two rows under one
-    key. Everything that counts or grades trials reads them through this, so the earlier attempt is kept
-    as evidence without being scored twice.
-    """
-    by_key: dict[str, TrialResult] = {}
-    for row in read_results(path):
-        by_key[row.key] = row
-    return list(by_key.values())
-
-
-def attempts_recorded(path: Path) -> dict[str, int]:
-    """Per resume key, the attempt number its next attempt takes: one past the highest recorded."""
-    found: dict[str, int] = {}
-    for row in read_results(path):
-        found[row.key] = max(found.get(row.key, 0), row.attempt + 1)
-    return found
-
-
 def transient_invalid(result: TrialResult) -> bool:
     """Whether an INVALID trial is an execution fault another attempt can plausibly avoid.
 
@@ -2210,7 +2185,7 @@ def completed_keys(run_dir: Path, plans: Sequence[TrialPlan]) -> set[str]:
     """Keys to skip on resume. A planned trial whose stored key differs means an input changed (task,
     harness version, config, judge, parallax, isolation): the old file is rotated, never mixed in."""
     path = run_dir / RESULTS
-    rows = read_results(path)
+    rows = latest_results(path)
     planned = {p.identity: p.key for p in plans}
     stale = [r for r in rows if planned.get((r.task_id, r.harness, r.model, r.repeat), r.key) != r.key]
     if stale:

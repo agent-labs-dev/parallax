@@ -15,6 +15,7 @@ from parallax.models import (
     TrialResult,
     Verdict,
 )
+from parallax.results import RESULTS, latest_results
 from parallax.stats import (
     cluster_bootstrap,
     is_valid,
@@ -37,16 +38,7 @@ def load_run(path: Path | str) -> LoadedRun:
     """Read manifest.json and results.jsonl. Every line is an attempt; the last for a key is the trial's selected one."""
     run = Path(path)
     manifest = RunManifest.model_validate_json((run / "manifest.json").read_text())
-    by_key: dict[str, TrialResult] = {}
-    for n, line in enumerate((run / "results.jsonl").read_text().splitlines(), start=1):
-        if not line.strip():
-            continue
-        try:
-            r = TrialResult.model_validate_json(line)
-        except ValueError as exc:
-            raise ValueError(f"{run / 'results.jsonl'}:{n}: {exc}") from exc
-        by_key[r.key] = r
-    return LoadedRun(path=run, manifest=manifest, results=tuple(by_key.values()))
+    return LoadedRun(path=run, manifest=manifest, results=tuple(latest_results(run / RESULTS, required=True)))
 
 
 def is_validity_control(kind: HarnessKind, model: str | None) -> bool:

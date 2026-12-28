@@ -149,7 +149,7 @@ def cmd_run(a: argparse.Namespace) -> int:
                 print(f"parallax: the finished trials were not uploaded: {exc}", file=sys.stderr)
         raise
     # Latest row per key: a transient-invalid trial's failed attempt is evidence, not a second trial.
-    results = latest_results(run_dir / "results.jsonl")
+    results = latest_results(run_dir / RESULTS)
     share = invalid_share(results)
     print(f"{run_dir.name}: {summary(results)}")
     manifest = RunManifest.model_validate_json((run_dir / "manifest.json").read_text())
@@ -365,7 +365,7 @@ def cmd_regrade(a: argparse.Namespace) -> int:
 
     from parallax.models import RunManifest
     from parallax.regrade import RegradeError, regrade
-    from parallax.runner import RESULTS, read_results
+    from parallax.results import RESULTS, latest_results
 
     source = a.run.resolve()
     manifest = source / "manifest.json"
@@ -378,7 +378,7 @@ def cmd_regrade(a: argparse.Namespace) -> int:
         raise UsageError(str(exc)) from exc
     cost = "unpriced" if done.judge_cost_usd is None else f"${done.judge_cost_usd:.4f}"
     print(f"{done.out}: regraded={done.regraded} kept={done.kept} judge_cost={cost}")
-    print(summary(read_results(done.out / RESULTS)))
+    print(summary(latest_results(done.out / RESULTS)))
     print(f"sealed; upload it with: parallax upload --resume --root {done.out.parent}")
     return OK
 

@@ -491,3 +491,26 @@ def test_show_evidence_names_a_task_the_run_lacks(
 @pytest.mark.parametrize("argv", [["show", "--evidence", "out"], ["show", "gh-1", "--task", "alpha"]])
 def test_show_evidence_flags_need_each_other(argv: list[str]) -> None:
     assert main(argv) == USAGE
+
+
+def test_regrade_summary_counts_retried_trial_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from parallax import regrade
+
+    write_manifest(tmp_path)
+    out = tmp_path / "copy"
+    out.mkdir()
+    fixture = Path(__file__).parent / "fixtures" / "runs" / "r1" / "results.jsonl"
+    row = json.loads(fixture.read_text().splitlines()[0])
+    (out / "results.jsonl").write_text(
+        json.dumps(dict(row, verdict="invalid")) + "\n" + json.dumps(dict(row, verdict="pass", attempt=1)) + "\n"
+    )
+
+    async def replay(*args: object) -> regrade.Regraded:
+        return regrade.Regraded(out=out, regraded=1, kept=1, judge_cost_usd=0)
+
+    monkeypatch.setattr(regrade, "regrade", replay)
+    monkeypatch.setattr(cli, "tasks_for", lambda *_: [])
+    assert main(["regrade", str(tmp_path), "--out", str(out)]) == OK
+    assert "pass=1" in capsys.readouterr().out.splitlines()
