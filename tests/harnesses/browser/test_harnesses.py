@@ -549,8 +549,8 @@ def test_oss_declares_the_pinned_runtime_install() -> None:
 def test_luna_declares_the_pinned_1_0_runtime_install() -> None:
     from parallax.harnesses.browser import pins
 
-    assert pins.load()["browser-use-1"]["version"] == "1.0.8"
-    assert "browser-use==1.0.8" in BrowserHarnessLuna.info.install
+    assert pins.load()["browser-use-1"]["version"] == "1.0.12"
+    assert "browser-use==1.0.12" in BrowserHarnessLuna.info.install
     assert BrowserHarnessLuna.info.name == "browser-use-1-luna"
     assert BrowserHarnessLuna.info.capabilities == frozenset({Capability.BROWSER, Capability.CREDENTIALS})
     assert BrowserHarnessLuna.info.credential_env == ("BROWSER_USE_API_KEY",)
