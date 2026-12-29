@@ -18,6 +18,7 @@ from pathlib import Path
 
 from inspect_ai import Task as Eval
 from inspect_ai import eval_set, task_with
+from inspect_ai.event import ModelEvent
 from inspect_ai.hooks import (
     BeforeModelGenerate,
     Hooks,
@@ -28,7 +29,7 @@ from inspect_ai.hooks import (
     SampleScoring,
     hooks,
 )
-from inspect_ai.log import EvalSample, list_eval_logs, read_eval_log
+from inspect_ai.log import EvalSample, list_eval_logs, read_eval_log, transcript
 from inspect_ai.model import Model, get_model_info
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import LimitExceededError, store
@@ -133,6 +134,17 @@ def worst_case(data: BeforeModelGenerate) -> float:
     return (tokens * max(cost.input, cost.input_cache_write, cost.input_cache_read) + output * cost.output) / 1e6
 
 
+def charged(data: ModelUsageData) -> float | None:
+    """What OpenRouter says the call cost, or else its tokens at the price it was held at: the dearest host's."""
+    event = next((e for e in reversed(transcript().events) if e.uuid == data.event_id), None)
+    reply = event.call.response if isinstance(event, ModelEvent) and event.call else None
+    usage = (reply or {}).get("usage")
+    # On the user's own key at a host, the report is OpenRouter's fee without the host's bill.
+    if isinstance(usage, dict) and usage.get("is_byok") is False and isinstance(cost := usage.get("cost"), int | float):
+        return cost
+    return data.usage.total_cost
+
+
 @hooks(name="parallax_campaign", description="Keeps every model call, judges included, inside the campaign's budget.")
 class Spend(Hooks):
     def enabled(self) -> bool:
@@ -152,7 +164,7 @@ class Spend(Hooks):
             purse().settle(_call.get(), 0.0)
 
     async def on_model_usage(self, data: ModelUsageData) -> None:
-        trial, cost = purse(), data.usage.total_cost
+        trial, cost = purse(), charged(data)
         trial.settle(_call.get(), trial.hold.amount_usd if cost is None else cost)
 
     async def on_model_cache_usage(self, data: ModelCacheUsageData) -> None:
@@ -218,6 +230,7 @@ def run(
                 retry_on_error=0,  # Inspect's in-place retry drops the failed attempt's messages and spend
                 score_on_error=False,
                 max_samples=max_samples,
+                log_model_api=True,  # by default only the first replies are kept, and with them what each call cost
             )
         finally:
             _campaign = None
