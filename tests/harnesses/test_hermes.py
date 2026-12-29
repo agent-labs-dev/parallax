@@ -63,7 +63,8 @@ def scripted(task):
         call = calls[len(done)]
         args = substitute(json.loads(json.dumps(call.get("args", {}), default=str)), saved)
         (name,) = [t.name for t in tools if t.name.endswith(f"__{call['tool']}")]
-        output = ModelOutput.for_tool_call("scripted", name, args, content="")
+        # one id for every call, with characters hermes rewrites: both happen on real hosts
+        output = ModelOutput.for_tool_call("scripted", name, args, content="", tool_call_id="functions.call:0")
         output.message.content = [SEALED, ContentText(text="On it.")]
         return output
 
