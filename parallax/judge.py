@@ -42,7 +42,7 @@ on a 70k-token trial: it answered that evidence it had been sent was absent, or 
 the same input 42 of 42 times without one abstention (agent-labs-dev/parallax#65). On 2026-12-28 Anyscale answered 5 of 11
 calls with an empty list, and no other host did in over 200, so its trials ended without a verdict."""
 
-POLICY_VERSION = "semantic-v19"  # v19: the final state outranks a call, and its values come compared
+POLICY_VERSION = "semantic-v20"  # v20: only the rows a check selects come compared
 # Said in words as well as in the schema: Fireworks accepted the schema and ignored it on 11 of 11 first replies.
 SHAPE = '{"items": [{"q": "<question ID>", "why": "<reason>", "yes": true | false | null}]}, one item per question'
 INSTRUCTIONS = (

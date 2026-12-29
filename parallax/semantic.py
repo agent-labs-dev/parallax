@@ -161,9 +161,10 @@ def matched_row_ids(check: Check, ev: Evidence) -> list[str] | None:
 
 
 def compared(check: StateCheck, ev: Evidence) -> list[JsonValue]:
-    """Each structured value the check requires, against the final rows the run added or changed. A judge comparing
-    times across zones by eye took the call's time for the row's."""
+    """Each structured value the check requires, against the final rows the run added or changed that its structured
+    conditions select. A judge comparing times across zones by eye took the call's time for the row's."""
     conditions = {field: m for field, m in check.fields.items() if not prose(m)}
+    where = {field: m for field, m in check.where.items() if not prose(m)}
     seed = ev.world.seed_state.get(check.table, {})
     return [
         {
@@ -173,7 +174,7 @@ def compared(check: StateCheck, ev: Evidence) -> list[JsonValue]:
             "meets": match(value, condition, ev.persona_tz, ev.world.seed_now),
         }
         for row_id, row in sorted(ev.world.final.get(check.table, {}).items())
-        if row != seed.get(row_id)
+        if row != seed.get(row_id) and match_fields(row, where, ev.persona_tz, ev.world.seed_now)
         for field, condition in conditions.items()
     ]
 
@@ -206,8 +207,9 @@ def question(check: Check, ev: Evidence) -> str:
     if isinstance(check, StateCheck) and (values := compared(check, ev)):
         observed["compared"] = values
         prompt.append(
-            "observed_state.compared gives the final value of each required field in every row the run added or changed, "
-            "and whether it meets the condition, with times compared across zones. Take those as computed, for the rows "
+            "observed_state.compared gives the final value of each required field in every row the run added or changed "
+            "that the structured conditions select, and whether it meets the condition, with times compared across zones. "
+            "Take those as computed, for the rows "
             "the requirement is about."
         )
     if not observed:

@@ -183,11 +183,20 @@ def scalar_eq(value: Value, want: Scalar) -> bool:
         return isinstance(other, str) and normalise(other) == ("true" if flag else "false")
     if isinstance(want, str):
         if isinstance(value, str):
-            return normalise(value) == normalise(want)
+            return normalise(value) == normalise(want) or ((at := _instant(value)) is not None and at == _instant(want))
         return _is_number(value) and parse_number(want) == value  # lists and objects never equal a scalar
     if _is_number(value):
         return value == want
     return isinstance(value, str) and parse_number(value) == want
+
+
+def _instant(text: str) -> datetime | None:
+    """The moment an ISO time with an offset names, so one moment written in two zones is equal."""
+    try:
+        at = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return at if at.tzinfo is not None else None
 
 
 def match(value: Value, matcher: Matcher, tz: str, now: datetime | None = None) -> bool:

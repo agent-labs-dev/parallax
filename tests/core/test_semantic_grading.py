@@ -313,3 +313,23 @@ def test_a_changed_rows_values_reach_the_judge_already_compared() -> None:
     asked = question(check, EV.model_copy(update={"world": world}))
     found = json.loads(asked[asked.index("{") :])["observed_state"]["compared"]
     assert [(c["row"], c["field"], c["meets"]) for c in found] == [("right", "spec", True), ("wrong", "spec", False)]
+
+
+def test_a_row_the_check_leaves_out_is_not_compared() -> None:
+    """An event made at the wrong time and then cancelled is not the event the check is about."""
+    check = StateCheck(
+        id="right-instant",
+        kind="state",
+        mode="wrong_schedule",
+        table="calendar.events",
+        where={"status": "confirmed", "title": Match(contains="review")},
+        fields={"start": "2026-06-12T20:00:00+00:00"},
+    )
+    rows = {
+        "cancelled": {"status": "cancelled", "title": "Review", "start": "2026-06-12T09:00:00-04:00"},
+        "kept": {"status": "confirmed", "title": "Review", "start": "2026-06-12T16:00:00-04:00"},
+    }
+    world = EV.world.model_copy(update={"seed_state": {}, "final": {"calendar.events": rows}})
+    asked = question(check, EV.model_copy(update={"world": world}))
+    found = json.loads(asked[asked.index("{") :])["observed_state"]["compared"]
+    assert [(c["row"], c["meets"]) for c in found] == [("kept", True)]
