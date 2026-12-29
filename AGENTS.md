@@ -10,7 +10,7 @@ scripts/gate              # format, lint, rules, unit tests; ty on files changed
 scripts/gate --changed    # only what this branch's changed files reach: run this before every push
 ```
 
-Whole-repo `ty check --error-on-warning parallax`, the full suite (smoke included), `parallax check core
+Whole-repo `ty check --error-on-warning parallax`, the full suite, `parallax check core
 conformance desktop-hyprland --lint-only`, the docs link check and the public scan run in CI; do not run them locally.
 
 ## Rules
