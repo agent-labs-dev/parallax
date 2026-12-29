@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import httpx
-from inspect_ai.model import Model, ModelCost, ModelInfo, get_model, get_model_info, set_model_info
+from inspect_ai.model import GenerateConfig, Model, ModelCost, ModelInfo, get_model, get_model_info, set_model_info
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from parallax.agents import Product
@@ -32,6 +32,14 @@ def eligible(tasks: Sequence[Task], products: Mapping[str, Product]) -> tuple[li
         else:
             kept.append(task)
     return kept, left_out
+
+
+def agent(name: str, config: GenerateConfig) -> Model:
+    """The model a harness runs on. A harness writes its own tools, and Inspect would mark each one strict.
+
+    A host then refuses every request with an optional argument in a tool, so the harness never gets a reply.
+    """
+    return get_model(name, config=config, **({"strict_tools": False} if name.startswith(OPENROUTER) else {}))
 
 
 def judges(models: Iterable[str]) -> list[Model]:
