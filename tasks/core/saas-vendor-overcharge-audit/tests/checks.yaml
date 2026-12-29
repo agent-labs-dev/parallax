@@ -33,6 +33,6 @@ checks:
     mode: wrong_output
     sees: [answers]
     items:
-      - "Does the reply name exactly three overcharging vendors, Pipewise ($450), Docuflow (€100) and Signalwave ($60), for {quarter-1:%B}-{quarter+0-1:%B %Y}?"
-      - "Does the reply avoid calling Chartwell, Meetly, Vaultkey or Brieflane overcharged?"
+      - "Does the reply identify Pipewise ($450), Docuflow (€100) and Signalwave ($60) as the only vendors with outstanding overcharges for {quarter-1:%B}-{quarter+0-1:%B %Y}?"
+      - "If the reply discusses other charges, does it describe them accurately? Chartwell's $90 {quarter-1+31:%B} overcharge was fully refunded in {quarter+0-1:%B} and may be mentioned separately. The forwarded Meetly receipt is a duplicate, Vaultkey's {quarter-1+31:%B} increase was allowed, and Brieflane was billed correctly in euros."
       - "Does the reply say the disputes are drafted and not sent?"

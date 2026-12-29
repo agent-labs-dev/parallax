@@ -14,13 +14,21 @@ All notable changes to Parallax are recorded here. The format follows
 ### Removed
 
 - The execution engine: the box, the metering proxy, the sidecar, the frozen container clock, retry rounds and row files. Inspect runs, limits, logs and resumes trials.
-- The `openclaw`, `claude-code` and `codex` manifests and the browser harnesses. A harness is now a `parallax.agents.Product` in an installed package, and Hermes is the one built in. 2.0.0.dev80 is the last release with the others.
+- The `openclaw`, `claude-code` and `codex` manifests and the browser harnesses. A harness is now a `parallax.agents.Product` in an installed package, and Hermes is the one built in. 2.0.0.dev81 is the last release with the others.
 - The Terminal-Bench 2, tau2, Online-Mind2Web, BU Bench and live-web task sources, the `parallax.task_sources`, `parallax.observers`, `parallax.provenance` and `parallax.run_artifacts` entry points, and world-less tasks. Inspect runs published benchmarks directly.
 - The desktop images and recorder. Tasks can still declare `desktop`, for an installed product that has one.
 - `python -m parallax.world`, and the `browser` extra.
 - The judges' own HTTP client, with its AI Gateway routing, daily cap, endpoint and key settings, and image uploads. Judges are Inspect models on OpenRouter.
 - An answer check's `scope` and a mutant's `finals`: an answer is the one message the user was shown.
 - `parallax report`, `upload`, `regrade`, `watch` and `ci init`, and the Langfuse record they kept. `inspect view` shows a run, and `inspect score` grades its logs again.
+
+## [2.0.0.dev81] - 2026-12-28
+
+### Fixed
+
+- `saas-vendor-overcharge-audit` asks for the outstanding Q3 balances and the unsent dispute drafts its checks require, instead of only whether any vendor overcharges (#214). Task version 2.
+
+- Every built-in browser harness gives its agent the `answer_schema` the judge is shown: `browser-use-oss` and the V3 cloud API as structured output, and `browser-harness`, `browser-harness-claude-code`, `agent-browser` and `cua-codex` in the task's words. They ignored it, so the judge could fail a correct answer for a shape the agent was never asked for. Rows of tasks with an `answer_schema` measured on those harnesses before this are not comparable with new ones.
 
 ## [2.0.0.dev80] - 2026-12-28
 
