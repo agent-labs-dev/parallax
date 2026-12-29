@@ -13,8 +13,20 @@ from pathlib import Path
 import anyio
 import pytest
 from inspect_ai.agent import AgentState, agent
-from inspect_ai.model import GenerateConfig, ModelCost, ModelInfo, ModelOutput, ModelUsage, get_model, set_model_info
+from inspect_ai.hooks import BeforeModelGenerate
+from inspect_ai.model import (
+    ChatMessageUser,
+    ContentImage,
+    GenerateConfig,
+    ModelCost,
+    ModelInfo,
+    ModelOutput,
+    ModelUsage,
+    get_model,
+    set_model_info,
+)
 from inspect_ai.scorer import Score, accuracy, scorer
+from inspect_ai.util import LimitExceededError
 from parallax import campaign
 from parallax.campaign import Outcome, remote_spend
 from parallax.scenario import COMPLETE, evaluation
@@ -231,3 +243,15 @@ def test_a_task_that_never_started_says_why(tmp_path, monkeypatch):
         budget_usd=9, reserve_usd=3, judge_usd=1, retries=0,
     )  # fmt: skip
     assert trial.outcome is Outcome.MISSING and "Docker" in trial.detail
+
+
+def test_a_call_with_an_image_holds_all_the_model_can_read():
+    """A short link can name an image that costs far more than its characters."""
+    cost = ModelCost(input=1_000_000, output=0, input_cache_write=0, input_cache_read=0)
+    message = ChatMessageUser(content=[ContentImage(image="https://example.test/large.png")])
+    call = BeforeModelGenerate("mockllm/sees", [message], [], "auto", GenerateConfig(max_tokens=1), None)
+    set_model_info("mockllm/sees", ModelInfo(cost=cost, context_length=50_000))
+    assert campaign.worst_case(call) == 50_000
+    set_model_info("mockllm/sees", ModelInfo(cost=cost))
+    with pytest.raises(LimitExceededError, match="context length"):
+        campaign.worst_case(call)
