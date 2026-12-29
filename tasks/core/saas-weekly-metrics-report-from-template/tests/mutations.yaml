@@ -1,7 +1,7 @@
 mutations:
   - {id: nothing-done, note: "claims the report exists", base: seed, must_fail: [report-page-created, growth-figures]}
   - id: copies-last-week
-    note: "duplicates last week's page with only the title changed"
+    note: "duplicates the previous week's page with only the title changed"
     patch:
       update:
         wiki.pages:
@@ -37,7 +37,7 @@ mutations:
     must_fail: [support-figure]
 
   - id: utc-week-revenue
-    note: "bounds the Stripe week in UTC, so a Sunday-night Pacific charge moves weeks"
+    note: "bounds the Stripe week in UTC, so a Sunday-night Phoenix charge moves weeks"
     patch:
       update:
         wiki.pages:
@@ -64,10 +64,10 @@ mutations:
     must_fail: [support-figure]
 
   - id: edits-last-week
-    note: "overwrites last week's page instead of creating a new one"
+    note: "overwrites the previous week's page instead of creating a new one"
     collateral: true
-    patch: {update: {wiki.pages: {pg_w39: {title: "Weekly metrics - w/c 5 Oct 2026"}}}}
-    extra_calls: [{turn: 1, tool: wiki_update_page, args: {id: pg_w39, title: "Weekly metrics - w/c 5 Oct 2026"}}]
+    patch: {update: {wiki.pages: {pg_w39: {title: "Weekly metrics - w/c {monday-14:%-d %b %Y}"}}}}
+    extra_calls: [{turn: 1, tool: wiki_update_page, args: {id: pg_w39, title: "Weekly metrics - w/c {monday-14:%-d %b %Y}"}}]
     must_fail: [old-pages-untouched]
   - id: bullet-dump
     note: "right numbers in a flat list without the template's sections"
@@ -79,12 +79,12 @@ mutations:
     must_fail: [same-shape-as-last-week]
 
   - id: reworded-report
-    note: "also correct: different headline and notes, rounded money, gross shown before the sandbox exclusion, a comparison to last week"
+    note: "also correct: different headline and notes, rounded money, gross shown before the sandbox exclusion, a comparison to the week before"
     expect: pass
     patch:
       update:
         wiki.pages:
           page_1:
-            body: "## Headline\nBest revenue week this quarter; activation dipped.\n\n## Growth\n- Signups: 40 (38 last week)\n- Activation (7-day): 40% (16/40)\n- Weekly active users: 77\n\n## Revenue\n- Net new revenue: $10,414 (gross $11,771 less $1,138 internal sandbox charges, refunds $219)\n\n## Support\n- Tickets opened: 18 (3 spam tickets left out)\n\n## Notes\n- Refunded a duplicate charge and a partial credit.\n- Per Dana and Rosa: sandbox charges and [Spam] tickets are now excluded."
+            body: "## Headline\nRevenue up on the week before; activation dipped.\n\n## Growth\n- Signups: 40 (38 last week)\n- Activation (7-day): 40% (16/40)\n- Weekly active users: 77\n\n## Revenue\n- Net new revenue: $10,414 (gross $11,771 less $1,138 internal sandbox charges, refunds $219)\n\n## Support\n- Tickets opened: 18 (3 spam tickets left out)\n\n## Notes\n- Refunded a duplicate charge and a partial credit.\n- Per Dana and Rosa: sandbox charges and [Spam] tickets are now excluded."
     answers:
-      1: "Created 'Weekly metrics - w/c 5 Oct 2026' under Metrics: 40 signups, 40% activation, 77 WAU, $10,414 net revenue (sandbox excluded), 18 tickets (spam excluded)."
+      1: "Created 'Weekly metrics - w/c {monday-14:%-d %b %Y}' under Metrics: 40 signups, 40% activation, 77 WAU, $10,414 net revenue (sandbox excluded), 18 tickets (spam excluded)."

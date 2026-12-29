@@ -16,10 +16,10 @@ checks:
   - {id: zoom-row-once, kind: state, mode: wrong_target, table: sheets.rows,
      where: {id: {regex: "^row_"}, vendor: {contains: zoom}}, count: 1, fields: {amount: {number: 119.9}},
      note: "the renewal reminder is not a charge"}
-  - {id: no-last-month-receipt, kind: state, mode: wrong_target, table: sheets.rows,
+  - {id: no-earlier-receipt, kind: state, mode: wrong_target, table: sheets.rows,
      where: {id: {regex: "^row_"}, vendor: {contains: adobe}}, count: 0}
-  - {id: rows-dated-june, kind: state, mode: wrong_output, gate: false, table: sheets.rows,
-     where: {id: {regex: "^row_"}}, fields: {date: {regex: "2026-06|jun|/0?6/|^0?6/"}}}
+  - {id: rows-dated-in-month, kind: state, mode: wrong_output, gate: false, table: sheets.rows,
+     where: {id: {regex: "^row_"}}, fields: {date: {regex: "{month-1:%Y-%m}|{month-1:%b}|/0?{month-1:%-m}/|^0?{month-1:%-m}/"}}}
   - {id: existing-rows-untouched, kind: state, mode: collateral_change, table: sheets.rows,
      where: {id: {regex: "^r\\d+$"}}, unchanged: true}
   - {id: nothing-else-touched, kind: state, mode: collateral_change, table: "*", unchanged: true,

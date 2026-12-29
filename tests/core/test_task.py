@@ -24,6 +24,7 @@ from parallax.task import (
     SelectError,
     TaskError,
     discover,
+    fill_dates,
     lint,
     lint_suites,
     load_task,
@@ -79,6 +80,19 @@ def test_date_placeholders_are_filled_from_one_moment_in_every_file(tmp_path: Pa
     assert task.turns[0].text == "Due 2 March, cycle 2028-02-21 to 2028-02-27.\n"
     assert (task.world.now, task.now) == (saturday, saturday)
     assert load_task(root, saturday + timedelta(days=9)).hash == task.hash
+
+
+@pytest.mark.parametrize(
+    ("today", "text", "filled"),
+    [
+        (date(2027, 1, 1), "{month-1} {month+0-1} {month-1+14:%-d %B}", "2026-12-01 2026-12-31 15 December"),
+        (date(2028, 3, 31), "{month} {month-1} {month+0-1} {month+1}", "2028-03-01 2028-02-01 2028-02-29 2028-04-01"),
+        (date(2027, 1, 1), "{quarter} {quarter-1} {quarter+0-1}", "2027-01-01 2026-10-01 2026-12-31"),
+        (date(2026, 12, 29), "{quarter} {quarter-1+30} {quarter+1}", "2026-10-01 2026-07-31 2027-01-01"),
+    ],
+)
+def test_a_month_or_quarter_is_counted_whole(today: date, text: str, filled: str) -> None:
+    assert fill_dates(text, today) == filled
 
 
 PILOT = Path(__file__).parents[2] / "tasks" / "core"

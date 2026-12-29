@@ -276,19 +276,29 @@ def discover(roots: Iterable[Path | str]) -> list[Task]:
 
 
 # Date placeholders in a task's files: `{today}` is the run's UTC date, `{monday}` the Monday of its week, and `+N` or
-# `-N` counts days from either. `{next_monday}` (any weekday name) is the first such weekday strictly after the run's
-# date, so "next Monday" is one date for every arm. A strftime format after a colon writes the date out:
-# `{today+5:%-d %B}`. `{now}`, the moment of the run, is filled in a task directory only.
+# `-N` counts days from either. `{month}` and `{quarter}` are the first day of the run's: a first `+N` counts whole
+# months or quarters and a second one days, so `{month-1+14}` is the 15th of last month. `{next_monday}` (any weekday name)
+# is the first such weekday strictly after the run's date, so "next Monday" is one date for every arm. A strftime format
+# after a colon writes the date out: `{today+5:%-d %B}`. `{now}`, the moment of the run, is filled in a task directory
+# only.
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-DATE_PLACEHOLDER = re.compile(r"\{(?:(today|monday)([+-]\d+)?|next_(" + "|".join(WEEKDAYS) + r"))(?::([^{}]+))?\}")
+DATE_PLACEHOLDER = re.compile(
+    r"\{(?:(today|monday)([+-]\d+)?|(month|quarter)([+-]\d+)?([+-]\d+)?|next_("
+    + "|".join(WEEKDAYS)
+    + r"))(?::([^{}]+))?\}"
+)
 
 
 def fill_dates(text: str, today: date) -> str:
     """`text` with every date placeholder replaced by its date counted from `today`, ISO unless it names a format."""
 
     def resolve(m: re.Match[str]) -> str:
-        anchor, offset, weekday, form = m.groups()
-        if weekday:
+        anchor, offset, period, periods, days, weekday, form = m.groups()
+        if period:
+            length = 3 if period == "quarter" else 1
+            months = today.year * 12 + (today.month - 1) // length * length + int(periods or 0) * length
+            day = date(months // 12, months % 12 + 1, 1) + timedelta(days=int(days or 0))
+        elif weekday:
             day = today + timedelta(days=(WEEKDAYS.index(weekday) - today.weekday() - 1) % 7 + 1)
         else:
             start = today - timedelta(days=today.weekday()) if anchor == "monday" else today

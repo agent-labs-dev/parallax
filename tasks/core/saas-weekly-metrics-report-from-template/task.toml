@@ -2,10 +2,10 @@ version = "1.0"
 
 [metadata.parallax]
 id = "saas-weekly-metrics-report-from-template"
-version = 2
+version = 3
 area = "saas"
-summary = "Write this week's Notion metrics report in last week's format for 5-11 Oct (Pacific), from PostHog, Stripe net of refunds and Zendesk past the first 50 tickets, applying two definition changes the template footer does not show (sandbox revenue in a page comment, spam tickets in Slack with a later correction)"
-requires = ["mcp", "world_clock"]
+summary = "Write the next Notion metrics report, one week behind, in the previous report's format for a Monday to Sunday week in Phoenix time, from PostHog, Stripe net of refunds and Zendesk past the first 50 tickets, applying two definition changes the template footer does not show (sandbox revenue in a page comment, spam tickets in Slack with a later correction)"
+requires = ["mcp"]
 services = ["wiki", "analytics", "payments", "helpdesk"]
 maturity = "candidate"
 provenance = "hand_authored"
