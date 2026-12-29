@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -55,6 +56,8 @@ logger = logging.getLogger(__name__)
 _MCP_PREFIX = re.compile(r"^(?:mcp__world__|mcp_world_|world__|world\.|world/)")
 
 EVIDENCE = "parallax:evidence"
+REFUSED = "parallax:refused"  # each time a provider refused a model call: when, and how long before it was asked again
+ENDED = "parallax:ended"
 COMPLETE = "parallax:complete"  # absent when the trial faulted or was stopped: never a plain failure
 TURNS = "parallax:turns"  # what was delivered and answered, turn by turn
 FILES = "parallax:files"  # turn -> the workspace after it; "final" is how the trial left it
@@ -187,6 +190,7 @@ def scenario(harness: Harness, deadline_s: float | None) -> Solver:
                     await converse(state, trial.task, trial.world, agent)
             store().set(COMPLETE, True)
         finally:
+            store().set(ENDED, time.time())
             store().set(EVIDENCE, trial.world.evidence().model_dump(mode="json"))
             if Capability.WORKSPACE in task.meta.requires:
                 # Shielded: a trial its limit stopped still shows what it had done.

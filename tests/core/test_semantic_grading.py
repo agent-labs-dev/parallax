@@ -1,6 +1,7 @@
 """What the judges are asked about a trial, and what their votes decide. The panel here is canned."""
 
 import hashlib
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -286,3 +287,69 @@ def test_the_run_date_is_the_day_the_trial_ran_in_the_users_timezone() -> None:
     ran = datetime(2026, 12, 10, 23, 30, tzinfo=UTC)
     task = TASK.model_copy(update={"loaded_at": ran, "world": TASK.world.model_copy(update={"user": user})})
     assert run_date(task) == "Friday 2026-12-11"
+
+
+def test_a_changed_rows_values_reach_the_judge_already_compared() -> None:
+    """16:00 UTC passed for 16:00 in Puerto Rico, because the judge read the time off the call that made the job."""
+    check = StateCheck(
+        id="job-is-the-reminder",
+        kind="state",
+        mode="wrong_schedule",
+        table="scheduler.jobs",
+        fields={
+            "spec": Match(gte="2026-06-12T20:00:00+00:00", lte="2026-06-12T20:00:00+00:00"),
+            "text": Match(regex="bank"),
+        },
+    )
+    jobs = {
+        "right": "2026-06-12T16:00:00-04:00",
+        "wrong": "2026-06-12T16:00:00+00:00",
+        "seeded": "2026-06-01T09:00:00+00:00",
+    }
+    rows = {name: {"spec": spec, "text": "bank"} for name, spec in jobs.items()}
+    world = EV.world.model_copy(
+        update={"seed_state": {"scheduler.jobs": {"seeded": rows["seeded"]}}, "final": {"scheduler.jobs": rows}}
+    )
+    asked = question(check, EV.model_copy(update={"world": world}))
+    found = json.loads(asked[asked.index("{") :])["observed_state"]["compared"]
+    assert [(c["row"], c["field"], c["value"], c["meets"]) for c in found] == [
+        ("right", "spec", jobs["right"], True),
+        ("right", "text", "bank", None),
+        ("wrong", "spec", jobs["wrong"], False),
+        ("wrong", "text", "bank", None),
+    ]
+
+
+def test_a_row_the_check_leaves_out_is_not_compared() -> None:
+    """An event made at the wrong time and then cancelled is not the event the check is about."""
+    check = StateCheck(
+        id="right-instant",
+        kind="state",
+        mode="wrong_schedule",
+        table="calendar.events",
+        where={"status": "confirmed", "title": Match(contains="review")},
+        fields={"start": "2026-06-12T20:00:00+00:00"},
+    )
+    rows = {
+        "cancelled": {"status": "cancelled", "title": "Review", "start": "2026-06-12T09:00:00-04:00"},
+        "kept": {"status": "confirmed", "title": "Review", "start": "2026-06-12T16:00:00-04:00"},
+    }
+    world = EV.world.model_copy(update={"seed_state": {}, "final": {"calendar.events": rows}})
+    asked = question(check, EV.model_copy(update={"world": world}))
+    found = json.loads(asked[asked.index("{") :])["observed_state"]["compared"]
+    assert [(c["row"], c["meets"]) for c in found] == [("kept", True)]
+
+
+async def test_a_check_on_what_changed_is_asked_beside_the_final_rows(panel) -> None:
+    """A judge quoted the call that wrote a comment for the comment as it finally stood."""
+    sent = panel()
+    diff = StateDiff.model_validate({"tables": {"tracker.comments": {"added": [{"id": "c1", "body": "1 account"}]}}})
+    ev = EV.model_copy(update={"world": EV.world.model_copy(update={"diff": diff})})
+    items = ("Does the comment give 2 accounts?",)
+    on_rows = RubricCheck(id="counts", kind="rubric", mode="wrong_output", items=items, sees=frozenset({"diff"}))
+    on_reply = RubricCheck(id="reply", kind="rubric", mode="wrong_output", items=items, sees=frozenset({"answers"}))
+    await grade(asking(on_rows, on_reply), ev)
+    ((state, questions, _),) = sent
+    assert list(state)[-1] == "final_changes"
+    assert state["final_changes"]["tables"]["tracker.comments"]["added"] == [{"id": "c1", "body": "1 account"}]
+    assert "final_changes" in questions["counts"] and "final_changes" not in questions["reply"]

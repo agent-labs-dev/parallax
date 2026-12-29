@@ -3,10 +3,11 @@
 import json
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from inspect_ai.model import ModelCost, ModelInfo, ModelOutput, get_model, set_model_info
-from parallax import agents, cli, plan
+from parallax import agents, cli, controls, plan
 from parallax.agents import Product
 from parallax.agents import controls as replay
 from parallax.controls import kill, mutate_approvals, mutate_files, outcome
@@ -14,10 +15,14 @@ from parallax.models import (
     ApprovalAnswer,
     ApprovalDecision,
     CheckResult,
+    CommandCheck,
+    CommandOutcome,
     Evidence,
     Mutation,
     MutationExpect,
+    StateDiff,
     StepsCheck,
+    WorldEvidence,
 )
 from parallax.scoring import without_steps
 from parallax.task import load_task
@@ -190,3 +195,33 @@ async def test_a_mutant_that_leaves_the_workspace_fails_alone(tmp_path: Path) ->
     (tmp_path / "oracle").mkdir()
     found = await kill(task, Evidence.model_construct(workspace=tmp_path / "oracle"), m)
     assert not found.ok and "leaves the workspace" in found.detail
+
+
+async def test_a_mutant_with_changed_files_shows_the_judge_no_old_command_outcome(tmp_path, monkeypatch) -> None:
+    """A deleted page passed as written, because the judge still read the check that had parsed the original."""
+    task = load_task(Path(__file__).parents[2] / "tasks" / "core" / "research-grounded-images")
+    gone = next(m for m in task.mutations.mutations if m.id == "no-file")
+    commands = {c.id for c in task.checks.checks if isinstance(c, CommandCheck)}
+    assert commands and commands.isdisjoint(gone.must_fail)
+    (tmp_path / "roundup.md").write_text("the page")
+
+    def ran(said: str) -> dict[str, CommandOutcome]:
+        return {c: CommandOutcome(exit=0, stdout=said, stderr="", error=None) for c in commands}
+
+    async def verify(files, checks):
+        assert {c.id for c in checks} == commands
+        return ran("new")
+
+    async def grade(task, ev):
+        assert ev.verify == ran("new") and not (ev.workspace / "roundup.md").exists()
+        return SimpleNamespace(checks=())
+
+    monkeypatch.setattr(controls, "verify", verify)
+    monkeypatch.setattr(controls, "grade", grade)
+    world = WorldEvidence(
+        seed_now=task.now, seed_state={}, final={}, diff=StateDiff(tables={}), calls=(), internal_error=None
+    )
+    oracle = Evidence(
+        answers=("Done.",), world=world, workspace=tmp_path, seed_files=None, verify=ran("old"), persona_tz="UTC"
+    )
+    await kill(task, oracle, gone)

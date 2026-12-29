@@ -29,7 +29,7 @@ ones. It also records `same_vendor` when a judge and the agent's model come from
   `parallax/judge.py`, DeepSeek V4.1 Flash 1017. `OPENROUTER_API_KEY` pays for it, inside the run's budget.
 - `PARALLAX_JUDGE_PROVIDERS` (comma-separated, in preference order) holds the panel to those hosts. Set it when some of
   a model's hosts ignore the reply schema. Unset, the panel skips the hosts in `IGNORED_HOSTS`, measured to drop evidence
-  on long calls.
+  on long calls or to answer with an empty list.
 - `parallax check` uses the same judges for the oracle, null controls and mutants, so it makes paid model calls.
   `parallax check --lint-only` runs offline.
 - `inspect score LOG --action overwrite --overwrite` grades a saved log again without running the agent. It makes paid model calls

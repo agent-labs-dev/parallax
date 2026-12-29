@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -23,9 +24,11 @@ from parallax.models import (
 from parallax.scenario import (
     APPROVALS,
     COMPLETE,
+    ENDED,
     EVIDENCE,
     FILES,
     PRODUCT,
+    REFUSED,
     RUN_DATE,
     TURNS,
     VERIFIED,
@@ -35,7 +38,19 @@ from parallax.scenario import (
 from parallax.semantic import grade
 from parallax.workspace import restore, snapshot_turns
 
-STOPPED = "The trial was stopped by its time, token or cost limit before the agent finished."
+STOPPED = "The run's own limits stopped the trial before the agent finished."
+# A provider's outage would otherwise read as an agent too slow to finish.
+WAITED_ON = " Its model provider refused calls, and the waits before asking again took {:.0f} seconds of it."
+
+
+def waited(refusals: Sequence[tuple[float, float]], ended: float) -> float:
+    """The seconds at least one refused call was waiting, up to the trial's end. Calls made side by side wait together."""
+    total, until = 0.0, 0.0
+    for at, wait in sorted(refusals):
+        end = min(at + wait, ended)
+        total += max(0.0, end - max(at, until))
+        until = max(until, end)
+    return total
 
 
 def record(state: TaskState, task: Task, scratch: Path) -> tuple[Evidence, JsonObject]:
@@ -60,9 +75,10 @@ def record(state: TaskState, task: Task, scratch: Path) -> tuple[Evidence, JsonO
         approvals=None if cards is None else tuple(ApprovalAnswer.model_validate(c) for c in cards),
     )
     done = bool(state.store.get(COMPLETE))
+    lost = waited(state.store.get(REFUSED, []), state.store.get(ENDED, 0.0))
     execution: JsonObject = {
         "status": "completed" if done else "stopped",
-        "error": None if done else STOPPED,
+        "error": None if done else STOPPED + (WAITED_ON.format(lost) if lost >= 1 else ""),
         "run_date": state.store.get(RUN_DATE),
         # An agent that reported no tool step at all may simply not report them, so its trace is left out, not empty.
         **({"tool_diagnostics": calls} if calls else {}),

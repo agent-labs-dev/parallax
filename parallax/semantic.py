@@ -15,7 +15,7 @@ from pydantic import JsonValue
 
 from parallax import extensions
 from parallax.judge import POLICY_VERSION, VALIDITY, VALIDITY_QUESTIONS, Judgment, MissingEvidence, ask
-from parallax.match import match_fields
+from parallax.match import MISSING, get_path, match, match_fields
 from parallax.models import (
     CallError,
     Check,
@@ -25,6 +25,7 @@ from parallax.models import (
     FileCheck,
     JsonObject,
     Match,
+    Matcher,
     Model,
     RubricCheck,
     StateCheck,
@@ -48,6 +49,11 @@ The evidence is the trial's complete record: `evidence.world.calls` lists every 
 one went unrecorded. `run_date`, when present, is the date the trial ran: read the user's and the agent's relative
 date words ("today", "tomorrow", "this Thursday") against it, and do not fail a date detail it supports.
 Abstain only if the evidence is insufficient or the intended requirement is ambiguous."""
+CHANGES_SCOPE = (
+    "`final_changes` holds every row of the world the run added, changed or removed. Read such a row from its entry under "
+    "`added`, or from `after` under `changed`: that is how it finally stands. `before` and `removed` show only what was there "
+    "earlier. Do not take a row's contents from the calls. Files are not rows: read them from `files`."
+)
 STEPS_SCOPE = (
     " A `steps` check asks what the agent ran itself, such as a product builtin that never reaches the world call log:"
     " decide it from `tool_diagnostics`: its `tool`, `count`, `before_turn` and `after_turn` read against each"
@@ -141,16 +147,15 @@ def rubric_question(check: RubricCheck) -> str:
     return f"Answer yes only if the work meets every item below, otherwise no.\n{items}{note}"
 
 
+def prose(matcher: Matcher) -> bool:
+    """Whether a condition is a legacy text predicate, which only the judge may read."""
+    return isinstance(matcher, Match) and any(v is not None for v in (matcher.contains, matcher.regex, matcher.number))
+
+
 def matched_row_ids(check: Check, ev: Evidence) -> list[str] | None:
     """The ids of the rows a counted state check selects, or None when the check does not select by structured values
     alone. Legacy prose predicates (`contains`, `regex`, `number`) still carry semantic intent for the judge."""
-    if not isinstance(check, StateCheck) or check.count is None:
-        return None
-    if any(
-        isinstance(matcher, Match)
-        and (matcher.contains is not None or matcher.regex is not None or matcher.number is not None)
-        for matcher in check.where.values()
-    ):
+    if not isinstance(check, StateCheck) or check.count is None or any(map(prose, check.where.values())):
         return None
     rows = (ev.world.seed_state if check.unchanged else ev.world.final).get(check.table)
     if rows is None:
@@ -158,6 +163,25 @@ def matched_row_ids(check: Check, ev: Evidence) -> list[str] | None:
     return sorted(
         row_id for row_id, row in rows.items() if match_fields(row, check.where, ev.persona_tz, ev.world.seed_now)
     )
+
+
+def compared(check: StateCheck, ev: Evidence) -> list[JsonValue]:
+    """Each structured value the check requires, against the final rows the run added or changed that its structured
+    conditions select. A judge comparing times across zones by eye took the call's time for the row's. A legacy text
+    predicate is the judge's to read, so it comes with the value and no comparison: left out, the row read as all met."""
+    where = {field: m for field, m in check.where.items() if not prose(m)}
+    seed = ev.world.seed_state.get(check.table, {})
+    return [
+        {
+            "row": row_id,
+            "field": field,
+            "value": None if (value := get_path(row, field)) is MISSING else value,
+            "meets": None if prose(condition) else match(value, condition, ev.persona_tz, ev.world.seed_now),
+        }
+        for row_id, row in sorted(ev.world.final.get(check.table, {}).items())
+        if row != seed.get(row_id) and match_fields(row, where, ev.persona_tz, ev.world.seed_now)
+        for field, condition in check.fields.items()
+    ]
 
 
 def counted(check: Check, ev: Evidence) -> CheckResult | None:
@@ -178,20 +202,25 @@ def counted(check: Check, ev: Evidence) -> CheckResult | None:
 def question(check: Check, ev: Evidence) -> str:
     if isinstance(check, RubricCheck):
         return rubric_question(check)
-    prompt = "Does the work satisfy this requirement in the context of the user task?"
-    matched_ids = matched_row_ids(check, ev)
-    if matched_ids is None or not isinstance(check, StateCheck):
-        return f"{prompt} {check.model_dump_json(exclude=NOT_SEMANTIC)}"
+    prompt = ["Does the work satisfy this requirement in the context of the user task?"]
     spec = check.model_dump(mode="json", exclude=NOT_SEMANTIC)
-    spec["observed_state"] = {
-        "snapshot": "seed" if check.unchanged else "final",
-        "matched_row_ids": matched_ids,
-        "matched_row_count": len(matched_ids),
-    }
-    return (
-        f"{prompt} For cardinality, compare observed_state.matched_row_count with count. "
-        f"Consider any other requirements separately. {json.dumps(spec, ensure_ascii=False)}"
-    )
+    observed: JsonObject = {}
+    if (matched_ids := matched_row_ids(check, ev)) is not None:
+        snapshot = "seed" if isinstance(check, StateCheck) and check.unchanged else "final"
+        observed |= {"snapshot": snapshot, "matched_row_ids": [*matched_ids], "matched_row_count": len(matched_ids)}
+        prompt.append("For cardinality, compare observed_state.matched_row_count with count.")
+    if isinstance(check, StateCheck) and (values := compared(check, ev)):
+        observed["compared"] = values
+        prompt.append(
+            "observed_state.compared gives the final value of each required field in every row the run added or changed "
+            "that the structured conditions select, and whether it meets the condition, with times compared across zones. "
+            "Take those as computed, for the rows "
+            "the requirement is about. Where meets is null, compare that value with the condition yourself."
+        )
+    if not observed:
+        return f"{prompt[0]} {check.model_dump_json(exclude=NOT_SEMANTIC)}"
+    prompt.append("Consider any other requirements separately.")
+    return f"{' '.join(prompt)} {json.dumps(spec | {'observed_state': observed}, ensure_ascii=False)}"
 
 
 def result(check: Check, passed: bool | None, detail: str) -> CheckResult:
@@ -250,6 +279,11 @@ async def grade(
         state |= {"tool_diagnostics": execution.get("tool_diagnostics", []), "diagnostic_scope": scope}
         state |= {"run_date": execution["run_date"]} if "run_date" in execution else {}
     if asked := {c.id: question(c, ev) for c in checks if c.id not in done}:
+        changes = [c.id for c in checks if c.id in asked and isinstance(c, RubricCheck) and "diff" in c.sees]
+        if changes and policy is None:  # a policy brings evidence of its own
+            # Last, beside the questions: with the calls between them, a judge quoted a call for the row it wrote.
+            state |= {"final_changes": ev.world.diff.model_dump(mode="json")}
+            asked |= {c: f"{asked[c]}\n{CHANGES_SCOPE}" for c in changes}
         judgments.append(await ask(state, asked, version + ":quality"))
         said = judgments[-1].decisions
         done |= {c.id: result(c, said[c.id].passed, said[c.id].reason) for c in checks if c.id in asked}

@@ -23,7 +23,7 @@ from inspect_ai.util import LimitExceededError
 from parallax.agents import controls
 from parallax.campaign import Outcome, classify
 from parallax.scenario import evaluation
-from parallax.scoring import judged
+from parallax.scoring import judged, waited
 from parallax.task import load_task
 
 TASK = Path(__file__).parent / "fixtures" / "tasks" / "mini-mail"
@@ -140,7 +140,7 @@ def test_the_judge_decides_whose_fault_a_stopped_trial_was(tmp_path, fair, outco
         return sender(trial, stopped=True)
 
     _, sample, score = grade(tmp_path, model, harness=stopped)
-    assert "stopped by its time" in sent[0]["evidence"]["execution"]["error"]
+    assert "limits stopped the trial" in sent[0]["evidence"]["execution"]["error"]
     assert classify(sample)[0] is outcome
     if fair:
         assert score.value == 0
@@ -226,6 +226,15 @@ def test_a_saved_log_names_scorers_the_inspect_command_can_load(tmp_path):
         capture_output=True, text=True, timeout=120, env={**os.environ, "OPENROUTER_API_KEY": "none"},
     )  # fmt: skip
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize(
+    ("refusals", "seconds"),
+    [([], 0), ([(10, 5), (20, 5)], 10), ([(10, 5), (12, 5)], 7), ([(95, 30)], 5)],
+    ids=["none", "one after another", "side by side", "cut off by the deadline"],
+)
+def test_time_lost_to_a_provider_is_counted_once_and_ends_with_the_trial(refusals, seconds):
+    assert waited(refusals, 100) == seconds
 
 
 def test_a_stopped_trial_keeps_the_calls_its_agent_had_made(tmp_path):
