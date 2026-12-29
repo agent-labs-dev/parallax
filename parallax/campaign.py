@@ -38,6 +38,7 @@ from parallax.budget import CampaignBudget, Hold
 from parallax.scenario import COMPLETE, PLAN
 
 ADMITTED = "parallax:admitted"
+SETTLED = {PLAN: "the tasks, or their versions"}  # what a resume may not change, as its error names it
 # OpenRouter never bills an error with no output. A gateway's own timeout (504, 52x) may hide a reply that was billed.
 UNBILLED = frozenset([*range(400, 500), 500, 502, 503])
 
@@ -205,12 +206,18 @@ def run(
     if not 0 <= judge_usd < reserve_usd:
         raise ValueError("the judge's share must be smaller than the trial's reservation")
     evals = list(evals)
-    plans = {e.name: (e.metadata or {}).get(PLAN) for e in evals}
+    asked = {e.name: e.metadata or {} for e in evals}
     earlier = list_eval_logs(str(log_dir)) if log_dir.exists() else []
     for info in earlier:
         saved = read_eval_log(info, header_only=True).eval
-        if saved.task in plans and (saved.metadata or {}).get(PLAN) != plans[saved.task]:  # Inspect compares ids alone
-            raise ValueError(f"{log_dir} ran other tasks, or other versions of them; start a new directory")
+        if saved.task not in asked:
+            continue
+        kept = saved.metadata or {}  # Inspect compares task ids alone, and names its own flags when it refuses
+        changed = [SETTLED.get(k, k) for k, v in asked[saved.task].items() if kept.get(k) != v]
+        if saved.model != str(model):
+            changed.append(f"the model ({saved.model})")
+        if changed:
+            raise ValueError(f"{log_dir} was started with other settings: {', '.join(changed)}. Start a new directory")
     if _campaign is not None:
         raise RuntimeError("a campaign is already running in this process")
     journal = log_dir / "budget.jsonl"

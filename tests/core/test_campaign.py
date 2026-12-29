@@ -148,7 +148,7 @@ def test_a_changed_task_never_inherits_its_old_verdict(tmp_path, monkeypatch):
     go(tmp_path, bill)
     changed = load_task(TASK).model_copy(update={"hash": "b" * 64})
     monkeypatch.setitem(globals(), "load_task", lambda _: changed)
-    with pytest.raises(ValueError, match="other versions"):
+    with pytest.raises(ValueError, match="or their versions"):
         go(tmp_path, bill)
     assert bill == {"agent": 1, "judge": 1}
 
@@ -259,3 +259,20 @@ def test_a_stop_by_the_reserve_is_never_scored_as_the_agents(tmp_path):
         evals, tmp_path, model=mock("agent", bill), judge=mock("judge", bill), budget_usd=9, reserve_usd=3, judge_usd=1
     )
     assert trial.outcome is Outcome.INVALID and "reserve more" in trial.detail
+
+
+def test_a_resume_with_other_settings_is_refused_by_name(tmp_path):
+    bill: Counter[str] = Counter()
+
+    def again(model: str):
+        evals = [evaluation([load_task(TASK)], harness(), judged(), name="h")]
+        return campaign.run(
+            evals, tmp_path, model=mock(model, bill), judge=mock("judge", bill),
+            budget_usd=10, reserve_usd=3, judge_usd=1,
+        )  # fmt: skip
+
+    again("agent")
+    paid = bill.copy()
+    with pytest.raises(ValueError, match="the model .mockllm/agent."):
+        again("other")
+    assert bill == paid
