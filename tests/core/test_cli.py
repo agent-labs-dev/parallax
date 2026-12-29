@@ -108,3 +108,8 @@ def test_a_resume_with_another_deadline_is_refused_by_name(offline, tmp_path, ca
     assert run(tmp_path / "out", "--harness", "oracle") == cli.OK
     assert run(tmp_path / "out", "--harness", "oracle", "--deadline", "60") == cli.USAGE
     assert "other settings: --deadline" in capsys.readouterr().err
+
+
+def test_a_model_whose_retries_the_budget_cannot_see_is_refused(offline, tmp_path, capsys):
+    assert run(tmp_path, "--harness", "oracle", "--model", "openai/gpt-5") == cli.USAGE
+    assert "OpenRouter" in capsys.readouterr().err

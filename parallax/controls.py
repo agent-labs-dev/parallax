@@ -33,7 +33,7 @@ from parallax.models import (
     WorldEvidence,
 )
 from parallax.paired import Side, cell, side, why
-from parallax.scenario import Harness, Trial, evaluation, planned
+from parallax.scenario import ACCOUNT, Harness, Trial, evaluation, planned
 from parallax.scoring import ask, judged, record, without_steps
 from parallax.semantic import grade_evidence
 from parallax.workspace import archive, verify
@@ -265,15 +265,15 @@ def evaluations(tasks: Sequence[Task], account: str | None = None) -> list[Eval]
     evals = []
     for name in (ORACLE, *NULLS):
         product = agents.load(name)
-        evals.append(
-            evaluation(
-                tasks,
-                signed_in(product.open, account) if account else product.open,
-                proven() if name == ORACLE else judged(steps=False),
-                name=name,
-                sandbox=("docker", str(product.compose)) if product.compose else None,
-            )
+        control = evaluation(
+            tasks,
+            signed_in(product.open, account) if account else product.open,
+            proven() if name == ORACLE else judged(steps=False),
+            name=name,
+            sandbox=("docker", str(product.compose)) if product.compose else None,
         )
+        control.metadata = {**(control.metadata or {}), ACCOUNT: account}
+        evals.append(control)
     return evals
 
 

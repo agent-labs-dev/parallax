@@ -184,3 +184,29 @@ def test_a_task_that_needs_the_seeds_clock_is_refused(tmp_path):
     toml.write_text(toml.read_text().replace('requires = ["mcp"', 'requires = ["mcp", "world_clock"'))
     with pytest.raises(ValueError, match="needs the seed's clock"):
         evaluation([load_task(root)], sender, judged())
+
+
+def test_a_stopped_trial_keeps_the_calls_its_agent_had_made(tmp_path):
+    """The agent hands back its messages only when it finishes, so a stopped turn looked like one with no steps."""
+    calls = [ToolCall(id=str(n), function="mcp__world__mail_send", arguments=SEND) for n in (1, 2)]
+    replies = [ModelOutput.for_tool_call("agent", c.function, SEND, tool_call_id=c.id) for c in calls]
+
+    @asynccontextmanager
+    async def stopped(trial):
+        @agent
+        def product():
+            async def execute(state: AgentState, turn) -> AgentState:
+                under_test = get_model("mockllm/agent", custom_outputs=replies, memoize=False)
+                first = await under_test.generate(state.messages)
+                done = ChatMessageTool(content="sent", tool_call_id="1")
+                await under_test.generate([*state.messages, first.message, done])
+                raise LimitExceededError("time", value=2, limit=1)
+
+            return execute
+
+        yield product()
+
+    model, sent = judge()
+    grade(tmp_path, model, harness=stopped)
+    seen = sent[0]["evidence"]["execution"]["tool_diagnostics"]
+    assert [(s["name"], s["output"]) for s in seen] == [("mail_send", "sent"), ("mail_send", None)]
