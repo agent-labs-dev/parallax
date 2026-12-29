@@ -193,6 +193,25 @@ def test_a_retried_call_is_charged_again_only_if_it_may_have_been_billed(tmp_pat
     assert f'"charge_usd":{charged}' in (tmp_path / "budget.jsonl").read_text().splitlines()[-1]
 
 
+@pytest.mark.parametrize(
+    ("report", "booked"),
+    [({"cost": 0.25, "is_byok": False}, 3.25), ({"cost": 0.25, "is_byok": True}, 13.0), ({}, 13.0)],
+    ids=["reported", "own-key-at-the-host", "unreported"],
+)
+def test_a_call_is_booked_at_what_openrouter_charged_for_it(tmp_path, monkeypatch, report, booked):
+    api = type(get_model("mockllm/agent").api)
+    generate = api.generate
+
+    async def reported(self, *args, **kwargs):
+        output, call = await generate(self, *args, **kwargs)
+        call.response = {"usage": report}
+        return output, call
+
+    monkeypatch.setattr(api, "generate", reported)
+    go(tmp_path, Counter(), calls=12, reserve=20)
+    assert f'"charge_usd":{booked}' in (tmp_path / "budget.jsonl").read_text().splitlines()[-1]
+
+
 @pytest.mark.parametrize(("reason", "outcome"), [(NOT_APPLICABLE, Outcome.NA), ("judge_abstained", Outcome.INVALID)])
 def test_a_trial_without_a_verdict_is_never_a_zero(tmp_path, reason, outcome):
     (trial,) = go(tmp_path, Counter(), reason=reason)
