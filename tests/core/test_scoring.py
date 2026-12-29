@@ -12,7 +12,6 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-import anyio
 import pytest
 from inspect_ai import eval as run_eval
 from inspect_ai import score as rescore
@@ -24,7 +23,7 @@ from inspect_ai.util import LimitExceededError
 from parallax.agents import controls
 from parallax.campaign import Outcome, classify
 from parallax.scenario import evaluation
-from parallax.scoring import judged
+from parallax.scoring import judged, waited
 from parallax.task import load_task
 
 TASK = Path(__file__).parent / "fixtures" / "tasks" / "mini-mail"
@@ -229,39 +228,10 @@ def test_a_saved_log_names_scorers_the_inspect_command_can_load(tmp_path):
     assert done.returncode == 0, done.stdout + done.stderr
 
 
-@pytest.mark.parametrize("refused", [True, False], ids=["provider refuses", "agent is slow"])
-def test_the_judge_is_told_when_the_provider_used_up_the_time(tmp_path, monkeypatch, refused):
-    """A rate-limited agent looked to the judge like one that had been too slow."""
-
-    class Refused(Exception):
-        status_code = 429
-
-    class Provider:
-        async def reply(self, input, tools, tool_choice, config):
-            if refused:
-                raise Refused
-            await anyio.sleep(60)
-
-    @asynccontextmanager
-    async def asks(trial):
-        @agent
-        def product():
-            async def execute(state: AgentState, turn) -> AgentState:
-                await get_model().generate("hello")
-                return state
-
-            return execute
-
-        yield product()
-
-    under_test = get_model("mockllm/refused", custom_outputs=Provider().reply, memoize=False)
-    monkeypatch.setattr(type(under_test.api), "should_retry", lambda self, ex: isinstance(ex, Refused))
-    model, sent = judge()
-    log = run_eval(
-        evaluation([load_task(TASK)], asks, judged(), deadline_s=3),
-        model=under_test, model_roles={"grader": model}, log_dir=str(tmp_path), display="none",
-    )[0]  # fmt: skip
-    assert log.samples and log.samples[0].limit
-    error = sent[0]["evidence"]["execution"]["error"]
-    assert "limits stopped the trial" in error
-    assert ("provider refused or queued" in error) is refused
+@pytest.mark.parametrize(
+    ("refusals", "seconds"),
+    [([], 0), ([(10, 5), (20, 5)], 10), ([(10, 5), (12, 5)], 7), ([(95, 30)], 5)],
+    ids=["none", "one after another", "side by side", "cut off by the deadline"],
+)
+def test_time_lost_to_a_provider_is_counted_once_and_ends_with_the_trial(refusals, seconds):
+    assert waited(refusals, 100) == seconds

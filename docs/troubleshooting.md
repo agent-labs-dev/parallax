@@ -17,10 +17,11 @@ is.
 
 - **It faulted.** The product, its container or the world raised an error. The trial is tried again (`--retries`), and
   running the same command with the same `--out` tries it once more.
-- **Its reserve ran out.** `--reserve` must cover the worst case of the trial's next model call. Raise it.
+- **Its reserve ran out.** `--reserve` must cover the worst case of the trial's next model call. Raise it, in a new `--out`.
 - **It ran out of time.** `--deadline` is the run's limit, not the product's, so a trial it stops counts only when the
   judges find that what it did is fair evidence.
 - **The judges did not settle a check.** They disagreed, could not tell, or gave no valid reply. See [judging](judging.md).
+  Running the same command again does not ask them again; `inspect score` on the log does.
 
 A run where more than 10% of trials have no verdict exits 1: it measured the environment, not the agent.
 

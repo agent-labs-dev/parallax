@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import secrets
 import signal
+import time
 from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -35,12 +36,13 @@ from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import LimitExceededError, store
 
 from parallax.budget import CampaignBudget, Hold
-from parallax.scenario import COMPLETE, DEADLINE, LEFT_OUT, PLAN
+from parallax.scenario import COMPLETE, DEADLINE, LEFT_OUT, PLAN, REFUSED
 
 ADMITTED = "parallax:admitted"
 # What a resume may not change, as its error names it.
 SETTLED = {PLAN: "the tasks, or their versions", DEADLINE: "--deadline", LEFT_OUT: "the tasks left out"}
-# OpenRouter never bills an error with no output. A gateway's own timeout (504, 52x) may hide a reply that was billed.
+# OpenRouter never bills an error with no output. Inspect reports a refusal only when it asks
+# again, so a call's last one stays booked at its worst case. A gateway's timeout (504, 52x) may hide a billed reply.
 UNBILLED = frozenset([*range(400, 500), 500, 502, 503])
 
 
@@ -65,7 +67,9 @@ class Purse:
     def open(self, usd: float) -> str:
         if self.committed + usd > self.ceiling + 1e-9:
             # What a call might cost decides this, not what the agent did, so it is never the agent's failure.
-            raise refused(f"the trial's ${self.ceiling:g} cannot hold another ${usd:g}: reserve more for each trial")
+            raise refused(
+                f"the trial's ${self.ceiling:g} cannot hold another ${usd:g}: reserve more for each trial, in a new directory"
+            )
         call = secrets.token_hex(8)
         self.calls[call] = usd
         return call
@@ -165,6 +169,7 @@ class Spend(Hooks):
     async def on_model_retry(self, data: ModelRetry) -> None:
         if data.status_code in UNBILLED:
             purse().settle(_call.get(), 0.0)
+        store().set(REFUSED, [*store().get(REFUSED, []), [time.time(), data.wait_time]])
 
     async def on_model_usage(self, data: ModelUsageData) -> None:
         trial, cost = purse(), charged(data)

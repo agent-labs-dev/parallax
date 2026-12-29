@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import subprocess
@@ -19,6 +20,7 @@ from inspect_ai.scorer import Score, accuracy, scorer
 from parallax import campaign
 from parallax.campaign import Outcome, remote_spend
 from parallax.scenario import COMPLETE, NOW, evaluation
+from parallax.scoring import judged as judge_panel
 from parallax.task import load_task
 
 TASK = Path(__file__).parents[2] / "tests/core/fixtures/tasks/mini-mail"
@@ -309,3 +311,37 @@ def test_a_resume_with_other_settings_is_refused_by_name(tmp_path):
     with pytest.raises(ValueError, match="the model .mockllm/agent."):
         again("other")
     assert bill == paid
+
+
+@pytest.mark.parametrize("refused", [True, False], ids=["provider refuses", "agent is slow"])
+def test_the_judge_is_told_when_a_provider_used_up_the_time(tmp_path, monkeypatch, refused):
+    """A rate-limited agent looked to the judge like one that had been too slow."""
+
+    class Refused(Exception):
+        status_code = 429
+
+    bill: Counter[str] = Counter()
+    under_test, asked = mock("agent", bill), []
+    set_model_info(
+        "mockllm/panel", ModelInfo(cost=ModelCost(input=0, output=0, input_cache_write=0, input_cache_read=0))
+    )
+    api = type(under_test.api)
+    generate = api.generate
+
+    async def answers(self, input, tools, tool_choice, config):
+        if "agent" not in self.model_name:
+            asked.append(input)
+            return await generate(self, input, tools, tool_choice, config)
+        if refused:
+            raise Refused
+        await anyio.sleep(60)
+
+    monkeypatch.setattr(api, "generate", answers)
+    monkeypatch.setattr(api, "should_retry", lambda self, ex: isinstance(ex, Refused))
+    campaign.run(
+        [evaluation([load_task(TASK)], harness(), judge_panel(), deadline_s=4)], tmp_path, model=under_test,
+        judge=mock("panel", bill, priced=False), budget_usd=9, reserve_usd=3, judge_usd=1, retries=0,
+    )  # fmt: skip
+    execution = json.loads(asked[0][1].text)["evidence"]["execution"]
+    assert "limits stopped the trial" in execution["error"]
+    assert ("provider refused calls" in execution["error"]) is refused

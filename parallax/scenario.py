@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -26,7 +27,7 @@ from inspect_ai.model import ChatMessage, ChatMessageAssistant, ChatMessageTool,
 from inspect_ai.scorer import Scorer
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.tool import Tool, ToolDef, ToolError, ToolParams
-from inspect_ai.util import Limit, SandboxEnvironmentType, sample_limits, store, time_limit
+from inspect_ai.util import Limit, SandboxEnvironmentType, store, time_limit
 from pydantic import JsonValue
 
 from parallax.models import (
@@ -53,7 +54,8 @@ logger = logging.getLogger(__name__)
 _MCP_PREFIX = re.compile(r"^(?:mcp__world__|mcp_world_|world__|world\.|world/)")
 
 EVIDENCE = "parallax:evidence"
-WAITED = "parallax:waited_s"  # how much of the trial went to a provider that refused or queued its model calls
+REFUSED = "parallax:refused"  # each time a provider refused a model call: when, and how long before it was asked again
+ENDED = "parallax:ended"
 COMPLETE = "parallax:complete"  # absent when the trial faulted or was stopped: never a plain failure
 TURNS = "parallax:turns"  # what was delivered and answered, turn by turn
 FILES = "parallax:files"  # turn -> the workspace after it; "final" is how the trial left it
@@ -179,7 +181,6 @@ def scenario(harness: Harness, deadline_s: float | None) -> Solver:
         task = planned(state)
         store().set(RUN_DATE, run_date(task))
         trial = Trial(task)
-        waited = waiting()
         try:
             # From here, not from the sample's start: waiting for the campaign's budget is not the agent's time.
             with time_limit(deadline_s) as trial.limit:
@@ -187,7 +188,7 @@ def scenario(harness: Harness, deadline_s: float | None) -> Solver:
                     await converse(state, trial.task, trial.world, agent)
             store().set(COMPLETE, True)
         finally:
-            store().set(WAITED, waiting() - waited)
+            store().set(ENDED, time.time())
             store().set(EVIDENCE, trial.world.evidence().model_dump(mode="json"))
             if Capability.WORKSPACE in task.meta.requires:
                 # Shielded: a trial its limit stopped still shows what it had done.
@@ -196,12 +197,6 @@ def scenario(harness: Harness, deadline_s: float | None) -> Solver:
         return state
 
     return solve
-
-
-def waiting() -> float:
-    """The sample's seconds so far that Inspect does not count as work: retries, and calls queued for a connection."""
-    limits = sample_limits()
-    return limits.time.usage - limits.working.usage
 
 
 def canonical_tool_name(name: str) -> str:
