@@ -28,6 +28,9 @@ dependencies = [
     "opentelemetry-sdk",
     # Runs tasks: samples, sandboxes, limits, scoring and logs (`parallax.scenario`).
     "inspect-ai>=0.3.298,<0.4",
+    # Inspect's sandbox bridge needs openai to start, and anthropic for the wire that keeps reasoning apart from text.
+    "openai>=3.59,<4",
+    "anthropic>=2.0,<3",
 ]
 
 [project.optional-dependencies]
@@ -103,6 +106,8 @@ packages = ["parallax"]
 artifacts = [
     "parallax/harnesses/manifests/*.toml",
     "parallax/*.Dockerfile",
+    "parallax/agents/*.Dockerfile",
+    "parallax/agents/*.yaml",
 ]
 
 [tool.hatch.build.targets.wheel.force-include]

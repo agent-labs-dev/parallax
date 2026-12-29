@@ -1,0 +1,18 @@
+# Neither container has a network: the model and the world reach the agent through Inspect's bridge.
+services:
+  default:
+    image: parallax-hermes:f0d94882
+    build:
+      context: .
+      dockerfile: hermes.Dockerfile
+    init: true
+    command: tail -f /dev/null
+    network_mode: none
+  verify:
+    image: parallax-verify:py3.13
+    build:
+      context: ..
+      dockerfile: verify.Dockerfile
+    init: true
+    command: tail -f /dev/null
+    network_mode: none
