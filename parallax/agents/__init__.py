@@ -22,6 +22,7 @@ class Product:
     open: Harness
     compose: Path | None = None  # a product with none needs no sandbox of its own
     can: frozenset[Capability] = WORLD_ONLY  # what a task may require of it
+    needs_model: bool = False  # it has none of its own, so a run must name one
 
 
 def builtin(name: str) -> Product | None:
@@ -29,7 +30,7 @@ def builtin(name: str) -> Product | None:
 
     match name:
         case "hermes":
-            return Product(hermes.hermes, hermes.COMPOSE, WITH_FILES | {Capability.MEMORY})
+            return Product(hermes.hermes, hermes.COMPOSE, WITH_FILES | {Capability.MEMORY}, needs_model=True)
         case "oracle":
             return Product(controls.oracle, controls.COMPOSE, WITH_FILES | {Capability.MEMORY})
         case "null-claim":

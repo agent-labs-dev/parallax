@@ -13,6 +13,7 @@ from parallax.judge import OPENROUTER_BASE_URL, JudgeConfig, providers_from_env
 from parallax.models import Capability, Task
 
 OPENROUTER = "openrouter/"
+HIDDEN_RETRIES = 0  # the HTTP client's own, which the budget never sees. Inspect retries instead, and each try is held
 
 
 def eligible(tasks: Sequence[Task], products: Mapping[str, Product]) -> tuple[list[Task], dict[str, str]]:
@@ -40,7 +41,7 @@ def agent(name: str, config: GenerateConfig) -> Model:
     A host then refuses every request with an optional argument in a tool, so the harness never gets a reply.
     """
     return (
-        get_model(name, config=config, strict_tools=False)
+        get_model(name, config=config, strict_tools=False, max_retries=HIDDEN_RETRIES)
         if name.startswith(OPENROUTER)
         else get_model(name, config=config)
     )
@@ -50,7 +51,7 @@ def judges(models: Iterable[str]) -> list[Model]:
     """The panel on OpenRouter, held to hosts that enforce the reply's schema."""
     config = JudgeConfig(base_url=OPENROUTER_BASE_URL, api_key="", providers=providers_from_env())
     provider = config.routing()["provider"]
-    return [get_model(OPENROUTER + name, provider=provider) for name in models]
+    return [get_model(OPENROUTER + name, provider=provider, max_retries=HIDDEN_RETRIES) for name in models]
 
 
 def price(model: str, client: httpx.Client) -> None:

@@ -35,10 +35,11 @@ from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import LimitExceededError, store
 
 from parallax.budget import CampaignBudget, Hold
-from parallax.scenario import COMPLETE, PLAN
+from parallax.scenario import COMPLETE, DEADLINE, LEFT_OUT, PLAN
 
 ADMITTED = "parallax:admitted"
-SETTLED = {PLAN: "the tasks, or their versions"}  # what a resume may not change, as its error names it
+# What a resume may not change, as its error names it.
+SETTLED = {PLAN: "the tasks, or their versions", DEADLINE: "--deadline", LEFT_OUT: "the tasks left out"}
 # OpenRouter never bills an error with no output. A gateway's own timeout (504, 52x) may hide a reply that was billed.
 UNBILLED = frozenset([*range(400, 500), 500, 502, 503])
 
@@ -209,6 +210,7 @@ def run(
         raise ValueError("the judge's share must be smaller than the trial's reservation")
     evals = list(evals)
     asked = {e.name: e.metadata or {} for e in evals}
+    judges = [judge] if isinstance(judge, str | Model) else list(judge)
     earlier = list_eval_logs(str(log_dir)) if log_dir.exists() else []
     for info in earlier:
         saved = read_eval_log(info, header_only=True).eval
@@ -218,6 +220,9 @@ def run(
         changed = [SETTLED.get(k, k) for k, v in asked[saved.task].items() if kept.get(k) != v]
         if saved.model != str(model):
             changed.append(f"the model ({saved.model})")
+        panel = (saved.model_roles or {}).get("grader", [])
+        if [m.model for m in (panel if isinstance(panel, list) else [panel])] != list(map(str, judges)):
+            changed.append("the judges")
         if changed:
             raise ValueError(f"{log_dir} was started with other settings: {', '.join(changed)}. Start a new directory")
     if _campaign is not None:
@@ -232,7 +237,7 @@ def run(
                 [task_with(e, setup=admit()) for e in evals],
                 log_dir=str(log_dir),
                 model=model,
-                model_roles={"grader": judge if isinstance(judge, str | Model) else list(judge)},
+                model_roles={"grader": judges},
                 retry_attempts=retries,
                 retry_cleanup=False,  # a failed attempt's log is evidence
                 retry_on_error=0,  # Inspect's in-place retry drops the failed attempt's messages and spend

@@ -25,6 +25,7 @@ from parallax.task import SelectError, TaskError, discover, lint, lint_suites, r
 from parallax.world.hosting import HostingError
 
 if TYPE_CHECKING:
+    from parallax.campaign import Trial
     from parallax.paired import Side
 
 OK, FAILED, USAGE, ENVIRONMENT = 0, 1, 2, 3
@@ -38,6 +39,10 @@ logger = logging.getLogger("parallax")
 
 class UsageError(Exception):
     """A bad invocation: exit 2 with the message."""
+
+
+class EnvironmentFault(Exception):
+    """What a run needs is missing from this machine: exit 3 with the message."""
 
 
 def csv(value: str) -> tuple[str, ...]:
@@ -76,6 +81,8 @@ def cmd_run(a: argparse.Namespace) -> int:
     if a.dry_run:
         print("\n".join(t.id for t in tasks))
         return OK
+    if not a.model and (modelless := [name for name, product in products.items() if product.needs_model]):
+        raise UsageError(f"{', '.join(modelless)} runs on the model you name: give --model")
     configured = panel_from_env()
     judges = plan.judges(csv(a.judge) or (configured.models if configured else (DEFAULT_MODEL,)))
     with httpx.Client(timeout=30) as client:
@@ -94,11 +101,19 @@ def cmd_run(a: argparse.Namespace) -> int:
         max_samples=a.concurrency,
     )  # fmt: skip
     print(summary(out))
+    must_start(trials)
     lost = sum(t.outcome is not campaign.Outcome.VALID for t in trials) / len(trials)
     if lost > NO_VERDICT_SHARE:
         print(f"{lost:.0%} of trials have no verdict: this run measures the environment, not the agent")
         return FAILED
     return OK
+
+
+def must_start(trials: Sequence[Trial]) -> None:
+    from parallax.campaign import Outcome
+
+    if all(t.outcome is Outcome.MISSING for t in trials):
+        raise EnvironmentFault("no trial started: " + "; ".join(sorted({t.detail for t in trials})))
 
 
 def cmd_show(a: argparse.Namespace) -> int:
@@ -123,7 +138,7 @@ def named_side(spec: str) -> Side:
     from parallax.paired import harnesses, side
 
     log_dir, _, name = spec.rpartition(":") if not Path(spec).is_dir() else (spec, "", "")
-    if not Path(log_dir).is_dir():
+    if not log_dir or not Path(log_dir).is_dir():
         raise UsageError(f"{spec}: no such run directory")
     found = [name] if name else harnesses(Path(log_dir))
     if len(found) != 1:
@@ -206,11 +221,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (UsageError, TaskError, SelectError, JudgeConfigError, ValueError) as exc:
         print(f"parallax: {exc}", file=sys.stderr)
         return USAGE
-    except (BoxError, HarnessError, HostingError, httpx.HTTPError) as exc:
+    except (BoxError, EnvironmentFault, HarnessError, HostingError, httpx.HTTPError) as exc:
         print(f"parallax: environment: {exc}", file=sys.stderr)
         return ENVIRONMENT
     except KeyboardInterrupt:
         return 130
+    except Exception as exc:
+        # Inspect's word for a missing key or tool. Its one home is private, and importing it takes a second.
+        from inspect_ai._util.error import PrerequisiteError
+
+        if not isinstance(exc, PrerequisiteError):
+            raise
+        print(f"parallax: environment: {exc}", file=sys.stderr)
+        return ENVIRONMENT
 
 
 if __name__ == "__main__":

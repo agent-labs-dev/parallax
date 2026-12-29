@@ -83,3 +83,28 @@ def test_a_dry_run_names_what_is_left_out_and_writes_nothing(offline, tmp_path, 
 )
 def test_bad_invocations_are_usage_errors(argv: list[str]) -> None:
     assert cli.main(argv) == cli.USAGE
+
+
+def test_a_harness_without_a_model_of_its_own_needs_one_named(capsys):
+    assert cli.main(["run", "--tasks", str(TASKS), "mini-mail", "--harness", "hermes", *BUDGET]) == cli.USAGE
+    assert "--model" in capsys.readouterr().err
+
+
+def test_a_missing_key_is_an_environment_error(monkeypatch, tmp_path, capsys):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    argv = ["run", "--tasks", str(TASKS), "mini-mail", "--harness", "oracle", *BUDGET, "--out", str(tmp_path)]
+    assert cli.main(argv) == cli.ENVIRONMENT
+    assert "OPENROUTER_API_KEY" in capsys.readouterr().err
+
+
+def test_a_run_that_could_not_start_is_an_environment_error(offline, monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("DOCKER_HOST", f"unix://{tmp_path}/none.sock")
+    monkeypatch.setattr(agents, "load", lambda name: Product(controls.oracle, controls.COMPOSE))
+    assert run(tmp_path / "out", "--harness", "oracle") == cli.ENVIRONMENT
+    assert "no trial started" in capsys.readouterr().err
+
+
+def test_a_resume_with_another_deadline_is_refused_by_name(offline, tmp_path, capsys):
+    assert run(tmp_path / "out", "--harness", "oracle") == cli.OK
+    assert run(tmp_path / "out", "--harness", "oracle", "--deadline", "60") == cli.USAGE
+    assert "other settings: --deadline" in capsys.readouterr().err
