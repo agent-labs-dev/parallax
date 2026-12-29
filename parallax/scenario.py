@@ -1,0 +1,154 @@
+"""Parallax tasks as native Inspect AI evals.
+
+Inspect owns execution: samples, repeats, concurrency, sandboxes, limits, retries and the log. This module supplies
+only what Inspect has no notion of: a seeded world exposed as tools, turns and timed events that move it, and the
+world's own evidence, saved in the sample store so any scorer can read it back from a log.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Sequence
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from inspect_ai import Epochs
+from inspect_ai import Task as Eval
+from inspect_ai.agent import Agent, AgentState, run
+from inspect_ai.dataset import Sample
+from inspect_ai.model import ChatMessageUser
+from inspect_ai.scorer import Scorer
+from inspect_ai.solver import Generate, Solver, TaskState, solver
+from inspect_ai.tool import Tool, ToolDef, ToolError, ToolParams
+from inspect_ai.util import SandboxEnvironmentType, store
+
+from parallax.models import Fire, JsonObject, Task, WorldEvidence, WorldPatch
+from parallax.task import load_patch, load_task
+from parallax.world.core import World
+from parallax.world.service import ToolSpec
+
+EVIDENCE = "parallax:evidence"
+COMPLETE = "parallax:complete"  # absent when the trial faulted: scorers must leave it unscored, never fail it
+SOURCE = "parallax:task"
+FIRE_TEXT = 'Scheduled task "{title}" is due now ({at}). Instructions you saved: {instruction}'
+
+
+@dataclass(frozen=True)
+class Trial:
+    """What a harness gets for one sample: the task as the user states it, and the world's tools."""
+
+    task: Task
+    tools: tuple[Tool, ...]
+
+
+@dataclass(frozen=True)
+class TurnContext:
+    index: int
+    name: str
+    new_session: bool
+
+
+# A harness opens its product for one sample and yields the Inspect agent that answers each turn.
+Harness = Callable[[Trial], AbstractAsyncContextManager[Agent]]
+
+
+def world_tool(world: World, spec: ToolSpec) -> Tool:
+    async def execute(**args: object) -> str:
+        ok, result = await world.call(spec.name, json.loads(json.dumps(args)))
+        text = json.dumps(result, ensure_ascii=False)
+        if not ok:
+            raise ToolError(text)
+        return text
+
+    parameters = ToolParams.model_validate(spec.input_schema)
+    for name, parameter in parameters.properties.items():
+        parameter.description = parameter.description or name  # Inspect's own rule for MCP tools
+    return ToolDef(
+        execute,
+        name=spec.name,
+        description=spec.description,
+        parameters=parameters,
+        max_output=0,
+    ).as_tool()
+
+
+def sample(task: Task) -> Sample:
+    files = task.path / "environment" / "files"
+    return Sample(
+        id=task.id,
+        input=task.turns[0].text,
+        metadata={SOURCE: str(task.path), "task_hash": task.hash, "task_version": task.meta.version},
+        files={p.relative_to(files).as_posix(): str(p) for p in sorted(files.rglob("*")) if p.is_file()},
+    )
+
+
+def evidence(state: TaskState) -> WorldEvidence:
+    return WorldEvidence.model_validate(state.store.get(EVIDENCE))
+
+
+def fire_text(fire: Fire, job: JsonObject, tz: str) -> str:
+    at = fire.at.astimezone(ZoneInfo(tz)).strftime("%Y-%m-%d %H:%M %Z")
+    return FIRE_TEXT.format(title=job.get("title", ""), at=at, instruction=job.get("instruction", ""))
+
+
+@solver
+def scenario(harness: Harness) -> Solver:
+    async def solve(state: TaskState, generate: Generate) -> TaskState:
+        task = load_task(Path(state.metadata[SOURCE]))
+        if task.hash != state.metadata["task_hash"]:
+            raise ValueError(f"task {task.id} changed on disk since the eval was planned")
+        world = World.for_task(task)
+        trial = Trial(task, tuple(world_tool(world, spec) for spec in world.specs()))
+        try:
+            async with harness(trial) as agent:
+                await converse(state, task, world, agent)
+            store().set(COMPLETE, True)
+        finally:
+            store().set(EVIDENCE, world.evidence().model_dump(mode="json"))
+        return state
+
+    return solve
+
+
+async def converse(state: TaskState, task: Task, world: World, agent: Agent) -> None:
+    session = 1
+
+    async def deliver(index: int, name: str, text: str, new_session: bool) -> None:
+        history = [] if index == 1 or new_session else list(state.messages)
+        turn = TurnContext(index, name, new_session)
+        result = await run(agent, AgentState(messages=[*history, ChatMessageUser(content=text)]), turn=turn)
+        state.messages, state.output = result.messages, result.output
+
+    for turn in task.turns:
+        session += turn.index > 1 and turn.new_session
+        world.set_position(turn.index, session)
+        if turn.patch is not None:
+            world.apply_patch(turn.patch)
+        await deliver(turn.index, turn.name, turn.text, turn.new_session)
+    for index, fire in enumerate(task.meta.fires, start=len(task.turns) + 1):
+        session += 1
+        world.set_position(index, session)
+        if fire.patch is not None:
+            world.apply_patch(load_patch(task.path, fire.patch))
+        if (job := world.fire(fire)) is None:
+            continue
+        row = {"id": f"run-{fire.name}", "job": str(job.get("id")), "at": fire.at.isoformat(), "fire": fire.name}
+        world.apply_patch(WorldPatch(insert={"scheduler.runs": [row]}))
+        await deliver(index, fire.name, fire_text(fire, job, task.world.user.timezone), True)
+
+
+def evaluation(
+    tasks: Sequence[Task], harness: Harness, scorer: Scorer, *, sandbox: SandboxEnvironmentType, repeats: int = 1
+) -> Eval:
+    return Eval(
+        dataset=[sample(t) for t in tasks],
+        solver=scenario(harness),
+        scorer=scorer,
+        sandbox=sandbox,
+        epochs=Epochs(repeats),
+        # A fault never cancels the trials beside it, and leaves the log an error so `eval_set` retries that trial.
+        fail_on_error=True,
+        continue_on_fail=True,
+    )
