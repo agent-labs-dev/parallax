@@ -72,9 +72,11 @@ def test_a_complete_comparison_weighs_each_task_the_same(tmp_path):
     assert "a minus b: +25.0 points" in render(result)
 
 
-def test_pairs_that_ran_on_different_days_are_counted(tmp_path):
-    run(tmp_path, "a", now=datetime(2026, 5, 31, 23, 59, tzinfo=UTC))
-    run(tmp_path, "b", now=datetime(2026, 6, 1, 0, 1, tzinfo=UTC))
+def test_pairs_that_ran_on_different_days_are_counted(tmp_path, monkeypatch):
+    for name, at in (("a", datetime(2026, 5, 31, 23, 59, tzinfo=UTC)), ("b", datetime(2026, 6, 1, 0, 1, tzinfo=UTC))):
+        clock = type("Clock", (datetime,), {"now": classmethod(lambda cls, tz=None, at=at: at)})
+        monkeypatch.setattr("parallax.scenario.datetime", clock)
+        run(tmp_path, name)
     a, b = side(tmp_path, "a"), side(tmp_path, "b")
     assert "4 of those pairs ran on different days" in render(compare(a, b))
     assert "different days" not in render(compare(a, a))
