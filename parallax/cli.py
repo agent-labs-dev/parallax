@@ -63,7 +63,7 @@ def priced_judges(a: argparse.Namespace) -> list[Model]:
 
 
 def cmd_run(a: argparse.Namespace) -> int:
-    from inspect_ai.model import GenerateConfig, get_model
+    from inspect_ai.model import GenerateConfig
 
     from parallax import agents, campaign, plan
     from parallax.extensions import check_lanes
@@ -96,7 +96,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         for name, product in products.items()
     ]  # fmt: skip
     trials = campaign.run(
-        evals, out, model=get_model(a.model or NO_MODEL, config=GenerateConfig(max_tokens=MAX_TOKENS)), judge=judges,
+        evals, out, model=plan.agent(a.model or NO_MODEL, GenerateConfig(max_tokens=MAX_TOKENS)), judge=judges,
         budget_usd=a.budget, reserve_usd=a.reserve, judge_usd=JUDGE_SHARE * a.reserve, retries=a.retries,
         max_samples=a.concurrency,
     )  # fmt: skip
