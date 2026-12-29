@@ -130,7 +130,7 @@ def render(result: Comparison) -> str:
 
 
 def ran_on(trial: Trial) -> str:
-    return trial.attempts[-1].metadata[NOW][:10]
+    return trial.attempts[-1].store[NOW][:10]
 
 
 def served(which: Side) -> Counter[tuple[str, str]]:

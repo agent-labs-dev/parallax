@@ -12,7 +12,7 @@ import logging
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -55,7 +55,7 @@ FILES = "parallax:files"  # turn -> the workspace after it; "final" is how the t
 VERIFIED = "parallax:verified"  # command check id -> its outcome on the final files
 RUN_DATE = "parallax:run_date"  # the date relative words like "tomorrow" are judged against
 SOURCE = "parallax:task"
-NOW = "parallax:now"  # what the task's dates were counted from, so a later grading reads the same ones
+NOW = "parallax:now"  # when the trial started: its dates are counted from it, and a later grading reads the same ones
 PRODUCT = "parallax:product"  # what the product reported about its own state, for the grading policies that read it
 ACCOUNT = "parallax:account"  # the address the product signed in as, when it was not the seed's
 PLAN = "parallax:plan"  # every planned task and its hash, in the log's header even when a trial leaves no sample
@@ -130,7 +130,6 @@ def sample(task: Task) -> Sample:
         input=task.turns[0].text,
         metadata={
             SOURCE: str(task.path),
-            NOW: task.now.isoformat(),
             "task_hash": task.hash,
             "task_version": task.meta.version,
         },
@@ -140,7 +139,7 @@ def sample(task: Task) -> Sample:
 
 def planned(state: TaskState) -> Task:
     """The task this trial ran, with the dates and the user it ran with."""
-    task = load_task(Path(state.metadata[SOURCE]), datetime.fromisoformat(state.metadata[NOW]))
+    task = load_task(Path(state.metadata[SOURCE]), datetime.fromisoformat(state.store.get(NOW)))
     if task.hash != state.metadata["task_hash"]:
         raise ValueError(f"task {task.id} changed on disk since this trial was planned")
     email = state.store.get(ACCOUNT)
@@ -159,6 +158,7 @@ def fire_text(fire: Fire, job: JsonObject, tz: str) -> str:
 @solver
 def scenario(harness: Harness) -> Solver:
     async def solve(state: TaskState, generate: Generate) -> TaskState:
+        store().set(NOW, datetime.now(UTC).isoformat())  # its own: a long campaign crosses midnight
         task = planned(state)
         store().set(RUN_DATE, run_date(task.seed, task.now, world_clock=False))
         trial = Trial(task)

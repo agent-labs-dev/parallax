@@ -38,7 +38,9 @@ from parallax.budget import CampaignBudget, Hold
 from parallax.scenario import COMPLETE, PLAN
 
 ADMITTED = "parallax:admitted"
-NOT_APPLICABLE = "not_applicable"  # a scorer's `Score.unscored` reason when the task does not apply to the harness
+SETTLED = {PLAN: "the tasks, or their versions"}  # what a resume may not change, as its error names it
+# OpenRouter never bills an error with no output. A gateway's own timeout (504, 52x) may hide a reply that was billed.
+UNBILLED = frozenset([*range(400, 500), 500, 502, 503])
 
 
 def refused(message: str) -> LimitExceededError:
@@ -61,8 +63,8 @@ class Purse:
 
     def open(self, usd: float) -> str:
         if self.committed + usd > self.ceiling + 1e-9:
-            message = f"trial budget ${self.ceiling:g} cannot hold another ${usd:g}"
-            raise LimitExceededError("cost", value=self.committed + usd, limit=self.ceiling, message=message)
+            # What a call might cost decides this, not what the agent did, so it is never the agent's failure.
+            raise refused(f"the trial's ${self.ceiling:g} cannot hold another ${usd:g}: reserve more for each trial")
         call = secrets.token_hex(8)
         self.calls[call] = usd
         return call
@@ -160,7 +162,7 @@ class Spend(Hooks):
             raise refused(f"the budget could not price a call: {exc!r}") from exc
 
     async def on_model_retry(self, data: ModelRetry) -> None:
-        if data.status_code is not None and 400 <= data.status_code < 500:  # refused, so never billed
+        if data.status_code in UNBILLED:
             purse().settle(_call.get(), 0.0)
 
     async def on_model_usage(self, data: ModelUsageData) -> None:
@@ -206,12 +208,18 @@ def run(
     if not 0 <= judge_usd < reserve_usd:
         raise ValueError("the judge's share must be smaller than the trial's reservation")
     evals = list(evals)
-    plans = {e.name: (e.metadata or {}).get(PLAN) for e in evals}
+    asked = {e.name: e.metadata or {} for e in evals}
     earlier = list_eval_logs(str(log_dir)) if log_dir.exists() else []
     for info in earlier:
         saved = read_eval_log(info, header_only=True).eval
-        if saved.task in plans and (saved.metadata or {}).get(PLAN) != plans[saved.task]:  # Inspect compares ids alone
-            raise ValueError(f"{log_dir} ran other tasks, or other versions of them; start a new directory")
+        if saved.task not in asked:
+            continue
+        kept = saved.metadata or {}  # Inspect compares task ids alone, and names its own flags when it refuses
+        changed = [SETTLED.get(k, k) for k, v in asked[saved.task].items() if kept.get(k) != v]
+        if saved.model != str(model):
+            changed.append(f"the model ({saved.model})")
+        if changed:
+            raise ValueError(f"{log_dir} was started with other settings: {', '.join(changed)}. Start a new directory")
     if _campaign is not None:
         raise RuntimeError("a campaign is already running in this process")
     journal = log_dir / "budget.jsonl"
@@ -241,8 +249,7 @@ def run(
 
 class Outcome(StrEnum):
     VALID = "valid"
-    INVALID = "invalid"  # says nothing about the harness: a fault, or a judge that gave no verdict
-    NA = "na"
+    INVALID = "invalid"  # says nothing about the harness: a fault, a limit, or a judge that gave no verdict
     MISSING = "missing"  # planned, but no attempt was logged
 
 
@@ -262,9 +269,12 @@ def trials(log_dir: Path) -> list[Trial]:
     """Every trial the logs planned, so none is dropped because Inspect did not score it."""
     planned: dict[tuple[str, str, int], None] = {}
     attempts: dict[tuple[str, str, int], dict[str, EvalSample]] = {}
+    faults: dict[str, str] = {}  # what stopped a whole task before its first trial, such as no Docker
     for info in list_eval_logs(str(log_dir)):
         log = read_eval_log(info)
         task = log.eval.task_id
+        if log.error:
+            faults[task] = log.error.message
         for sample in log.eval.dataset.sample_ids or []:
             planned.update({(task, str(sample), n): None for n in range(1, (log.eval.config.epochs or 1) + 1)})
         for s in log.samples or []:
@@ -275,7 +285,7 @@ def trials(log_dir: Path) -> list[Trial]:
     found = []
     for key in sorted(planned):
         tries = tuple(sorted(attempts.get(key, {}).values(), key=lambda s: s.started_at or ""))
-        outcome, detail = classify(tries[-1]) if tries else (Outcome.MISSING, "never logged")
+        outcome, detail = classify(tries[-1]) if tries else (Outcome.MISSING, faults.get(key[0], "never logged"))
         found.append(Trial(*key, tries, outcome, detail))
     return found
 
@@ -296,5 +306,5 @@ def classify(sample: EvalSample) -> tuple[Outcome, str]:
         value = score.value
         leaves = value.values() if isinstance(value, Mapping) else value if isinstance(value, list) else [value]
         if any(v is None or (isinstance(v, float) and math.isnan(v)) for v in leaves):
-            return (Outcome.NA if score.reason == NOT_APPLICABLE else Outcome.INVALID), score.reason or "unscored"
+            return Outcome.INVALID, score.reason or "unscored"
     return Outcome.VALID, ""
