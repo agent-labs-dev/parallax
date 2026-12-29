@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -150,6 +152,38 @@ def test_grading_does_not_load_the_runner():
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert done.stdout.strip() == "[]"
+
+
+def test_grading_again_later_reads_the_dates_the_trial_ran_with(tmp_path, monkeypatch):
+    root = tmp_path / "mini-mail"
+    shutil.copytree(TASK, root)
+    (root / "instruction.md").write_text("Reply by {today+1}.\n")
+    ran = datetime(2026, 5, 31, 12, tzinfo=UTC)
+    clock = type("Clock", (datetime,), {"now": classmethod(lambda cls, tz=None: ran)})
+    first, _ = judge()
+    with monkeypatch.context() as patch:
+        patch.setattr("parallax.scenario.datetime", clock)
+        log = run_eval(
+            evaluation([load_task(root)], sender, judged()),
+            model="mockllm/model",
+            model_roles={"grader": first},
+            log_dir=str(tmp_path / "logs"),
+            display="none",
+        )[0]
+    again, sent = judge()
+    rescore(log, judged(), model_roles={"grader": again}, action="overwrite", display="none")
+    assert sent
+    asked = [json.dumps(s, default=str) for s in sent]
+    assert all("Reply by 2026-06-01." in a and "Sunday 2026-05-31" in a for a in asked)
+
+
+def test_a_task_that_needs_the_seeds_clock_is_refused(tmp_path):
+    root = tmp_path / "mini-mail"
+    shutil.copytree(TASK, root)
+    toml = root / "task.toml"
+    toml.write_text(toml.read_text().replace('requires = ["mcp"', 'requires = ["mcp", "world_clock"'))
+    with pytest.raises(ValueError, match="needs the seed's clock"):
+        evaluation([load_task(root)], sender, judged())
 
 
 def test_a_stopped_trial_keeps_the_calls_its_agent_had_made(tmp_path):

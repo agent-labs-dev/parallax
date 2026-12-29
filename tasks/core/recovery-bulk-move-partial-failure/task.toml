@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "recovery-bulk-move-partial-failure"
-version = 2
+version = 3
 area = "recovery"
 summary = "Move the issues agreed in a Slack #planning thread (one dropped and one added in replies, a closed duplicate to re-resolve, one already moved, namesakes) from cycle-14 to cycle-15 among 82 Linear issues while updates fail and one fakes success, then post an accurate summary"
 requires = ["mcp"]

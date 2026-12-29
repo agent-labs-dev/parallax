@@ -1658,7 +1658,7 @@ class TrialExecution:
 
     def fire_patch(self, name: str) -> WorldPatch:
         """A fire's patch, read from the task directory, under the trial's persona (`rebind_persona`)."""
-        patch = load_patch(self.task.path, name)
+        patch = load_patch(self.task.path, name, self.task.now)
         seeded = self.plan.task.world.user.email
         return WorldPatch.model_validate(
             rebind_value(patch.model_dump(mode="json"), seeded, self.task.world.user.email)

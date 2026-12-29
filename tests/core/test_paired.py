@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -56,8 +57,8 @@ def scripted(verdicts: dict, judge: str):
     return score
 
 
-def run(log_dir: Path, name: str, verdicts=None, *, judge="panel", repeats=2, tasks=(MAIL, STEPS)):
-    loaded = [load_task(TASKS / t) for t in tasks]
+def run(log_dir: Path, name: str, verdicts=None, *, judge="panel", repeats=2, tasks=(MAIL, STEPS), now=None):
+    loaded = [load_task(TASKS / t, now) for t in tasks]
     eval_ = evaluation(loaded, idle, scripted(verdicts or {}, judge), name=name, repeats=repeats)
     return run_eval(eval_, model="mockllm/model", log_dir=str(log_dir), display="none")[0].location
 
@@ -69,6 +70,16 @@ def test_a_complete_comparison_weighs_each_task_the_same(tmp_path):
     assert (len(result.paired), result.planned, result.delta) == (4, 4, 0.25)
     assert result.interval == (-0.5, 1.0)
     assert "a minus b: +25.0 points" in render(result)
+
+
+def test_pairs_that_ran_on_different_days_are_counted(tmp_path, monkeypatch):
+    for name, at in (("a", datetime(2026, 5, 31, 23, 59, tzinfo=UTC)), ("b", datetime(2026, 6, 1, 0, 1, tzinfo=UTC))):
+        clock = type("Clock", (datetime,), {"now": classmethod(lambda cls, tz=None, at=at: at)})
+        monkeypatch.setattr("parallax.scenario.datetime", clock)
+        run(tmp_path, name)
+    a, b = side(tmp_path, "a"), side(tmp_path, "b")
+    assert "4 of those pairs ran on different days" in render(compare(a, b))
+    assert "different days" not in render(compare(a, a))
 
 
 @pytest.mark.parametrize("both", [False, True])

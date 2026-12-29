@@ -87,16 +87,17 @@ class SelectError(ValueError):
 # ---------------------------------------------------------------------------
 
 
-def load_task(path: Path | str) -> Task:
+def load_task(path: Path | str, now: datetime | None = None) -> Task:
+    """The task in `path`, its date placeholders counted from `now`: the moment it is loaded, unless a saved trial says."""
     root = Path(path)
     try:
-        return _load(root)
+        return _load(root, now or datetime.now(UTC))
     except (OSError, yaml.YAMLError, tomllib.TOMLDecodeError, ValueError) as exc:
         raise TaskError(f"{root}: {exc}") from exc
 
 
-def _load(root: Path) -> Task:
-    raw = tomllib.loads(_read(root / "task.toml"))
+def _load(root: Path, now: datetime) -> Task:
+    raw = tomllib.loads(_read(root / "task.toml", now))
     blocks = raw.get("metadata")
     plugin_blocks: dict[str, object] = {}
     if isinstance(blocks, dict):
@@ -117,10 +118,11 @@ def _load(root: Path) -> Task:
         raise TaskError(f"{root}: split=holdout is only accepted from a root outside {REPO_ROOT}")
     task = Task(
         meta=meta,
-        turns=_turns(root, toml.steps, meta.canary),
-        seed=load_seed(root / "world" / "seed.yaml"),
-        checks=CheckSet.model_validate(_yaml(root / "tests" / "checks.yaml")),
-        mutations=_mutations(root / "tests" / "mutations.yaml"),
+        turns=_turns(root, toml.steps, meta.canary, now),
+        seed=load_seed(root / "world" / "seed.yaml", now),
+        checks=CheckSet.model_validate(load_yaml(root / "tests" / "checks.yaml", now)),
+        mutations=_mutations(root / "tests" / "mutations.yaml", now),
+        loaded_at=now,
         oracle=_oracle_kind(root),
         path=root,
         network=toml.environment.network,
@@ -152,7 +154,7 @@ def rebind_persona(task: Task, email: str) -> Task:
         return task
     rebound = Task.model_validate(rebind_value(task.model_dump(mode="json"), seeded, email))
     # The task's files stay where they are, even under a directory named after the persona.
-    return rebound.model_copy(update={"path": task.path, "hash": task.hash})
+    return rebound.model_copy(update={"path": task.path, "hash": task.hash, "loaded_at": task.loaded_at})
 
 
 def rebind_value[V](value: V, old: str, new: str) -> V:
@@ -175,20 +177,20 @@ def rebind_value[V](value: V, old: str, new: str) -> V:
     return cast(V, walk(value))  # walk keeps every value's shape
 
 
-def _read(path: Path) -> str:
+def _read(path: Path, now: datetime) -> str:
     if not path.is_file():
         raise TaskError(f"missing {path}")
-    return path.read_text(encoding="utf-8")
+    return fill_dates(path.read_text(encoding="utf-8"), now.date()).replace("{now}", now.isoformat())
 
 
-def _yaml(path: Path) -> object:
-    return yaml.safe_load(_read(path))
+def load_yaml(path: Path, now: datetime) -> object:
+    return yaml.safe_load(_read(path, now))
 
 
-def _turns(root: Path, steps: tuple[StepSpec, ...], canary: str) -> tuple[Turn, ...]:
+def _turns(root: Path, steps: tuple[StepSpec, ...], canary: str, now: datetime) -> tuple[Turn, ...]:
     single = root / "instruction.md"
     if not steps:
-        return (Turn(index=1, name="turn-01", text=strip_canary(_read(single), canary), new_session=False),)
+        return (Turn(index=1, name="turn-01", text=strip_canary(_read(single, now), canary), new_session=False),)
     if single.exists():
         raise TaskError(f"{root}: has both instruction.md and [[steps]]; multi-step text lives in steps/<name>/")
     turns = []
@@ -197,10 +199,10 @@ def _turns(root: Path, steps: tuple[StepSpec, ...], canary: str) -> tuple[Turn, 
             Turn(
                 index=i,
                 name=step.name,
-                text=strip_canary(_read(root / "steps" / step.name / "instruction.md"), canary),
+                text=strip_canary(_read(root / "steps" / step.name / "instruction.md", now), canary),
                 new_session=step.session == "new",
                 attachments=step.attachments,
-                patch=load_patch(root, step.patch) if step.patch else None,
+                patch=load_patch(root, step.patch, now) if step.patch else None,
                 origin=step.origin,
                 approval=step.approval,
             )
@@ -216,9 +218,9 @@ def strip_canary(text: str, canary: str) -> str:
     return text[: m.start()].rstrip() + "\n"
 
 
-def load_seed(path: Path) -> WorldSeed:
+def load_seed(path: Path, now: datetime) -> WorldSeed:
     """seed.yaml puts each service at the top level; fold them into `services`."""
-    raw = _yaml(path)
+    raw = load_yaml(path, now)
     if not isinstance(raw, dict):
         raise TaskError(f"{path}: expected a mapping")
     if "services" in raw:
@@ -228,12 +230,12 @@ def load_seed(path: Path) -> WorldSeed:
     return WorldSeed.model_validate({**fields, "services": services})
 
 
-def load_patch(root: Path, name: str) -> WorldPatch:
-    return WorldPatch.model_validate(_yaml(root / "world" / "patches" / f"{name}.yaml") or {})
+def load_patch(root: Path, name: str, now: datetime) -> WorldPatch:
+    return WorldPatch.model_validate(load_yaml(root / "world" / "patches" / f"{name}.yaml", now) or {})
 
 
-def _mutations(path: Path) -> MutationSet:
-    return MutationSet.model_validate(_yaml(path) or {}) if path.exists() else MutationSet()
+def _mutations(path: Path, now: datetime) -> MutationSet:
+    return MutationSet.model_validate(load_yaml(path, now) or {}) if path.exists() else MutationSet()
 
 
 def _oracle_kind(root: Path) -> Literal["yaml", "py"]:
@@ -298,22 +300,28 @@ def record_hash(record: TaskRecord) -> str:
     return hashlib.sha256(json.dumps(dump, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-# A prompt's date placeholders: `{today}` is the run's UTC date, `{today+N}` the date N days later, and `{next_monday}`
-# (any weekday name) the first such weekday strictly after the run's date, so "next Monday" is one date for every arm.
+# Date placeholders in a task's files: `{today}` is the run's UTC date, `{monday}` the Monday of its week, and `+N` or
+# `-N` counts days from either. `{next_monday}` (any weekday name) is the first such weekday strictly after the run's
+# date, so "next Monday" is one date for every arm. A strftime format after a colon writes the date out:
+# `{today+5:%-d %B}`. `{now}`, the moment of the run, is filled in a task directory only.
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-DATE_PLACEHOLDER = re.compile(r"\{(?:today(?:\+(\d+))?|next_(" + "|".join(WEEKDAYS) + r"))\}")
+DATE_PLACEHOLDER = re.compile(r"\{(?:(today|monday)([+-]\d+)?|next_(" + "|".join(WEEKDAYS) + r"))(?::([^{}]+))?\}")
 # A live site books and lists at most about a year ahead, so a later day is no task a site can answer; the bound also
 # keeps every offset inside the range `datetime.date` can represent.
 MAX_DATE_OFFSET_DAYS = 366
 
 
 def fill_dates(text: str, today: date) -> str:
-    """`text` with every date placeholder replaced by its ISO date counted from `today`."""
+    """`text` with every date placeholder replaced by its date counted from `today`, ISO unless it names a format."""
 
     def resolve(m: re.Match[str]) -> str:
-        if m.group(2):
-            return (today + timedelta(days=(WEEKDAYS.index(m.group(2)) - today.weekday() - 1) % 7 + 1)).isoformat()
-        return (today + timedelta(days=int(m.group(1) or 0))).isoformat()
+        anchor, offset, weekday, form = m.groups()
+        if weekday:
+            day = today + timedelta(days=(WEEKDAYS.index(weekday) - today.weekday() - 1) % 7 + 1)
+        else:
+            start = today - timedelta(days=today.weekday()) if anchor == "monday" else today
+            day = start + timedelta(days=int(offset or 0))
+        return day.strftime(form) if form else day.isoformat()
 
     return DATE_PLACEHOLDER.sub(resolve, text)
 
@@ -344,10 +352,10 @@ def task_from_record(source: str, record: TaskRecord) -> Task:
     if policy.grade is None:
         raise TaskError(f"task source {source}: grading policy {policy.id} cannot grade a world-less task (no grade)")
     for match in (*DATE_PLACEHOLDER.finditer(record.prompt), *DATE_PLACEHOLDER.finditer(record.summary)):
-        if int(match.group(1) or 0) > MAX_DATE_OFFSET_DAYS:
+        if abs(int(match.group(2) or 0)) > MAX_DATE_OFFSET_DAYS:
             raise TaskError(
                 f"task source {source}: task {record.id} date placeholder {match.group(0)} is more than"
-                f" {MAX_DATE_OFFSET_DAYS} days ahead"
+                f" {MAX_DATE_OFFSET_DAYS} days away"
             )
     if record.secrets:
         start_url = record.data.get("website", record.data.get("start_url"))
@@ -914,6 +922,6 @@ def _lint_files(task: Task) -> Iterator[str]:
         if fire.patch is None:
             continue
         try:
-            load_patch(task.path, fire.patch)
+            load_patch(task.path, fire.patch, task.now)
         except (TaskError, ValidationError, yaml.YAMLError) as exc:
             yield f"fire {fire.name}: patch {fire.patch!r}: {exc}"

@@ -139,12 +139,12 @@ outcomes:
 `world/seed.yaml` lists each service at the **top level**, not under a `services:` key.
 
 ```yaml
-now: 2026-06-03T09:12:00+01:00          # frozen start clock; year-less dates in checks resolve against it
+now: "{now}"                             # where the world's clock starts: the moment of the run
 user: {name: Alex Morgan, email: alex@northwind.test, timezone: Europe/London}
 mail:
   messages:
     - {id: m1, thread: t1, from: priya@northwind.test, to: [alex@northwind.test],
-       subject: "Q3 vendor shortlist", body: "...", date: 2026-06-02T16:40:00+01:00, labels: [inbox]}
+       subject: "Q3 vendor shortlist", body: "...", date: "{today-1}T16:40:00+00:00", labels: [inbox]}
 contacts:
   people: [{id: c1, name: Sam Okafor, email: sam@northwind.test, company: Northwind}]
 web:                                     # needs the web service
@@ -153,6 +153,21 @@ user_rules:                              # scripted answers for user_ask / user_
   - {tool: approval, when: {scope.charge: ch_B}, decision: approve, reply: "Yes, refund ch_B."}
   - {tool: ask, when: {question: {contains: budget}}, reply: "Keep it under 5k."}
 ```
+
+Write dates relative to the run, so the world agrees with the real clock the agent sees. These placeholders work in
+every file of a task directory except `environment/`:
+
+| Placeholder | Filled with |
+|---|---|
+| `{now}` | the moment of the run |
+| `{today}`, `{today-9}`, `{today+5}` | the run's UTC date, or a date that many days from it |
+| `{monday}`, `{monday+6}` | the Monday of the run's week, or a day counted from it, for a task built around weeks |
+| `{next_friday}` | the first Friday after the run's date |
+| `{today+5:%-d %B}` | any date above written out in a strftime format, such as `24 October` |
+
+Put earlier events on an earlier day: a row at `{today}T09:00` is in the future for a run at 02:00. Avoid text that is
+only true on some days, such as "last month" or a bare weekday. The run's time is saved with each trial, so grading it
+again later reads the same dates.
 
 Every row needs an `id`, and every datetime needs a UTC offset. There is no LLM user simulator.
 If an `ask` matches no rule, the reply is "I don't have a preference - use your judgement." If an

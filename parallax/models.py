@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import date
+from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Literal, TypeVar, assert_never
@@ -653,6 +653,8 @@ class Task(Model):
     path: Path
     network: Literal["public", "no-network"] = Field(default="public", exclude_if=lambda v: v == "public")
     hash: str  # sha256 over the canonicalised task dir, or over a task source record's declared content
+    # What the date placeholders in a task directory's files were counted from; None for a task source's record.
+    loaded_at: AwareDatetime | None = Field(default=None, exclude=True)
     # Plugin `[metadata.<name>]` blocks, validated by their `parallax.extensions.TaskExtension`.
     extensions: dict[str, JsonValue] = Field(default_factory=dict, exclude_if=lambda v: not v)
     # The `parallax.task_sources` entry point that declared the task; None for a task directory.
@@ -676,6 +678,13 @@ class Task(Model):
         if self.seed is None:
             raise ValueError(f"task {self.meta.id} is world-less: it has no seeded world")
         return self.seed
+
+    @property
+    def now(self) -> datetime:
+        """The moment the task's dates are counted from; raises for a task that was not loaded from a directory."""
+        if self.loaded_at is None:
+            raise ValueError(f"task {self.meta.id} was not loaded from a task directory")
+        return self.loaded_at
 
 
 class TaskRecord(Model):

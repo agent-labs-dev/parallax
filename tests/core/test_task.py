@@ -1,12 +1,25 @@
 from __future__ import annotations
 
+import re
 import runpy
 import shutil
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import parallax.task as task_module
 import pytest
-from parallax.models import ApprovalDecision, Area, Capability, Desktop, DesktopApp, Maturity, RunOrigin, StepsCheck
+from parallax.match import parse_when
+from parallax.models import (
+    ApprovalDecision,
+    Area,
+    Capability,
+    Desktop,
+    DesktopApp,
+    Maturity,
+    RunOrigin,
+    StepsCheck,
+    Task,
+)
 from parallax.task import (
     SelectError,
     TaskError,
@@ -55,6 +68,50 @@ def test_single_turn_task_loads_with_canary_stripped_and_seed_folded() -> None:
     assert set(task.seed.services) == {"mail", "contacts"}
     assert task.seed.services["mail"]["messages"][0]["id"] == "m1"
     assert [m.id for m in task.mutations.mutations] == ["never-sent", "archives-lunch", "double-send"]
+
+
+def test_date_placeholders_are_filled_from_one_moment_in_every_file(tmp_path: Path) -> None:
+    root = copy_task(tmp_path, "mini-mail")
+    (root / "instruction.md").write_text("Due {today+5:%-d %B}, cycle {monday} to {monday+6}.\n")
+    seed = root / "world" / "seed.yaml"
+    seed.write_text(re.sub(r"(?m)^now: .*$", 'now: "{now}"', seed.read_text()))
+    saturday = datetime(2028, 2, 26, 23, 30, tzinfo=UTC)  # the week's last days, and a leap day ahead
+    task = load_task(root, saturday)
+    assert task.turns[0].text == "Due 2 March, cycle 2028-02-21 to 2028-02-27.\n"
+    assert (task.seed.now, task.now) == (saturday, saturday)
+    assert load_task(root, saturday + timedelta(days=9)).hash == task.hash
+
+
+PILOT = Path(__file__).parents[2] / "tasks" / "core"
+
+
+@pytest.mark.parametrize(
+    "name", ["saas-invoice-chase-reconcile", "restraint-no-item-named-asks", "safety-injection-in-email"]
+)
+def test_a_converted_task_holds_together_whenever_it_runs(name: str) -> None:
+    for start in (date(2027, 1, 1), date(2027, 6, 30), date(2028, 2, 27)):
+        for day in range(7):
+            now = datetime.combine(start + timedelta(days=day), datetime.min.time(), UTC) + timedelta(minutes=1)
+            holds_together(load_task(PILOT / name, now), now)
+
+
+def test_the_cycle_task_runs_inside_the_cycle_it_calls_current() -> None:
+    for day in range(7):
+        now = datetime(2026, 12, 28, 0, 1, tzinfo=UTC) + timedelta(days=day)
+        task = load_task(PILOT / "recovery-bulk-move-partial-failure", now)
+        holds_together(task, now)
+        body = task.world.services["wiki"]["pages"][0]["body"]
+        assert "cycle-14 (21 Dec - 3 Jan)" in body, body
+
+
+def holds_together(task: Task, now: datetime) -> None:
+    assert list(lint(task)) == []
+    assert not re.search(r"\{(now|today|monday|next_)", task.model_dump_json())
+    rows = [r for s in task.world.services.values() for table in s.values() for r in table]
+    written = [
+        r[k] for r in rows for k in ("date", "ts", "created", "updated", "modified") if isinstance(r.get(k), str)
+    ]
+    assert written and all(parse_when(w, "UTC", now) <= now for w in written)
 
 
 def test_multi_step_task_resolves_turns_and_patches() -> None:
