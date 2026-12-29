@@ -76,6 +76,7 @@ from parallax.semantic import Graded
 from parallax.task import discover, load_task
 from parallax.track.projection import project
 from parallax.track.rows import load_run
+from parallax.world import hosting
 from pydantic import BaseModel
 from starlette.applications import Starlette
 
@@ -591,17 +592,17 @@ async def test_a_pinned_world_port_is_served_and_a_taken_one_is_an_environment_e
         port = int(probe.world_local.rsplit(":", 1)[1])
     async with runner.services(Isolation.REMOTE, None, False, "port-test", world_port=port) as svc:
         assert svc.world_local == f"http://127.0.0.1:{port}"
-        with pytest.raises(BoxError, match=f"{port}.*taken"):
+        with pytest.raises(hosting.HostingError, match=f"{port}.*taken"):
             async with runner.services(Isolation.REMOTE, None, False, "port-test-2", world_port=port):
                 pass
 
 
 async def test_a_world_public_url_must_reach_the_runs_world(monkeypatch: pytest.MonkeyPatch) -> None:
     """A tunnel routed elsewhere (here, a server that answers 404 to everything) fails the run at start."""
-    monkeypatch.setattr(runner, "PUBLIC_WORLD_WAIT_S", 0.0)
-    elsewhere = await runner.serve_embedded(Starlette(), "127.0.0.1")
+    monkeypatch.setattr(hosting, "PUBLIC_WORLD_WAIT_S", 0.0)
+    elsewhere = await hosting.serve_embedded(Starlette(), "127.0.0.1")
     try:
-        with pytest.raises(BoxError, match="does not reach this run's world server.*HTTP 404"):
+        with pytest.raises(hosting.HostingError, match="does not reach this run's world server.*HTTP 404"):
             async with runner.services(Isolation.REMOTE, f"http://127.0.0.1:{elsewhere.port}", False, "public-test"):
                 pass
     finally:

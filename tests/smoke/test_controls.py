@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 from parallax.controls import ControlsReport, check_async
 from parallax.models import Isolation, Verdict
-from parallax.runner import serve_embedded
 from parallax.task import resolve
+from parallax.world.hosting import serve_embedded
 from tests.smoke.judge_replay import JudgeReplay
 
 TASK = Path(__file__).parents[2] / "tasks" / "conformance" / "conf-mcp-echo"

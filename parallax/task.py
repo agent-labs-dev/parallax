@@ -234,6 +234,13 @@ def load_patch(root: Path, name: str, now: datetime) -> WorldPatch:
     return WorldPatch.model_validate(load_yaml(root / "world" / "patches" / f"{name}.yaml", now) or {})
 
 
+def fire_patch(task: Task, name: str) -> WorldPatch:
+    """A fire's patch, read from the task directory, under the user the trial runs as (`rebind_persona`)."""
+    patch = load_patch(task.path, name, task.now)
+    seeded = load_seed(task.path / "world" / "seed.yaml", task.now).user.email
+    return WorldPatch.model_validate(rebind_value(patch.model_dump(mode="json"), seeded, task.world.user.email))
+
+
 def _mutations(path: Path, now: datetime) -> MutationSet:
     return MutationSet.model_validate(load_yaml(path, now) or {}) if path.exists() else MutationSet()
 

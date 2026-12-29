@@ -47,7 +47,7 @@ from parallax.judging import (
     state_sha,
 )
 from parallax.models import CommandOutcome, Evidence, JsonObject, Step, Task, TrajectoryStatus, TurnInput, Verdict
-from parallax.scenario import COMPLETE, EVIDENCE, FILES, RUN_DATE, TURNS, VERIFIED, evidence, planned
+from parallax.scenario import COMPLETE, EVIDENCE, FILES, PRODUCT, RUN_DATE, TURNS, VERIFIED, evidence, planned
 from parallax.semantic import POLICY_VERSION, grade_evidence
 from parallax.verdict import decide, score, trace_evidence, turn_finals
 from parallax.workspace import restore, snapshot_turns
@@ -234,7 +234,9 @@ def judged() -> Scorer:
         task = planned(state)
         with TemporaryDirectory(prefix="parallax-files-") as scratch:
             ev, execution = record(state, task, Path(scratch))
-            graded = await grade_evidence(task, ev, ask, str(state.model), execution=execution)
+            graded = await grade_evidence(
+                task, ev, ask, str(state.model), execution=execution, product=state.store.get(PRODUCT)
+            )
         status = TrajectoryStatus(str(execution["status"]))
         verdict, why = decide(None, (), status, graded.checks, execution_valid=graded.execution_valid)
         metadata = {

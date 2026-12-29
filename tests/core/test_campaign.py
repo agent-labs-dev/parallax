@@ -145,9 +145,20 @@ def test_a_retry_keeps_the_failed_attempt_and_a_resume_pays_for_nothing_twice(tm
     assert [a.uuid for a in again.attempts] == [a.uuid for a in trial.attempts]
 
 
-def test_a_product_that_dies_without_a_bill_is_charged_its_maximum(tmp_path):
+def test_a_product_is_charged_what_it_reports(tmp_path):
     def bills_itself():
-        with remote_spend(1):
+        with remote_spend() as reported:
+            reported.append(0.25)
+
+    (trial,) = go(tmp_path, Counter(), act=bills_itself)
+    assert trial.outcome is Outcome.VALID
+    assert '"charge_usd":2.25' in (tmp_path / "budget.jsonl").read_text().splitlines()[-1]
+
+
+@pytest.mark.parametrize("held", [1, None], ids=["a stated maximum", "all the agent has left"])
+def test_a_product_that_dies_without_a_bill_is_charged_its_maximum(tmp_path, held):
+    def bills_itself():
+        with remote_spend(held):
             raise RuntimeError("the product died")
 
     bill: Counter[str] = Counter()
