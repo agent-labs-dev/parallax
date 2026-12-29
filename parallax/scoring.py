@@ -38,9 +38,7 @@ from parallax.workspace import restore, snapshot_turns
 
 STOPPED = "The run's own limits stopped the trial before the agent finished."
 # A provider's outage would otherwise read as an agent too slow to finish.
-WAITED_ON = (
-    " Its model provider refused or queued calls for {:.0f} seconds, which the agent could not work around."
-)
+WAITED_ON = " Its model provider refused or queued calls for {:.0f} seconds, which the agent could not work around."
 
 
 def record(state: TaskState, task: Task, scratch: Path) -> tuple[Evidence, JsonObject]:
