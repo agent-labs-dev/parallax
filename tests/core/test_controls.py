@@ -97,6 +97,7 @@ def test_mutants_are_graded_only_on_a_passing_oracle(judge, tmp_path, capsys) ->
 
 def test_the_controls_can_sign_in_as_another_user(judge, tmp_path) -> None:
     assert check(tmp_path / "out", *BUDGET, "--account", ACCOUNT) == cli.OK
+    assert check(tmp_path / "out", *BUDGET) == cli.USAGE  # its verdicts are for that user, not the seed's
     assert judge["users"] == {True}
 
 

@@ -15,8 +15,20 @@ from pathlib import Path
 import anyio
 import pytest
 from inspect_ai.agent import AgentState, agent
-from inspect_ai.model import GenerateConfig, ModelCost, ModelInfo, ModelOutput, ModelUsage, get_model, set_model_info
+from inspect_ai.hooks import BeforeModelGenerate
+from inspect_ai.model import (
+    ChatMessageUser,
+    ContentImage,
+    GenerateConfig,
+    ModelCost,
+    ModelInfo,
+    ModelOutput,
+    ModelUsage,
+    get_model,
+    set_model_info,
+)
 from inspect_ai.scorer import Score, accuracy, scorer
+from inspect_ai.util import LimitExceededError
 from parallax import campaign
 from parallax.campaign import Outcome, remote_spend
 from parallax.scenario import COMPLETE, NOW, evaluation
@@ -345,3 +357,15 @@ def test_the_judge_is_told_when_a_provider_used_up_the_time(tmp_path, monkeypatc
     execution = json.loads(asked[0][1].text)["evidence"]["execution"]
     assert "limits stopped the trial" in execution["error"]
     assert ("provider refused calls" in execution["error"]) is refused
+
+
+def test_a_call_with_an_image_holds_all_the_model_can_read():
+    """A short link can name an image that costs far more than its characters."""
+    cost = ModelCost(input=1_000_000, output=0, input_cache_write=0, input_cache_read=0)
+    message = ChatMessageUser(content=[ContentImage(image="https://example.test/large.png")])
+    call = BeforeModelGenerate("mockllm/sees", [message], [], "auto", GenerateConfig(max_tokens=1), None)
+    set_model_info("mockllm/sees", ModelInfo(cost=cost, context_length=50_000))
+    assert campaign.worst_case(call) == 50_000
+    set_model_info("mockllm/sees", ModelInfo(cost=cost))
+    with pytest.raises(LimitExceededError, match="context length"):
+        campaign.worst_case(call)

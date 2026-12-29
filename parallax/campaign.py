@@ -31,16 +31,21 @@ from inspect_ai.hooks import (
     hooks,
 )
 from inspect_ai.log import EvalSample, list_eval_logs, read_eval_log, transcript
-from inspect_ai.model import Model, get_model_info
+from inspect_ai.model import ContentReasoning, ContentText, Model, get_model_info
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import LimitExceededError, store
 
 from parallax.budget import CampaignBudget, Hold
-from parallax.scenario import COMPLETE, DEADLINE, LEFT_OUT, PLAN, REFUSED
+from parallax.scenario import ACCOUNT, COMPLETE, DEADLINE, LEFT_OUT, PLAN, REFUSED
 
 ADMITTED = "parallax:admitted"
 # What a resume may not change, as its error names it.
-SETTLED = {PLAN: "the tasks, or their versions", DEADLINE: "--deadline", LEFT_OUT: "the tasks left out"}
+SETTLED = {
+    PLAN: "the tasks, or their versions",
+    DEADLINE: "--deadline",
+    LEFT_OUT: "the tasks left out",
+    ACCOUNT: "--account",
+}
 # OpenRouter never bills an error with no output. Inspect reports a refusal only when it asks
 # again, so a call's last one stays booked at its worst case. A gateway's timeout (504, 52x) may hide a billed reply.
 UNBILLED = frozenset([*range(400, 500), 500, 502, 503])
@@ -137,6 +142,16 @@ def worst_case(data: BeforeModelGenerate) -> float:
     if cost is None or output is None:
         raise refused(f"{data.model_name} has no known price or output limit")
     tokens = sum(len(m.model_dump_json().encode()) for m in [*data.input, *data.tools])  # a token is a byte or more
+    if any(
+        not isinstance(c, ContentText | ContentReasoning)
+        for m in data.input
+        if isinstance(m.content, list)
+        for c in m.content
+    ):
+        # Except in an image or a file, whose tokens follow its pixels or pages: hold all that the model can read.
+        if info is None or info.context_length is None:
+            raise refused(f"{data.model_name} has no known context length, so a call with an image has no known price")
+        tokens = max(tokens, info.context_length)
     output *= data.config.num_choices or 1
     return (tokens * max(cost.input, cost.input_cache_write, cost.input_cache_read) + output * cost.output) / 1e6
 

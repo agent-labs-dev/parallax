@@ -87,6 +87,7 @@ class Host(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     pricing: Rates
+    context_length: int | None = None
 
 
 def dearest(model: str, hosts: Sequence[Host]) -> ModelInfo:
@@ -99,11 +100,13 @@ def dearest(model: str, hosts: Sequence[Host]) -> ModelInfo:
     def most(of: Callable[[Rates], float | None]) -> float:
         return 1e6 * max(r.prompt if (rate := of(r)) is None else rate for r in rates)
 
+    lengths = [h.context_length for h in hosts]
     return ModelInfo(
+        context_length=None if None in lengths else max(n for n in lengths if n is not None),
         cost=ModelCost(
             input=most(lambda r: r.prompt),
             output=most(lambda r: r.completion),
             input_cache_read=most(lambda r: r.input_cache_read),
             input_cache_write=most(lambda r: r.input_cache_write),
-        )
+        ),
     )
