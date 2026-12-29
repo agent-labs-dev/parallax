@@ -39,7 +39,11 @@ def agent(name: str, config: GenerateConfig) -> Model:
 
     A host then refuses every request with an optional argument in a tool, so the harness never gets a reply.
     """
-    return get_model(name, config=config, **({"strict_tools": False} if name.startswith(OPENROUTER) else {}))
+    return (
+        get_model(name, config=config, strict_tools=False)
+        if name.startswith(OPENROUTER)
+        else get_model(name, config=config)
+    )
 
 
 def judges(models: Iterable[str]) -> list[Model]:
