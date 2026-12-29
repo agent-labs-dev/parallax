@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 import httpx
 import pytest
@@ -13,6 +15,7 @@ from parallax.models import Capability
 from parallax.task import load_task
 
 TASKS = Path(__file__).parent / "fixtures" / "tasks"
+MODEL, JUDGE = "openrouter/some/agent", "some/judge"
 
 
 def needing(*capabilities: Capability):
@@ -67,3 +70,28 @@ def test_a_harness_may_offer_a_tool_with_an_optional_argument(monkeypatch):
     model = plan.agent("openrouter/some/model", GenerateConfig())
     [sent] = model.api.tools_to_openai([ToolInfo(name="find", description="Find", parameters=arguments)])
     assert sent["function"]["strict"] is False
+
+
+@pytest.mark.parametrize("build", [lambda: plan.agent(MODEL, GenerateConfig()), lambda: plan.judges([JUDGE])[0]])
+async def test_a_failed_request_is_sent_once_so_one_hold_covers_it(monkeypatch, build):
+    """The HTTP client sends a refused request twice more by default, and the budget held one."""
+    asked = []
+
+    class Busy(BaseHTTPRequestHandler):
+        def do_POST(self):
+            asked.append(self.path)
+            self.send_response(503)
+            self.send_header("content-length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Busy) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setenv("OPENROUTER_API_KEY", "unused")
+        monkeypatch.setenv("OPENROUTER_BASE_URL", f"http://127.0.0.1:{server.server_port}/v1")
+        with pytest.raises(Exception, match="InternalServerError"):
+            await build().generate("hello", config=GenerateConfig(max_retries=0))
+        server.shutdown()
+    assert len(asked) == 1

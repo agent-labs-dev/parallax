@@ -78,6 +78,7 @@ SAMPLING: dict[str, JsonObject] = {
 """Each known judge's sampling fields. A host is used only when it supports every field sent, and no GPT-6.1 Terra host
 accepts `temperature` (checked 2026-11-17). A model missing here runs at its host's defaults."""
 TIMEOUT_S = 120
+GIVE_UP_S = 600  # after which a host that refuses or stalls is not asked again. Unset, Inspect retries for ever
 MAX_TOKENS = 32_768
 """A reply's budget, reasoning included. Replies take up to about 10k tokens, but a reasoning model can loop: one host
 spent 131,072 reasoning tokens on a single check and returned no answer."""
@@ -170,7 +171,8 @@ def vendor(model: str) -> str:
 
 def settings(model: Model) -> GenerateConfig:
     return GenerateConfig.model_validate(
-        {"max_tokens": MAX_TOKENS, "attempt_timeout": TIMEOUT_S, **SAMPLING.get(catalog_name(model), {})}
+        {"max_tokens": MAX_TOKENS, "attempt_timeout": TIMEOUT_S, "timeout": GIVE_UP_S}
+        | SAMPLING.get(catalog_name(model), {})
     )
 
 
