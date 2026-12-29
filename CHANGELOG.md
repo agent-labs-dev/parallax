@@ -6,6 +6,8 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0.dev82] - 2026-12-29
+
 ### Changed
 
 - `parallax run` runs on Inspect AI. It takes every harness of one comparison at once, needs `--budget` and `--reserve`, and writes `.eval` logs to `--out`, where the same command resumes. `show` and `compare` read those logs.
