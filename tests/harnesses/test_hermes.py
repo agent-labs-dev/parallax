@@ -20,6 +20,13 @@ from parallax.task import load_task
 ROOT = Path(__file__).parents[2]
 IMAGE = yaml.safe_load(COMPOSE.read_text())["services"]["default"]["image"]
 
+# reasoning only its provider can read, as OpenRouter returns it
+SEALED = ContentReasoning(
+    reasoning="c2VhbGVk",
+    signature='reasoning-details://[{"type": "reasoning.encrypted", "data": "c2VhbGVk", "format": "x", "index": 0}]',
+    redacted=True,
+)
+
 pytestmark = pytest.mark.docker
 
 
@@ -56,7 +63,9 @@ def scripted(task):
         call = calls[len(done)]
         args = substitute(json.loads(json.dumps(call.get("args", {}), default=str)), saved)
         (name,) = [t.name for t in tools if t.name.endswith(f"__{call['tool']}")]
-        return ModelOutput.for_tool_call("scripted", name, args, content="")
+        output = ModelOutput.for_tool_call("scripted", name, args, content="")
+        output.message.content = [SEALED, ContentText(text="On it.")]
+        return output
 
     return get_model("mockllm/scripted", custom_outputs=reply, memoize=False), requests
 
@@ -103,3 +112,6 @@ def test_hermes_works_in_the_seeded_world_over_the_bridge(tmp_path, path, calls,
     ]
     assert [t["answer"] for t in turns] == answers
     assert (sum(m.role == "user" for m in requests[-1]) == 2) is carried
+    # The model gets its own reasoning back behind each call it made, a resumed session's earlier turns included.
+    acted = [m for m in requests[-1] if m.role == "assistant" and m.tool_calls]
+    assert acted and all([c for c in m.content if c.type == "reasoning"] == [SEALED] for m in acted)
