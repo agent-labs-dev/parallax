@@ -35,12 +35,17 @@ from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import LimitExceededError, store
 
 from parallax.budget import CampaignBudget, Hold
-from parallax.scenario import COMPLETE, DEADLINE, LEFT_OUT, PLAN
+from parallax.scenario import ACCOUNT, COMPLETE, DEADLINE, LEFT_OUT, PLAN
 
 ADMITTED = "parallax:admitted"
 MEDIA = ContentImage | ContentAudio | ContentVideo | ContentDocument
 # What a resume may not change, as its error names it.
-SETTLED = {PLAN: "the tasks, or their versions", DEADLINE: "--deadline", LEFT_OUT: "the tasks left out"}
+SETTLED = {
+    PLAN: "the tasks, or their versions",
+    DEADLINE: "--deadline",
+    LEFT_OUT: "the tasks left out",
+    ACCOUNT: "--account",
+}
 # OpenRouter never bills an error with no output. A gateway's own timeout (504, 52x) may hide a reply that was billed.
 UNBILLED = frozenset([*range(400, 500), 500, 502, 503])
 

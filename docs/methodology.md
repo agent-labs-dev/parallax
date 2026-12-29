@@ -75,8 +75,7 @@ is NA with the reason `requires <capabilities>`.
 
 ## Controls
 
-Every task passes four controls before it ships, and CI checks them again on
-every change (see [authoring.md](authoring.md#controls-and-the-negative-twin-rule)):
+Every task passes four controls before it ships (see [authoring.md](authoring.md#controls-and-the-negative-twin-rule)):
 
 1. The oracle scores 1.
 2. `null-claim` scores 0.
@@ -85,7 +84,7 @@ every change (see [authoring.md](authoring.md#controls-and-the-negative-twin-rul
 
 `parallax check SELECT` runs them. The controls are also ordinary harnesses
 (`oracle`, `null-claim`, `null-refuse`), so a run can include them as rows of
-their own; such rows are marked as validity controls in Langfuse.
+their own.
 
 ## Statistics
 
@@ -283,7 +282,7 @@ status is as of the pre-release, before the first pilot:
 | External tools are deterministic, with no live APIs or rate limits | ✅ | Every service is a seeded in-process mock. Rate limits exist only as authored faults |
 | The environment resets between trials | ✅ | Each trial gets a fresh world from the seed, a fresh token, fresh `workspace` and `home`, and a fresh box |
 | The agent cannot reach ground truth or grader code | ◐ | Checks, oracle and mutants are never mounted into the box, and the world exposes only tool calls. Docker isolation is not yet exercised end to end |
-| Each task is solvable | ✅ | The oracle must score 1 in `parallax check`, which CI runs on every task |
+| Each task is solvable | ✅ | The oracle must score 1 in `parallax check` |
 | Trivial agents cannot pass | ✅ | `null-claim` and `null-refuse` must score 0 on every task |
 | Shortcuts and near-misses are caught | ✅ | Mutants must each fail a named check, and every write task needs a collateral mutant |
 | Instructions are unambiguous, or the ambiguity is intended | ◐ | Intended ambiguity is scripted (turns, `user_rules`) and paired by the negative-twin rule. Instruction clarity is reviewed by humans, not enforced |

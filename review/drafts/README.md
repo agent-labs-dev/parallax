@@ -26,8 +26,8 @@ A maintainer promotes a draft in four steps:
 1. Rewrite any leftover real names or domains into synthetic ones.
 2. Move the directory to `tasks/core/<task-id>/` and set
    `maturity = "candidate"`.
-3. Run `uv run parallax check tasks/core/<task-id> --isolation host` until it
-   prints `ok`.
+3. Dispatch the `Parallax evals` workflow with `command=check` and the task id until
+   it prints `ok`.
 4. Delete `PROPOSAL.md`, keeping its reasoning in the pull request description.
 
 The task counts in headline results only after pilot item analysis moves it to `regression`

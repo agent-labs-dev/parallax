@@ -46,6 +46,14 @@ async def snapshot() -> str:
     return base64.b64encode(await sandbox().read_file(ARCHIVE, text=False)).decode()
 
 
+def archive(root: Path) -> str:
+    """Files on this machine, in the form `snapshot` saves."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+        tar.add(root, arcname=".")
+    return base64.b64encode(out.getvalue()).decode()
+
+
 def restore(archive: str, out: Path) -> Path:
     out.mkdir(parents=True)
     with tarfile.open(fileobj=io.BytesIO(base64.b64decode(archive)), mode="r:gz") as tar:

@@ -5,6 +5,11 @@ name: Parallax evals
 on:
   workflow_dispatch:
     inputs:
+      command:
+        description: run compares harnesses on the tasks; check runs the tasks' own controls
+        type: choice
+        options: [run, check]
+        default: run
       suite:
         description: Suites, task ids, globs or filters, separated by spaces
         default: conformance
@@ -51,6 +56,7 @@ jobs:
       - run: uv sync --locked
       - name: Run the campaign
         env:
+          COMMAND: ${{ inputs.command }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           PARALLAX_JUDGE_MODELS: ${{ vars.PARALLAX_JUDGE_MODELS }}
           PARALLAX_JUDGE_PROVIDERS: ${{ vars.PARALLAX_JUDGE_PROVIDERS }}
@@ -64,7 +70,12 @@ jobs:
           RESERVE: ${{ inputs.reserve }}
         run: |
           set -f  # task globs are for Parallax to expand, not the shell
-          # shellcheck disable=SC2086 # the selection is several words
+          if [ "$COMMAND" = check ]; then
+            # shellcheck disable=SC2086 # the selection is several words
+            uv run --no-sync parallax check $SUITE --budget "$BUDGET" --reserve "$RESERVE" --out runs/campaign
+            exit
+          fi
+          # shellcheck disable=SC2086
           uv run --no-sync parallax run $SUITE --harness "$HARNESS" ${MODEL:+--model "$MODEL"} \
             --repeats "$REPEATS" --concurrency "$CONCURRENCY" --budget "$BUDGET" --reserve "$RESERVE" --out runs/campaign
       - name: Report

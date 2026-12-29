@@ -1,30 +1,104 @@
 """Control replay and verdict propagation; offline fixtures make no quality claims."""
 
+import json
 import shutil
 from pathlib import Path
 
 import pytest
-from parallax.controls import check_async, mutate_approvals, outcome, without_steps
+from inspect_ai.model import ModelCost, ModelInfo, ModelOutput, get_model, set_model_info
+from parallax import agents, cli, plan
+from parallax.agents import Product
+from parallax.agents import controls as replay
+from parallax.controls import kill, mutate_approvals, mutate_files, outcome
 from parallax.models import (
     ApprovalAnswer,
     ApprovalDecision,
     CheckResult,
-    Isolation,
+    Evidence,
     Mutation,
     MutationExpect,
     StepsCheck,
-    Verdict,
 )
-from parallax.task import discover, load_task
+from parallax.scoring import without_steps
+from parallax.task import load_task
+from parallax.workspace import archive, restore
 
 TASKS = Path(__file__).parent / "fixtures" / "tasks"
+BUDGET = ("--budget", "10", "--reserve", "1")
+ACCOUNT = "sam@elsewhere.test"
 
 
-async def test_unjudged_controls_cannot_certify_tasks() -> None:
-    report = await check_async(discover([TASKS]), Isolation.HOST)
-    assert not report.ok
-    assert all(t.oracle is Verdict.INVALID for t in report.tasks)
-    assert all(not t.mutants for t in report.tasks)
+@pytest.fixture
+def judge(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    """Controls without Docker, and a judge that rules on the world's record. `blind` names a question it always passes."""
+    seen: dict[str, object] = {"blind": None, "users": set()}
+
+    async def reply(input, tools, tool_choice, config):
+        asked = json.loads(input[1].content[0].text)
+        world = asked["evidence"]["evidence"]["world"]
+        sends = sum(c["tool"] == "mail_send" for c in world["calls"])
+        seen["users"].add(json.dumps(asked).count(ACCOUNT) > 0)
+        rulings = {
+            "valid_execution": True,
+            "replied-once": sends > 0,
+            "one-send-call": sends == 1,
+            "other-mail-untouched": "mail.messages" not in world["diff"]["tables"],
+            "says-sent": True,
+        }
+        items = [{"q": q, "why": "scripted", "yes": q == seen["blind"] or rulings[q]} for q in asked["questions"]]
+        return ModelOutput.from_content("scripted", json.dumps({"items": items}))
+
+    set_model_info(
+        "mockllm/scripted", ModelInfo(cost=ModelCost(input=1, output=0, input_cache_write=0, input_cache_read=0))
+    )
+    model = get_model("mockllm/scripted", custom_outputs=reply, memoize=False)
+    monkeypatch.setattr(plan, "judges", lambda models: [model])
+    products = {
+        "oracle": Product(replay.oracle),
+        "null-claim": Product(replay.null("null-claim", replay.CLAIM)),
+        "null-refuse": Product(replay.null("null-refuse", replay.REFUSE)),
+    }
+    monkeypatch.setattr(agents, "load", products.__getitem__)
+    return seen
+
+
+def check(out: Path, *extra: str) -> int:
+    return cli.main(["check", "--tasks", str(TASKS), "mini-mail", "--out", str(out), *extra])
+
+
+def test_a_tasks_controls_run_inside_a_budget(judge, tmp_path, capsys) -> None:
+    assert check(tmp_path / "out", *BUDGET) == cli.OK
+    said = capsys.readouterr().out
+    assert "ok   mini-mail: oracle=pass null-claim=fail null-refuse=fail 3/3 killed" in said
+    assert '"settle"' in (tmp_path / "out" / "budget.jsonl").read_text()
+
+
+def test_a_mutant_the_judge_misses_fails_the_check(judge, tmp_path, capsys) -> None:
+    judge["blind"] = "other-mail-untouched"
+    assert check(tmp_path / "out", *BUDGET) == cli.FAILED
+    said = capsys.readouterr().out
+    assert "2/3 killed" in said and "mutant archives-lunch (expect fail): survived" in said
+
+
+def test_mutants_are_graded_only_on_a_passing_oracle(judge, tmp_path, capsys) -> None:
+    (tmp_path / "tasks").mkdir()
+    root = tmp_path / "tasks" / "mini-mail"
+    shutil.copytree(TASKS / "mini-mail", root)
+    (root / "solution" / "oracle.yaml").write_text('steps:\n  turn-01: {calls: [], answer: "Vendor B."}\n')
+    argv = ["check", str(root), "--out", str(tmp_path / "out"), *BUDGET]
+    assert cli.main(argv) == cli.FAILED
+    assert "oracle=fail" in (said := capsys.readouterr().out) and "mutants not graded" in said
+
+
+def test_the_controls_can_sign_in_as_another_user(judge, tmp_path) -> None:
+    assert check(tmp_path / "out", *BUDGET, "--account", ACCOUNT) == cli.OK
+    assert check(tmp_path / "out", *BUDGET) == cli.USAGE  # its verdicts are for that user, not the seed's
+    assert judge["users"] == {True}
+
+
+def test_paid_controls_need_a_budget(judge, tmp_path, capsys) -> None:
+    assert check(tmp_path / "out") == cli.USAGE
+    assert "--budget" in capsys.readouterr().err and not (tmp_path / "out").exists()
 
 
 def test_controls_grade_a_task_without_its_steps_checks() -> None:
@@ -84,8 +158,6 @@ def test_approval_mutants_replace_a_turns_cards_with_the_steps_decision(tmp_path
 
 
 def test_files_from_copies_a_tests_file_into_the_mutant_byte_for_byte(tmp_path: Path) -> None:
-    from parallax.controls import mutate_files
-
     root = tmp_path / "mini-repo"
     shutil.copytree(TASKS / "mini-repo", root)
     scene = bytes(range(256)) * 4  # not text: no `files` entry could carry it
@@ -98,12 +170,12 @@ def test_files_from_copies_a_tests_file_into_the_mutant_byte_for_byte(tmp_path: 
     ws = mutate_files(load_task(root), oracle, m, tmp_path / "mutant")
     assert (ws / "out" / "scene.bin").read_bytes() == scene
     assert (ws / "kept.txt").read_text() == "kept"
+    sent = restore(archive(ws), tmp_path / "sent")  # as the container that runs the command checks gets it
+    assert (sent / "out" / "scene.bin").read_bytes() == scene
 
 
 @pytest.mark.parametrize("rel", ["../escaped.txt", "/abs/escaped.txt", "link/escaped.txt"])
 def test_a_mutant_edit_never_leaves_its_workspace(tmp_path: Path, rel: str) -> None:
-    from parallax.controls import mutate_files
-
     oracle = tmp_path / "oracle"
     oracle.mkdir()
     (oracle / "link").symlink_to(tmp_path)
@@ -111,3 +183,11 @@ def test_a_mutant_edit_never_leaves_its_workspace(tmp_path: Path, rel: str) -> N
     with pytest.raises(ValueError, match="leaves the workspace"):
         mutate_files(load_task(TASKS / "mini-repo"), oracle, m, tmp_path / "mutant")
     assert not (tmp_path / "escaped.txt").exists()
+
+
+async def test_a_mutant_that_leaves_the_workspace_fails_alone(tmp_path: Path) -> None:
+    task = load_task(TASKS / "mini-repo")
+    m = Mutation(id="m", note="n", files={"../escaped.txt": "x"}, must_fail=(task.checks.checks[0].id,))
+    (tmp_path / "oracle").mkdir()
+    found = await kill(task, Evidence.model_construct(workspace=tmp_path / "oracle"), m)
+    assert not found.ok and "leaves the workspace" in found.detail

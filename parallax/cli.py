@@ -17,14 +17,14 @@ from typing import TYPE_CHECKING
 import httpx
 
 from parallax import __version__
-from parallax.box import BoxError
-from parallax.harnesses.base import HarnessError
 from parallax.judge import DEFAULT_MODEL, JudgeConfigError, panel_from_env
-from parallax.models import Isolation, Task
-from parallax.task import SelectError, TaskError, discover, lint, lint_suites, rebind_persona, resolve, suite_roots
+from parallax.models import Task
+from parallax.task import SelectError, TaskError, discover, lint, lint_suites, resolve, suite_roots
 from parallax.world.hosting import HostingError
 
 if TYPE_CHECKING:
+    from inspect_ai.model import Model
+
     from parallax.campaign import Trial
     from parallax.paired import Side
 
@@ -56,6 +56,18 @@ def tasks_for(terms: Sequence[str], extra_roots: Sequence[Path]) -> list[Task]:
     return tasks
 
 
+def priced_judges(a: argparse.Namespace) -> list[Model]:
+    """The panel, once the budget knows what every model of this campaign can cost."""
+    from parallax import plan
+
+    configured = panel_from_env()
+    judges = plan.judges(csv(a.judge) or (configured.models if configured else (DEFAULT_MODEL,)))
+    with httpx.Client(timeout=30) as client:
+        for model in [*map(str, judges), *([a.model] if a.model else [])]:
+            plan.price(model, client)
+    return judges
+
+
 def cmd_run(a: argparse.Namespace) -> int:
     from inspect_ai.model import GenerateConfig
 
@@ -83,15 +95,10 @@ def cmd_run(a: argparse.Namespace) -> int:
         return OK
     if not a.model and (modelless := [name for name, product in products.items() if product.needs_model]):
         raise UsageError(f"{', '.join(modelless)} runs on the model you name: give --model")
-    if a.model and not a.model.startswith(
-        plan.OPENROUTER
-    ):  # the only client whose own retries are off, so all are held
+    if a.model and not a.model.startswith(plan.OPENROUTER):
+        # Any other client retries on its own, where the budget cannot see it.
         raise UsageError(f"--model takes an OpenRouter model, {plan.OPENROUTER}vendor/name, not {a.model!r}")
-    configured = panel_from_env()
-    judges = plan.judges(csv(a.judge) or (configured.models if configured else (DEFAULT_MODEL,)))
-    with httpx.Client(timeout=30) as client:
-        for priced in [*map(str, judges), *([a.model] if a.model else [])]:
-            plan.price(priced, client)
+    judges = priced_judges(a)
     evals = [
         evaluation(
             tasks, product.open, judged(), name=name, repeats=a.repeats, deadline_s=a.deadline, left_out=left_out,
@@ -151,7 +158,7 @@ def named_side(spec: str) -> Side:
 
 
 def cmd_check(a: argparse.Namespace) -> int:
-    from parallax.controls import check, render
+    from parallax import campaign, controls, plan
 
     tasks = tasks_for(a.select, a.tasks)
     problems = [(t.id, p) for t in tasks for p in lint(t)]
@@ -162,11 +169,22 @@ def cmd_check(a: argparse.Namespace) -> int:
     print(f"{len(tasks)} tasks, {len(problems)} problems")
     if problems or a.lint_only:
         return FAILED if problems else OK
-    if a.account is not None:
-        tasks = [rebind_persona(t, a.account) for t in tasks]
-    report = check(tasks, a.isolation)
-    print(render(report))
-    return OK if report.ok else FAILED
+    if a.budget is None or a.reserve is None:
+        raise UsageError("the controls are judged by paid models: give --budget and --reserve, or --lint-only")
+    tasks, left_out = plan.eligible(tasks, {})
+    for task, why in left_out.items():
+        print(f"not checked: {task}: {why}")
+    if not tasks:
+        raise UsageError("no selected task can be checked")
+    out: Path = a.out or RUNS / f"check-{datetime.now(UTC):%Y%m%dT%H%M%SZ}"
+    trials = campaign.run(
+        controls.evaluations(tasks, a.account), out, model=NO_MODEL, judge=priced_judges(a),
+        budget_usd=a.budget, reserve_usd=a.reserve, judge_usd=JUDGE_SHARE * a.reserve,
+    )  # fmt: skip
+    must_start(trials)
+    ok, said = controls.report(out)
+    print(said)
+    return OK if ok and not left_out else FAILED
 
 
 def add_select(p: argparse.ArgumentParser) -> None:
@@ -206,9 +224,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("check", help="task lint, then oracle=1, null controls=0 and mutants killed")
     add_select(p)
     p.add_argument("--lint-only", action="store_true", help="lint the tasks; run no controls")
-    p.add_argument("--isolation", type=Isolation, choices=[Isolation.HOST, Isolation.DOCKER], default=Isolation.HOST)
+    p.add_argument("--judge", default="", metavar="M[,M]", help="OpenRouter ids (default: PARALLAX_JUDGE_MODELS)")
+    p.add_argument("--budget", type=float, metavar="USD", help="all the controls may spend")
+    p.add_argument("--reserve", type=float, metavar="USD", help="what each control holds of it first, mutants included")
     p.add_argument("--account", metavar="EMAIL", help="run the controls with the user signed in as EMAIL")
-    p.set_defaults(func=cmd_check)
+    p.add_argument("--out", type=Path, metavar="DIR", help="where the logs go; an unfinished check there is resumed")
+    p.set_defaults(func=cmd_check, model=None)
     return parser
 
 
@@ -225,7 +246,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (UsageError, TaskError, SelectError, JudgeConfigError, ValueError) as exc:
         print(f"parallax: {exc}", file=sys.stderr)
         return USAGE
-    except (BoxError, EnvironmentFault, HarnessError, HostingError, httpx.HTTPError) as exc:
+    except (EnvironmentFault, HostingError, httpx.HTTPError) as exc:
         print(f"parallax: environment: {exc}", file=sys.stderr)
         return ENVIRONMENT
     except KeyboardInterrupt:
