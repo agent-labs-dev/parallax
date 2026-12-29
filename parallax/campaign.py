@@ -31,7 +31,7 @@ from inspect_ai.hooks import (
     hooks,
 )
 from inspect_ai.log import EvalSample, list_eval_logs, read_eval_log, transcript
-from inspect_ai.model import ContentReasoning, ContentText, Model, get_model_info
+from inspect_ai.model import ContentAudio, ContentDocument, ContentImage, ContentVideo, Model, get_model_info
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import LimitExceededError, store
 
@@ -39,6 +39,7 @@ from parallax.budget import CampaignBudget, Hold
 from parallax.scenario import ACCOUNT, COMPLETE, DEADLINE, LEFT_OUT, PLAN, REFUSED
 
 ADMITTED = "parallax:admitted"
+MEDIA = ContentImage | ContentAudio | ContentVideo | ContentDocument
 # What a resume may not change, as its error names it.
 SETTLED = {
     PLAN: "the tasks, or their versions",
@@ -142,12 +143,7 @@ def worst_case(data: BeforeModelGenerate) -> float:
     if cost is None or output is None:
         raise refused(f"{data.model_name} has no known price or output limit")
     tokens = sum(len(m.model_dump_json().encode()) for m in [*data.input, *data.tools])  # a token is a byte or more
-    if any(
-        not isinstance(c, ContentText | ContentReasoning)
-        for m in data.input
-        if isinstance(m.content, list)
-        for c in m.content
-    ):
+    if any(isinstance(c, MEDIA) for m in data.input if isinstance(m.content, list) for c in m.content):
         # Except in an image or a file, whose tokens follow its pixels or pages: hold all that the model can read.
         if info is None or info.context_length is None:
             raise refused(f"{data.model_name} has no known context length, so a call with an image has no known price")
