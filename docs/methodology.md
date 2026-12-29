@@ -43,7 +43,8 @@ nothing about the harness:
 |---|---|
 | A task needs something one of the run's harnesses cannot do | The task is left out for every harness, and the run names it |
 | The product, its container or the world raised an error | No verdict. The trial is tried again (`--retries`), and every attempt is kept |
-| The run's own `--deadline` or `--reserve` stopped it | No verdict, unless the judges find that what it did is fair evidence |
+| `--reserve` could not hold its next model call | No verdict. The hold is a call's worst case, so this says nothing about the agent |
+| `--deadline` stopped it | No verdict, unless the judges find that what it did is fair evidence |
 | The judges could not settle a check or whether the trial was fair | No verdict |
 
 A trial without a verdict is counted and named, never scored as a failure. A run where more than 10% of trials have none

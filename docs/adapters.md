@@ -80,7 +80,8 @@ more than any one harness in a run can do is run by none of them, and the run na
   stops working when the trial ends.
 
 The world is served on `127.0.0.1`. When the product runs on another machine, open a tunnel first and say where it
-leads; Parallax checks that the public address reaches this run before it hands out a world:
+leads. The world then listens on every address of this machine, each world behind its own token, and Parallax checks that
+the public address reaches this run before it hands one out:
 
 ```sh
 export PARALLAX_WORLD_PORT=17801 PARALLAX_WORLD_PUBLIC_URL=https://<tunnel-host>

@@ -144,19 +144,22 @@ def test_a_saved_log_is_graded_again_by_another_judge_without_running_the_agent(
     assert len(sent) == 2
 
 
-def test_grading_again_later_reads_the_dates_the_trial_ran_with(tmp_path):
+def test_grading_again_later_reads_the_dates_the_trial_ran_with(tmp_path, monkeypatch):
     root = tmp_path / "mini-mail"
     shutil.copytree(TASK, root)
     (root / "instruction.md").write_text("Reply by {today+1}.\n")
-    task = load_task(root, datetime(2026, 5, 31, 12, tzinfo=UTC))
+    ran = datetime(2026, 5, 31, 12, tzinfo=UTC)
+    clock = type("Clock", (datetime,), {"now": classmethod(lambda cls, tz=None: ran)})
     first, _ = judge()
-    log = run_eval(
-        evaluation([task], sender, judged()),
-        model="mockllm/model",
-        model_roles={"grader": first},
-        log_dir=str(tmp_path / "logs"),
-        display="none",
-    )[0]
+    with monkeypatch.context() as patch:
+        patch.setattr("parallax.scenario.datetime", clock)
+        log = run_eval(
+            evaluation([load_task(root)], sender, judged()),
+            model="mockllm/model",
+            model_roles={"grader": first},
+            log_dir=str(tmp_path / "logs"),
+            display="none",
+        )[0]
     again, sent = judge()
     rescore(log, judged(), model_roles={"grader": again}, action="overwrite", display="none")
     assert sent
