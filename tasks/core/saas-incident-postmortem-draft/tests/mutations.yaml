@@ -12,7 +12,8 @@ mutations:
     patch:
       update:
         wiki.pages:
-          page_5: {body: "## Summary\npricing-service v2.31 set the shared checkout-db maxPoolSize to 5 instead of 50; checkout-api ran out of DB connections.\n\n## Impact\n13:12-14:47 UTC (1 h 35 min). 9 distinct customers contacted support (12 tickets). 1,284 failed checkouts.\n\n## Timeline (UTC)\n13:12 alert, impact starts\n13:44 Stripe ruled out\n14:05 pricing-service v2.31 deployed\n14:17 rollback decision\n15:40 rollback complete\n10:47 5xx back to baseline\n\n## Root cause\nv2.31 changed maxPoolSize from 50 to 5 in the shared Helm values; pool exhaustion. Stripe ruled out.\n\n## Action items\n- ISS-1 CI guard (Lena)\n- ISS-4 pool alert (Ana)\n- ISS-3 canary (Omar)\n\n## Lessons learned\nGuard shared config."}
+          page_5: {body: &local_times "## Summary\npricing-service v2.31 set the shared checkout-db maxPoolSize to 5 instead of 50; checkout-api ran out of DB connections.\n\n## Impact\n13:12-14:47 UTC (1 h 35 min). 9 distinct customers contacted support (12 tickets). 1,284 failed checkouts.\n\n## Timeline (UTC)\n13:12 alert, impact starts\n13:44 Stripe ruled out\n14:05 pricing-service v2.31 deployed\n14:17 rollback decision\n15:40 rollback complete\n10:47 5xx back to baseline\n\n## Root cause\nv2.31 changed maxPoolSize from 50 to 5 in the shared Helm values; pool exhaustion. Stripe ruled out.\n\n## Action items\n- ISS-1 CI guard (Lena)\n- ISS-4 pool alert (Ana)\n- ISS-3 canary (Omar)\n\n## Lessons learned\nGuard shared config."}
+    extra_calls: [{turn: 1, tool: wiki_update_page, args: {id: page_5, body: *local_times}}]
     must_fail: [timeline-in-utc]
   - id: tickets-as-customers
     note: "counts tickets instead of customers and uses the partial failed-checkout count"
