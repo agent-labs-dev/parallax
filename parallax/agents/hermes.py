@@ -9,7 +9,18 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from inspect_ai.agent import Agent, AgentState, BridgedToolsSpec, agent, sandbox_agent_bridge
-from inspect_ai.model import ChatMessage, ChatMessageAssistant, ChatMessageUser, ModelOutput
+from inspect_ai.model import (
+    ChatMessage,
+    ChatMessageAssistant,
+    ChatMessageUser,
+    ContentReasoning,
+    ContentText,
+    GenerateConfig,
+    GenerateInput,
+    Model,
+    ModelOutput,
+)
+from inspect_ai.tool import ToolChoice, ToolInfo
 from inspect_ai.util import sandbox
 
 from parallax.models import JsonObject
@@ -31,7 +42,8 @@ else: sys.exit("the bridge never listened")
 
 def config(model_url: str, world_url: str, world_headers: dict[str, str]) -> JsonObject:
     return {
-        "model": {"default": MODEL, "provider": "bridge"},
+        # Streamed, the bridge's proxy leaves out sealed reasoning but still counts it, and hermes's client fails on the gap.
+        "model": {"default": MODEL, "provider": "bridge", "streaming": False},
         "providers": {"bridge": {"base_url": model_url, "api_key": "bridge", "api_mode": "anthropic_messages"}},
         "agent": {"disabled_toolsets": ["web", "browser"]},
         # Deferred tools reach the world under a name it does not have, so every tool is offered up front.
@@ -47,9 +59,45 @@ def this_turn(messages: Sequence[ChatMessage], prompt: str) -> list[ChatMessage]
     return list(messages[asked[-1] + 1 :]) if asked else []
 
 
+class Reasoning:
+    """The reasoning behind each tool call, given back to the model that wrote it.
+
+    Hermes returns it only to endpoints it knows, and the bridge is not one, so a reasoning model would start every step
+    afresh.
+    """
+
+    def __init__(self) -> None:
+        self.behind: dict[str, list[ContentReasoning]] = {}
+
+    async def keep(self, model: Model, output: ModelOutput, asked: GenerateInput) -> None:
+        content = output.message.content
+        thought = [c for c in content if isinstance(c, ContentReasoning)] if isinstance(content, list) else []
+        self.behind.update({call.id: thought for call in output.message.tool_calls or [] if thought})
+
+    async def restore(
+        self,
+        model: Model,
+        messages: list[ChatMessage],
+        tools: list[ToolInfo],
+        tool_choice: ToolChoice | None,
+        config: GenerateConfig,
+    ) -> GenerateInput:
+        return GenerateInput([self._restored(m) for m in messages], tools, tool_choice, config)
+
+    def _restored(self, message: ChatMessage) -> ChatMessage:
+        if not isinstance(message, ChatMessageAssistant) or not message.tool_calls:
+            return message
+        said = [ContentText(text=message.content)] if isinstance(message.content, str) else message.content
+        thought = self.behind.get(message.tool_calls[0].id, [])
+        if not thought or any(isinstance(c, ContentReasoning) for c in said):
+            return message
+        return message.model_copy(update={"content": [*thought, *said]})
+
+
 @asynccontextmanager
 async def hermes(trial: Trial) -> AsyncGenerator[Agent]:
     session: str | None = None
+    reasoning = Reasoning()  # for the whole trial, as a resumed session sends its earlier turns again
 
     @agent(name="hermes")
     def product() -> Agent:
@@ -59,7 +107,12 @@ async def hermes(trial: Trial) -> AsyncGenerator[Agent]:
                 session = None
             prompt = state.messages[-1].text.strip()  # as hermes sends it on, so the turn can be found again
             world = BridgedToolsSpec(name="world", tools=list(trial.tools), require_proposal=False)
-            async with sandbox_agent_bridge(AgentState(messages=[]), bridged_tools=[world]) as bridge:
+            async with sandbox_agent_bridge(
+                AgentState(messages=[]),
+                bridged_tools=[world],
+                filter=reasoning.restore,
+                response_filter=reasoning.keep,
+            ) as bridge:
                 server = bridge.mcp_server_configs[0]
                 box = sandbox()
                 ready = await box.exec(["python3", "-c", LISTENING, str(bridge.port)], timeout=60)
