@@ -26,7 +26,7 @@ from inspect_ai.model import ChatMessage, ChatMessageAssistant, ChatMessageTool,
 from inspect_ai.scorer import Scorer
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.tool import Tool, ToolDef, ToolError, ToolParams
-from inspect_ai.util import SandboxEnvironmentType, store, time_limit
+from inspect_ai.util import Limit, SandboxEnvironmentType, store, time_limit
 from pydantic import JsonValue
 
 from parallax.models import (
@@ -74,6 +74,7 @@ class Trial:
 
     def __init__(self, task: Task) -> None:
         self.task = task
+        self.limit: Limit | None = None  # the trial's own time, once its clock starts
         self._world: World | None = None
 
     def sign_in(self, email: str) -> None:
@@ -82,6 +83,11 @@ class Trial:
             raise RuntimeError("the world already knows its user by another address")
         self.task = rebind_persona(self.task, email)
         store().set(ACCOUNT, email)
+
+    @property
+    def remaining_s(self) -> float | None:
+        """What is left of the trial's time, so a product can end its own turn first and keep what it had said."""
+        return self.limit.remaining if self.limit is not None else None
 
     @property
     def world(self) -> World:
@@ -174,7 +180,7 @@ def scenario(harness: Harness, deadline_s: float | None) -> Solver:
         trial = Trial(task)
         try:
             # From here, not from the sample's start: waiting for the campaign's budget is not the agent's time.
-            with time_limit(deadline_s):
+            with time_limit(deadline_s) as trial.limit:
                 async with harness(trial) as agent:
                     await converse(state, trial.task, trial.world, agent)
             store().set(COMPLETE, True)
