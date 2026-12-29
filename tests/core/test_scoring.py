@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+import anyio
 import pytest
 from inspect_ai import eval as run_eval
 from inspect_ai import score as rescore
@@ -140,7 +141,7 @@ def test_the_judge_decides_whose_fault_a_stopped_trial_was(tmp_path, fair, outco
         return sender(trial, stopped=True)
 
     _, sample, score = grade(tmp_path, model, harness=stopped)
-    assert "stopped by its time" in sent[0]["evidence"]["execution"]["error"]
+    assert "limits stopped the trial" in sent[0]["evidence"]["execution"]["error"]
     assert classify(sample)[0] is outcome
     if fair:
         assert score.value == 0
@@ -226,3 +227,41 @@ def test_a_saved_log_names_scorers_the_inspect_command_can_load(tmp_path):
         capture_output=True, text=True, timeout=120, env={**os.environ, "OPENROUTER_API_KEY": "none"},
     )  # fmt: skip
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("refused", [True, False], ids=["provider refuses", "agent is slow"])
+def test_the_judge_is_told_when_the_provider_used_up_the_time(tmp_path, monkeypatch, refused):
+    """A rate-limited agent looked to the judge like one that had been too slow."""
+
+    class Refused(Exception):
+        status_code = 429
+
+    class Provider:
+        async def reply(self, input, tools, tool_choice, config):
+            if refused:
+                raise Refused
+            await anyio.sleep(60)
+
+    @asynccontextmanager
+    async def asks(trial):
+        @agent
+        def product():
+            async def execute(state: AgentState, turn) -> AgentState:
+                await get_model().generate("hello")
+                return state
+
+            return execute
+
+        yield product()
+
+    under_test = get_model("mockllm/refused", custom_outputs=Provider().reply, memoize=False)
+    monkeypatch.setattr(type(under_test.api), "should_retry", lambda self, ex: isinstance(ex, Refused))
+    model, sent = judge()
+    log = run_eval(
+        evaluation([load_task(TASK)], asks, judged(), deadline_s=3),
+        model=under_test, model_roles={"grader": model}, log_dir=str(tmp_path), display="none",
+    )[0]  # fmt: skip
+    assert log.samples and log.samples[0].limit
+    error = sent[0]["evidence"]["execution"]["error"]
+    assert "limits stopped the trial" in error
+    assert ("provider refused or queued" in error) is refused

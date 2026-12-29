@@ -29,13 +29,18 @@ from parallax.scenario import (
     RUN_DATE,
     TURNS,
     VERIFIED,
+    WAITED,
     evidence,
     planned,
 )
 from parallax.semantic import grade
 from parallax.workspace import restore, snapshot_turns
 
-STOPPED = "The trial was stopped by its time, token or cost limit before the agent finished."
+STOPPED = "The run's own limits stopped the trial before the agent finished."
+# A provider's outage would otherwise read as an agent too slow to finish.
+WAITED_ON = (
+    " Its model provider refused or queued calls for {:.0f} seconds, which the agent could not work around."
+)
 
 
 def record(state: TaskState, task: Task, scratch: Path) -> tuple[Evidence, JsonObject]:
@@ -59,10 +64,10 @@ def record(state: TaskState, task: Task, scratch: Path) -> tuple[Evidence, JsonO
         persona_tz=task.world.user.timezone,
         approvals=None if cards is None else tuple(ApprovalAnswer.model_validate(c) for c in cards),
     )
-    done = bool(state.store.get(COMPLETE))
+    done, waited = bool(state.store.get(COMPLETE)), state.store.get(WAITED, 0.0)
     execution: JsonObject = {
         "status": "completed" if done else "stopped",
-        "error": None if done else STOPPED,
+        "error": None if done else STOPPED + (WAITED_ON.format(waited) if waited >= 1 else ""),
         "run_date": state.store.get(RUN_DATE),
         # An agent that reported no tool step at all may simply not report them, so its trace is left out, not empty.
         **({"tool_diagnostics": calls} if calls else {}),
