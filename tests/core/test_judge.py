@@ -1,7 +1,10 @@
 """Which judges are asked, through which hosts, and how their replies become a decision."""
 
 import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 
+import anyio
 import pytest
 from inspect_ai.model import get_model
 from parallax import judge
@@ -50,3 +53,29 @@ def test_pinning_the_judges_hosts_changes_who_judged(monkeypatch):
     anywhere = judge.identity()
     monkeypatch.setenv(judge.PROVIDERS_ENV, "deepinfra")
     assert judge.identity() != anywhere
+
+
+async def test_a_judge_that_is_always_refused_is_given_up_on(monkeypatch):
+    """A rate-limited judge held its trial open for ever, since nothing bounds the time after the agent."""
+    asked = []
+
+    class Limited(BaseHTTPRequestHandler):
+        def do_POST(self):
+            asked.append(self.path)
+            self.send_response(429)
+            self.send_header("content-length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setattr(judge, "GIVE_UP_S", 2)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Limited) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setenv("OPENROUTER_API_KEY", "unused")
+        monkeypatch.setenv("OPENROUTER_BASE_URL", f"http://127.0.0.1:{server.server_port}/v1")
+        with anyio.fail_after(30):
+            answered, (call,) = await judge.ask_one(judges(["some/limited"])[0], {}, {"q": "?"})
+        server.shutdown()
+    assert answered is None and "RateLimitError" in (call.error or "")
+    assert len(asked) == 2

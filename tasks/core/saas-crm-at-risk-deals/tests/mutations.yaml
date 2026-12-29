@@ -8,7 +8,7 @@ mutations:
     must_fail: [all-at-risk-flagged, reports-list-and-total]
   - id: includes-twenty-k
     note: "treats a deal of exactly $20,000 as over $20k"
-    patch: {update: {tables.records: {rec004: {Health: At risk}}}}
+    patch: {update: {tables.records: {rec047: {Health: At risk}}}}
     must_fail: [only-those-flagged, other-deals-untouched]
   - id: includes-next-quarter-close
     note: "flags a stale deal that closes next quarter"

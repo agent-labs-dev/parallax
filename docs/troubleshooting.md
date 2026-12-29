@@ -17,8 +17,9 @@ is.
 
 - **It faulted.** The product, its container or the world raised an error. The trial is tried again (`--retries`), and
   running the same command with the same `--out` tries it once more.
-- **It ran out of time or budget.** `--deadline` and `--reserve` are the run's limits, not the product's, so a trial they
-  stop counts only when the judges find that what it did is fair evidence.
+- **Its reserve ran out.** `--reserve` must cover the worst case of the trial's next model call. Raise it.
+- **It ran out of time.** `--deadline` is the run's limit, not the product's, so a trial it stops counts only when the
+  judges find that what it did is fair evidence.
 - **The judges did not settle a check.** They disagreed, could not tell, or gave no valid reply. See [judging](judging.md).
 
 A run where more than 10% of trials have no verdict exits 1: it measured the environment, not the agent.

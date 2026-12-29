@@ -16,7 +16,7 @@ output of trusted verifier commands, the files, and the agent's own tool steps. 
 Each judge gives a reason, then yes, no or null, in a strict JSON schema. A malformed reply is sent back once with what
 was wrong with it. A check is decided only when every judge gives the same answer.
 
-A null, a disagreement, a judge that cannot be reached or missing evidence leaves the check undecided, and the trial
+A null, a disagreement, a judge that cannot be reached in about ten minutes or missing evidence leaves the check undecided, and the trial
 without a verdict. Evidence is sent whole: when it does not fit a judge's window, the host refuses it and the check stays
 undecided. Images and other binary files are shown to the judges as a size and hash, not as pictures.
 
