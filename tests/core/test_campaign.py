@@ -16,7 +16,7 @@ from inspect_ai.agent import AgentState, agent
 from inspect_ai.model import GenerateConfig, ModelCost, ModelInfo, ModelOutput, ModelUsage, get_model, set_model_info
 from inspect_ai.scorer import Score, accuracy, scorer
 from parallax import campaign
-from parallax.campaign import NOT_APPLICABLE, Outcome, remote_spend
+from parallax.campaign import Outcome, remote_spend
 from parallax.scenario import COMPLETE, evaluation
 from parallax.task import load_task
 
@@ -172,7 +172,9 @@ def test_logs_without_their_journal_are_not_resumed(tmp_path):
     assert bill == {"agent": 1, "judge": 1}
 
 
-@pytest.mark.parametrize(("status", "charged"), [(429, 2.0), (503, 3.0)], ids=["refused", "maybe billed"])
+@pytest.mark.parametrize(
+    ("status", "charged"), [(429, 2.0), (503, 2.0), (504, 3.0)], ids=["refused", "no host", "maybe billed"]
+)
 def test_a_retried_call_is_charged_again_only_if_it_may_have_been_billed(tmp_path, monkeypatch, status, charged):
     class Refused(Exception):
         status_code = status
@@ -212,10 +214,9 @@ def test_a_call_is_booked_at_what_openrouter_charged_for_it(tmp_path, monkeypatc
     assert f'"charge_usd":{booked}' in (tmp_path / "budget.jsonl").read_text().splitlines()[-1]
 
 
-@pytest.mark.parametrize(("reason", "outcome"), [(NOT_APPLICABLE, Outcome.NA), ("judge_abstained", Outcome.INVALID)])
-def test_a_trial_without_a_verdict_is_never_a_zero(tmp_path, reason, outcome):
-    (trial,) = go(tmp_path, Counter(), reason=reason)
-    assert (trial.outcome, trial.detail) == (outcome, reason)
+def test_a_trial_without_a_verdict_is_never_a_zero(tmp_path):
+    (trial,) = go(tmp_path, Counter(), reason="judge_abstained")
+    assert (trial.outcome, trial.detail) == (Outcome.INVALID, "judge_abstained")
 
 
 def test_sigterm_closes_the_trial_and_leaves_a_resumable_log(tmp_path):
@@ -229,3 +230,32 @@ def test_sigterm_closes_the_trial_and_leaves_a_resumable_log(tmp_path):
 
 if __name__ == "__main__":  # the process `test_sigterm_...` terminates
     go(Path(sys.argv[1]), Counter(), act=lambda: os.kill(os.getpid(), signal.SIGTERM))
+
+
+def test_a_task_that_never_started_says_why(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOCKER_HOST", f"unix://{tmp_path}/none.sock")
+    bill: Counter[str] = Counter()
+    evals = [evaluation([load_task(TASK)], harness(), judged(), sandbox="docker")]
+    (trial,) = campaign.run(
+        evals, tmp_path / "log", model=mock("agent", bill), judge=mock("judge", bill),
+        budget_usd=9, reserve_usd=3, judge_usd=1, retries=0,
+    )  # fmt: skip
+    assert trial.outcome is Outcome.MISSING and "Docker" in trial.detail
+
+
+def test_a_stop_by_the_reserve_is_never_scored_as_the_agents(tmp_path):
+    """The trial ends when a call might not fit, so a small reserve would otherwise read as a failed task."""
+
+    @scorer(metrics=[accuracy()])
+    def always():
+        async def score(state, target) -> Score:
+            return Score(value=0)
+
+        return score
+
+    bill: Counter[str] = Counter()
+    evals = [evaluation([load_task(TASK)], harness(10), always())]
+    (trial,) = campaign.run(
+        evals, tmp_path, model=mock("agent", bill), judge=mock("judge", bill), budget_usd=9, reserve_usd=3, judge_usd=1
+    )
+    assert trial.outcome is Outcome.INVALID and "reserve more" in trial.detail
