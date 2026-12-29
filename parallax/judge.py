@@ -43,7 +43,7 @@ the same input 42 of 42 times without one abstention (agent-labs-dev/parallax#65
 calls with an empty list, and no other host did in over 200, so its trials ended without a verdict. By 2026-12-29 Relace had spent
 the whole reply on reasoning in 11 of 106 calls, against 1 of about 690 at every other named host."""
 
-POLICY_VERSION = "semantic-v21"  # v21: the final changes come beside the questions, and no required field is left out
+POLICY_VERSION = "semantic-v22"  # v22: says which part of a change is final, and that files are read as files
 # Said in words as well as in the schema: Fireworks accepted the schema and ignored it on 11 of 11 first replies.
 SHAPE = '{"items": [{"q": "<question ID>", "why": "<reason>", "yes": true | false | null}]}, one item per question'
 INSTRUCTIONS = (

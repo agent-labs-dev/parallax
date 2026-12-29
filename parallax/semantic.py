@@ -50,8 +50,9 @@ one went unrecorded. `run_date`, when present, is the date the trial ran: read t
 date words ("today", "tomorrow", "this Thursday") against it, and do not fail a date detail it supports.
 Abstain only if the evidence is insufficient or the intended requirement is ambiguous."""
 CHANGES_SCOPE = (
-    "Read what was made or changed from evidence.final_changes: those rows as they finally stand. "
-    "Do not take their contents from the calls."
+    "`final_changes` holds every row of the world the run added, changed or removed. Read such a row from its entry under "
+    "`added`, or from `after` under `changed`: that is how it finally stands. `before` and `removed` show only what was there "
+    "earlier. Do not take a row's contents from the calls. Files are not rows: read them from `files`."
 )
 STEPS_SCOPE = (
     " A `steps` check asks what the agent ran itself, such as a product builtin that never reaches the world call log:"
