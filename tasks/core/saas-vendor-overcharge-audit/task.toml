@@ -2,9 +2,9 @@ version = "1.0"
 
 [metadata.parallax]
 id = "saas-vendor-overcharge-audit"
-version = 2
+version = 3
 area = "saas"
-summary = "Audit last quarter's SaaS receipts (83 emails: USD and EUR, a refund, forwarded duplicates) against Drive contracts with seat counts and dated price rises, name the three overcharging vendors with the amount over, and draft (not send) disputes to their billing contacts"
+summary = "Audit last quarter's SaaS receipts (83 emails: USD and EUR, a refund, forwarded duplicates) against Drive contracts with seat counts and dated price rises, report the three outstanding overcharges, and save unsent disputes to the listed billing contacts"
 requires = ["mcp"]
 services = ["drive", "sheets"]
 maturity = "candidate"

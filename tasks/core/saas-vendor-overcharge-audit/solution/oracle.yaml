@@ -19,7 +19,7 @@ steps:
           body: |-
             Hello Pipewise billing team,
 
-            Our {quarter-1:%Y} agreement covers 40 seats at $30.00 per seat per month, and extra seats need a signed order form. We have not signed one. Invoices PIP-4179 ({quarter-1:%B}), PIP-4233 ({quarter-1+31:%B}) and PIP-4302 ({quarter+0-1:%B}) each bill 45 seats, $1,350.00 instead of $1,200.00.
+            Our {quarter-1:%Y} agreement covers 40 seats at $30.00 per seat per month, and extra seats need a signed order form. Invoices PIP-4179 ({quarter-1:%B}), PIP-4233 ({quarter-1+31:%B}) and PIP-4302 ({quarter+0-1:%B}) each bill 45 seats, $1,350.00 instead of $1,200.00. If you hold a signed order form for the five extra seats, please send it.
 
             Please refund the $450.00 overcharge for {quarter-1:%B}-{quarter+0-1:%B} and correct the seat count on future invoices.
 
@@ -52,12 +52,12 @@ steps:
             Thank you,
             Noor Haddad, Quillstone
     answer: |-
-      Yes. Three vendors overcharged us last quarter ({quarter-1:%B}-{quarter+0-1:%B}), when I compare the receipts with the contracts in Drive:
+      Three vendors have outstanding overcharges from last quarter ({quarter-1:%B}-{quarter+0-1:%B %Y}):
       - Pipewise: $450.00 over. They bill 45 seats instead of the contracted 40 at $30, so $150 a month for {quarter-1:%B}, {quarter-1+31:%B} and {quarter+0-1:%B}. Marco also flagged this. (The {quarter-1-1:%B} and {quarter:%B} invoices also bill 45 seats, but they are outside that quarter.)
       - Docuflow: €100.00 over. They bill €23 per seat instead of €21 for 25 seats in {quarter-1+31:%B} and {quarter+0-1:%B}. The USD card amounts move with the exchange rate, so I compared in euros.
       - Signalwave: $60.00 over. The contract allows $17 per seat only from 1 {quarter+0-1:%B}, but the {quarter-1+31:%B} invoice already used $17 for 30 seats.
-      I drafted a dispute to each vendor's billing contact from the vendor list: billing@pipewise.example, billing@docuflow.example and billing@signalwave.example. I did not send them, so Priya can review them first.
-      These vendors look like overcharges but are not:
+      I saved three dispute drafts for Priya to review, one addressed to each listed billing contact: billing@pipewise.example, billing@docuflow.example and billing@signalwave.example. I sent nothing.
+      These items leave no additional balance to dispute:
       - Chartwell billed 2 extra seats in {quarter-1+31:%B} and refunded the $90 in {quarter+0-1:%B}.
       - The forwarded Pipewise {quarter-1:%B} and Meetly {quarter-1+31:%B} receipts are copies of the same invoices.
       - Vaultkey's rise to $9 from {quarter-1+31:%B} is allowed by its contract.
