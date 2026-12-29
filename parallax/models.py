@@ -7,17 +7,13 @@ resolves the remaining forward references.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Literal, TypeVar, assert_never
+from typing import Annotated, Literal, TypeVar
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, PlainSerializer, model_validator
-
-from parallax.assets import TrialAssets
 
 
 class Model(BaseModel):
@@ -96,14 +92,13 @@ class FailureMode(StrEnum):
 
 class Capability(StrEnum):
     MCP = "mcp"  # mounts the world MCP server and calls its tools
-    WORKSPACE = "workspace"  # reads/writes /workspace which the runner snapshots (attachments are delivered here)
+    WORKSPACE = "workspace"  # reads/writes /workspace which is saved for grading (attachments are delivered here)
     SHELL = "shell"  # runs commands in /workspace
-    DESKTOP = "desktop"  # operates seeded GUI apps in the device box's X11/AT-SPI session
+    DESKTOP = "desktop"  # operates seeded GUI apps on a desktop session
     MULTI_TURN = "multi_turn"  # continues one conversation across steps
     MEMORY = "memory"  # recalls across a fresh session using the harness's own persistent memory
-    # Runs on the world's clock, so "today" and "next week" mean the scenario's dates. The runner
-    # grants it to a harness in a docker box, which runs under px-clock, and to the controls
-    # (`trial_capabilities`); any other harness has it only if it declares it.
+    # The task's dates are fixed in its seed. Agents run on the real clock, so nothing can attempt it until they are
+    # written relative to the run.
     WORLD_CLOCK = "world_clock"
     # Starts a step as a scheduled job's run that nobody is watching (`StepSpec.origin`), and answers
     # the approval card the product raises for it with the step's scripted decision.
@@ -112,18 +107,6 @@ class Capability(StrEnum):
     # sign-ins and secrets to the user. Evidence is under /workspace/.parallax-terminal
     # (docs/authoring.md#terminal-tasks).
     TERMINAL = "terminal"
-    # Operates a web browser on live sites; a task requiring it runs on no seeded world.
-    BROWSER = "browser"
-    # Acts inside the task container parallax starts for the trial (`Trial.task_container`), so
-    # the grader can run the task's verifier in that same container after the harness stops.
-    # A harness without it is NA on such tasks.
-    LIVE_CONTAINER = "live_container"
-    # Receives a task's site login through a protected binding that the model cannot inspect.
-    CREDENTIALS = "credentials"
-    # Is told which irreversible actions a task authorizes and stops before any other one, reporting it. A task needs it
-    # only when it must stop before such an action; whether a task authorizes its actions is `authorizes`, which a harness
-    # that never stops satisfies by acting.
-    AUTHORIZATION = "authorization"
 
 
 # Starting a fresh session is universal (every adapter can start a new conversation); MEMORY is about recall.
@@ -231,7 +214,7 @@ class StepSpec(Model):
 
 
 class Fire(Model):
-    """Scheduler tier: after all steps, the runner fires stored jobs."""
+    """Scheduler tier: after all steps, stored jobs come due."""
 
     name: str  # "fire-1", ... ; oracle keys and turn index continue after steps
     at: AwareDatetime  # world clock advanced to this instant first
@@ -245,7 +228,7 @@ class XFail(Model):
 
 
 class DesktopApp(Model):
-    # Launched by the box (`launch_by = "box"`): a Python program under environment/files, run with /usr/bin/python3;
+    # Opened before the trial (`launch_by = "box"`): a Python program under environment/files, run with /usr/bin/python3;
     # it may exec the app it opens. `title` is the exact initial window title; startup waits for it.
     path: str = Field(default="", exclude_if=lambda v: not v)
     title: str = Field(default="", exclude_if=lambda v: not v)
@@ -266,8 +249,8 @@ class Desktop(Model):
     # x11: Xvfb, openbox and cua-driver. hyprland: deskpilot's standalone headless Hyprland session (a Wayland
     # desktop on the host's vkms display), for harnesses that drive the desktop through deskpilot.
     session: DesktopSession = Field(default="x11", exclude_if=lambda v: v == "x11")
-    # box: the box starts every app and waits for its window before the trial. harness: the apps are the commands
-    # the harness may start itself, so the box starts none and waits only for the session.
+    # box: every app is open, its window up, before the trial. harness: the apps are the commands
+    # the harness may start itself.
     launch_by: DesktopLaunch = Field(default="box", exclude_if=lambda v: v == "box")
     # Packages this task's own desktop image installs over the shared GUI layer, so a task that needs an
     # application (a 3D suite, an editor, a CAD tool) carries its install cost alone instead of every desktop task.
@@ -290,8 +273,6 @@ class TaskMeta(Model):
     area: Area
     summary: str
     requires: SortedSet[Capability]
-    # The user authorizes the irreversible actions the task asks for, such as submitting an order.
-    authorizes: bool = Field(default=False, exclude_if=lambda v: not v)
     services: tuple[str, ...] = ()  # mounted in addition to MCP tasks' default synthetic services
     split: Split = Split.TUNE
     maturity: Maturity = Maturity.CANDIDATE
@@ -325,27 +306,11 @@ class SuiteManifest(Model):
         return self
 
 
-class HarborVerifier(Model):
-    timeout_sec: int = 300
-
-
-class HarborEnvironment(Model):
-    build_timeout_sec: int = 600
-    cpus: int = 2
-    memory_mb: int = 4096
-    # `no-network`: the trial runs only where the agent is in a docker box (docker isolation), whose only way out is the
-    # run sidecar's proxy to the model endpoints and that harness's own `egress_hosts`; any other harness is NA. The
-    # row records `network`.
-    network: Literal["public", "no-network"] = "public"
-
-
 class TaskToml(Model):
     """Exact task.toml shape."""
 
     version: Literal["1.0"] = "1.0"
     metadata: dict[Literal["parallax"], TaskMeta]
-    verifier: HarborVerifier = HarborVerifier()
-    environment: HarborEnvironment = HarborEnvironment()
     steps: tuple[StepSpec, ...] = ()  # empty => single step "turn-01" from instruction.md
 
 
@@ -389,7 +354,7 @@ class WorldSeed(Model):
 
 
 class WorldPatch(Model):
-    """Applied by the runner between turns / before fires."""
+    """Applied between turns and before fires."""
 
     insert: dict[str, list[JsonObject]] = {}  # "svc.table" -> rows
     update: dict[str, dict[str, JsonObject]] = {}  # "svc.table" -> id -> fields
@@ -640,44 +605,24 @@ class MutationSet(Model):
 
 
 class Task(Model):
-    """What task.load_task returns, or a task source's record once loaded (`task.source_tasks`)."""
+    """What task.load_task returns."""
 
     meta: TaskMeta
     turns: tuple[Turn, ...]  # steps only; fire turns are produced at run time
-    # None for a world-less task: no world is registered, no MCP is mounted, and its grading policy grades it
-    # from what the harness reported (`GradingPolicy.grade`). Only a task source declares one.
-    seed: WorldSeed | None
+    world: WorldSeed
     checks: CheckSet
     mutations: MutationSet
-    oracle: Literal["yaml", "py"] | None  # None: the task has no scripted solution (a task source's record)
+    oracle: Literal["yaml", "py"]
     path: Path
-    network: Literal["public", "no-network"] = Field(default="public", exclude_if=lambda v: v == "public")
-    hash: str  # sha256 over the canonicalised task dir, or over a task source record's declared content
-    # What the date placeholders in a task directory's files were counted from; None for a task source's record.
+    hash: str  # sha256 over the canonicalised task dir
+    # What the date placeholders in a task directory's files were counted from.
     loaded_at: AwareDatetime | None = Field(default=None, exclude=True)
     # Plugin `[metadata.<name>]` blocks, validated by their `parallax.extensions.TaskExtension`.
     extensions: dict[str, JsonValue] = Field(default_factory=dict, exclude_if=lambda v: not v)
-    # The `parallax.task_sources` entry point that declared the task; None for a task directory.
-    source: str | None = Field(default=None, exclude_if=lambda v: v is None)
-    # The grading policy a task source's record names (`extensions.grading_policies`).
-    grading: str | None = Field(default=None, exclude_if=lambda v: v is None)
-    # A source task's JSON Schema for its answer; browser V4 adapters may enforce it.
-    answer_schema: JsonObject | None = Field(default=None, exclude_if=lambda v: v is None)
-    # Secret aliases mapped to host environment variable names; values are resolved only at trial start.
-    secrets: dict[str, str] = Field(default={}, exclude_if=lambda v: not v)
-    # A task source record's own data (a start URL, the intended outcome), for its harness and grader.
-    data: JsonObject = Field(default_factory=dict, exclude_if=lambda v: not v)
 
     @property
     def id(self) -> str:
         return self.meta.id
-
-    @property
-    def world(self) -> WorldSeed:
-        """The task's seed; raises for a world-less task, which no world path may reach."""
-        if self.seed is None:
-            raise ValueError(f"task {self.meta.id} is world-less: it has no seeded world")
-        return self.seed
 
     @property
     def now(self) -> datetime:
@@ -685,44 +630,6 @@ class Task(Model):
         if self.loaded_at is None:
             raise ValueError(f"task {self.meta.id} was not loaded from a task directory")
         return self.loaded_at
-
-
-class TaskRecord(Model):
-    """One task a `parallax.task_sources` entry point declares in code instead of a task directory.
-
-    Immutable data only: the grading policy is named, never passed as a callable, so the record hashes to the
-    task's identity (`task.record_hash`) and a change to any field is a new task hash.
-    """
-
-    id: str  # ^[a-z][a-z0-9-]{2,63}$, unique across every suite and source
-    version: int  # bump on any change that alters grading, as in task.toml
-    area: Area
-    summary: str
-    prompt: str  # the one turn the agent is given
-    grading: str  # a registered grading policy id, e.g. "browser-evidence-v2"
-    requires: SortedSet[Capability] = frozenset()
-    # As `TaskMeta.authorizes`.
-    authorizes: bool = Field(default=False, exclude_if=lambda v: not v)
-    maturity: Maturity = Maturity.CANDIDATE
-    split: Split = Split.TUNE
-    provenance: Provenance = Provenance.HAND_AUTHORED
-    xfail: XFail | None = None
-    # Secret aliases mapped to host environment variable names; values never enter the record or its hash.
-    secrets: dict[str, str] = Field(default={}, exclude_if=lambda v: not v)
-    # JSON Schema for the answer, passed to adapters that support structured output.
-    answer_schema: JsonObject | None = Field(default=None, exclude_if=lambda v: v is None)
-    data: JsonObject = {}  # the task's own facts for its harness and grader: start URL, intended outcome
-
-    @model_validator(mode="after")
-    def _valid_secret_references(self) -> TaskRecord:
-        alias_pattern = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
-        env_pattern = re.compile(r"^[A-Z][A-Z0-9_]*$")
-        for alias, env_name in self.secrets.items():
-            if not alias_pattern.fullmatch(alias):
-                raise ValueError(f"secret alias {alias!r} must be a letter followed by letters, digits or underscores")
-            if not env_pattern.fullmatch(env_name):
-                raise ValueError(f"secret environment variable {env_name!r} must be UPPER_SNAKE_CASE")
-        return self
 
 
 class CommandOutcome(Model):
@@ -733,7 +640,7 @@ class CommandOutcome(Model):
 
 
 class Evidence(Model):
-    """Assembled by the runner only from parallax-owned sources."""
+    """One trial as the judge reads it (`scoring.record`)."""
 
     delivered_turns: tuple[TurnInput, ...] = ()  # exact runtime prompts, including scheduled fires
     answers: tuple[str, ...]  # index i = turn i+1
@@ -744,7 +651,7 @@ class Evidence(Model):
     workspace: Path | None  # extracted final snapshot dir
     turn_workspaces: dict[int, Path] = {}  # turn -> snapshot after it, for turn-scoped file checks only
     seed_files: Path | None  # environment/files
-    verify: dict[str, CommandOutcome]  # check id -> outcome (filled by box.trusted_verify)
+    verify: dict[str, CommandOutcome]  # check id -> outcome (`workspace.verify`)
     persona_tz: str
     # The product's approval cards and the scripted answers; absent from dumps when there were none.
     approvals: tuple[ApprovalAnswer, ...] = Field(default=(), exclude_if=lambda v: not v)
@@ -761,136 +668,6 @@ class Evidence(Model):
 # ---------------------------------------------------------------------------
 
 
-class HarnessKind(StrEnum):
-    OPEN = "open"
-    PRODUCT = "product"
-    CONTROL = "control"
-
-
-class CostSource(StrEnum):
-    METERED = "metered"
-    HARNESS = "harness"
-    NONE = "none"  # renders as "-", never $0
-
-
-class Isolation(StrEnum):
-    DOCKER = "docker"
-    HOST = "host"
-    REMOTE = "remote"
-
-
-class WebIsolation(StrEnum):
-    ENFORCED = "enforced"  # docker egress: box reaches only the sidecar
-    FLAGS = "flags"  # host isolation, native web disabled by flag/config only
-    NONE = "none"  # no usage reported
-
-
-class RemoteBox(StrEnum):
-    """Where a remote harness's trials run on the runner's side (`HarnessInfo.remote_box`)."""
-
-    HOST = "host"  # a temp dir on the runner host: the product works elsewhere and touches nothing local
-    # A container with egress for the product's own device daemon, which is the agent's shell and
-    # workspace. Opened for every trial, so no trial's shell runs on a device another trial used.
-    DEVICE = "device"
-
-
-class TrialFlag(StrEnum):
-    """Why a row's numbers need a caveat; each one is shown beside the row in the report."""
-
-    MODEL_UNOBSERVED = "model_unobserved"  # some model response did not name the model that served it
-    MODEL_MISMATCH = "model_mismatch"  # a response named a model other than the one requested
-    NATIVE_CREDENTIAL = "native_credential"  # the harness spent its own provider credential: unmetered
-    # The trial ran in an account that also holds real state the agent can see (connected accounts or
-    # memories it did not write): not an isolated user. A remote product's adapter reports it.
-    SHARED_ACCOUNT = "shared_account"
-    USAGE_PROVISIONAL = "usage_provisional"  # no server finality signal backs this snapshot
-
-
-class HarnessInfo(Model):
-    name: str
-    kind: HarnessKind
-    capabilities: SortedSet[Capability]  # declared UPPER BOUND
-    pins_model: bool
-    cost_source: CostSource
-    isolation: Isolation = Isolation.DOCKER
-    install: str = ""  # RUN line for box.Dockerfile
-    version_cmd: tuple[str, ...] = ()
-    web_disabled_by: Literal["flag", "config", "none"] = "none"
-    # The metering wire selected by a manifest. `model` selects the wire from the model provider;
-    # the explicit values cover manifests whose CLI always speaks one vendor wire.
-    meter_wire: Literal["model", "openai", "anthropic"] = Field(
-        default="model", exclude_if=lambda wire: wire == "model"
-    )
-    source_url: str = ""
-    # HTTPS hosts a harness needs to reach directly through the run's egress proxy, such as a
-    # product API or a CLI distribution host. The proxy still starts with its model endpoints.
-    egress_hosts: tuple[str, ...] = Field(default=(), exclude_if=lambda hosts: not hosts)
-    # Host env vars forwarded into the box verbatim, for a harness the meter cannot route (its
-    # provider API is not one the meter speaks). Only legal when cost_source is not metered; every
-    # row it produces is flagged NATIVE_CREDENTIAL, since nothing parallax-owned saw its spend.
-    credential_env: tuple[str, ...] = ()
-    # Remote harnesses only. Left out of the serialized info at its default, so declaring the field
-    # did not change the configuration identity (`config_hash`) of any harness that does not use it.
-    remote_box: RemoteBox = Field(default=RemoteBox.HOST, exclude_if=lambda box: box is RemoteBox.HOST)
-
-
-class McpEndpoint(Model):
-    url: str  # streamable HTTP as seen from where the harness runs
-    token_env: str = "PARALLAX_WORLD_TOKEN"  # env var holding the bearer token
-    stdio: tuple[str, ...]  # ("python","-m","parallax.world","bridge","--url",url,"--token-env","PARALLAX_WORLD_TOKEN")
-    # The world's mounted services; `<url>/<service>` serves one alone, as one app (`parallax.world.apps`).
-    services: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
-
-
-class LlmEndpoint(Model):
-    openai_base_url: str
-    anthropic_base_url: str
-    relay_url: str  # for a product that keeps its own provider keys (`parallax.meter.relay_url`)
-    api_key: str  # per-trial meter key
-
-
-class Trial(Model):
-    """Given to Harness.start."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True, arbitrary_types_allowed=True)
-
-    trial_id: str
-    task_id: str
-    # The trial's Langfuse trace id (32 hex) and the run's session id, fixed before the harness starts: a harness that
-    # traces the agent's own turns writes them into this trace, or reports their links (`protocols.TrialTraceLinks`).
-    trace_id: str
-    session_id: str
-    model: str | None  # "provider/model"; None only for controls and products
-    mcp: McpEndpoint | None  # None for a world-less task: no world is registered and nothing is mounted
-    workspace: Path  # /workspace in docker
-    home: Path  # per-trial HOME / state dir; persists across sessions of the trial
-    llm: LlmEndpoint | None
-    env: dict[str, str]  # allowlisted: world token, meter key; never real provider keys when metered
-    # The person the agent works for (the seed's). The world tells every agent through `user_whoami`;
-    # a remote product that also keeps a profile of its own is written this persona. None for a world-less task.
-    user: Persona | None
-    # The world's clock at the start. A boxed harness reads it off its wall clock (px-clock); a remote
-    # product is told it, and marks a trial that `requires` it invalid when it cannot be. A world-less
-    # task has no world clock: this is the wall clock when the trial started.
-    now: AwareDatetime
-    requires: SortedSet[Capability]
-    # The commands a desktop task (`launch_by = "harness"`) leaves the harness to start itself, one argv each.
-    desktop_commands: tuple[tuple[str, ...], ...] = ()
-    # Collector-owned binary evidence, retained below the trial directory and excluded from JSON contracts.
-    assets: TrialAssets | None = Field(default=None, exclude=True, repr=False)
-    # The task container parallax started for this trial (name), for a task requiring
-    # `live_container`: the harness acts inside it, the grader verifies in it, and parallax
-    # removes it after grading. None for every other task.
-    task_container: str | None = Field(default=None, exclude_if=lambda v: v is None)
-
-    @property
-    def world_mcp(self) -> McpEndpoint:
-        """The world's MCP endpoint; raises for a world-less trial, which a world-reading harness cannot run."""
-        if self.mcp is None:
-            raise ValueError(f"trial {self.trial_id} is world-less: no world MCP is mounted")
-        return self.mcp
-
-
 class TurnInput(Model):
     index: int
     text: str
@@ -898,9 +675,6 @@ class TurnInput(Model):
     attachments: tuple[str, ...] = ()  # workspace-relative paths
     origin: RunOrigin = Field(default=RunOrigin.MEMBER, exclude_if=lambda v: v is RunOrigin.MEMBER)
     approval: ApprovalDecision | None = Field(default=None, exclude_if=lambda v: v is None)
-    # Seconds the runner allows this turn (`--turn-timeout`) before cancelling it; None: no limit. A harness passes
-    # what is left of it to a product that can stop itself, so the product reports its own result before the cancel.
-    deadline_s: float | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class StepKind(StrEnum):
@@ -922,75 +696,9 @@ class Step(Model):
     t_ms: int
 
 
-class Usage(Model):
-    model: str
-    # The billed component this usage belongs to, as the harness names it in its cost components (an agent model, a
-    # verifier); None when the harness reports one component.
-    component: str | None = Field(default=None, exclude_if=lambda v: v is None)
-    input: int = 0
-    output: int = 0
-    cache_read: int = 0
-    cache_write: int = 0
-    reasoning: int = 0
-    # Model requests the component made; None when the harness has no count, so a consumer can tell "unreported" from a
-    # measured 0. Ledgers written before None was allowed hold 0 for an unreported count.
-    requests: int | None = 0
-    # Images the component's requests carried as input, such as screenshots a decision model was shown; absent when
-    # it sent none, so ledgers written before the field read unchanged.
-    images: int = Field(default=0, ge=0, exclude_if=lambda v: v == 0)
-    cost_usd: float | None
-    source: CostSource
-
-
-class TurnStatus(StrEnum):
-    COMPLETED = "completed"
-    HARNESS_ERROR = "harness_error"
-    TIMEOUT = "timeout"
-
-
-ENVIRONMENT_INTERRUPTION = "environment interruption: "
-"""The prefix of a `TurnStatus.HARNESS_ERROR` turn's error when the environment, not the agent, ended the turn: a site
-or provider outage. The trial is INVALID without being judged, and retried after `RunOptions.retry_wait_s`."""
-
-
-class LatencySplit(Model):
-    """Where a harness's turn time went, for a harness that can see inside it (ms, each None when
-    it could not be observed). A turn's; a trial's is its turns' summed, a row's the p50 of its
-    trials'. Only `exit_ms` is agent latency; `answer_ms` shows how long the client took to finish
-    after the reply existed, and `settle_ms` is the adapter's bookkeeping after it."""
-
-    server_ms: int | None = None  # the service's own clock: the turn arriving to its final reply
-    answer_ms: int | None = None  # prompt submitted to the final reply's timestamp
-    exit_ms: int | None = None  # prompt submitted to the client process exiting
-    settle_ms: int | None = None  # after the exit: waiting for the service to report the turn's usage
-
-
-class Timing(Model):
-    """How a harness divides a trial's time (`protocols.TrialTiming`): what its agent time measures, and its phases."""
-
-    basis: str  # what `agent_ms` covers for this harness, e.g. "agent-run" or "session-and-agent"
-    breakdown: dict[str, float] = {}  # phase -> milliseconds, e.g. {"browser_start": 820.0, "agent": 41000.0}
-
-
-class TurnOutput(Model):
-    status: TurnStatus
-    answer: str
-    session_id: str | None
-    steps: tuple[Step, ...] = ()
-    usage: tuple[Usage, ...] = ()
-    ttft_ms: int | None = None
-    # Agent latency: prompt submitted to final reply, as the harness measured it. None means the
-    # runner's own measurement around `turn()` stands; a harness overrides it only to leave out
-    # bookkeeping it does after the reply (reading usage back, say), never to trim the agent's work.
-    latency_ms: int | None = None
-    actual_model: str | None = None
-    actual_models: tuple[str, ...] = ()
-    error: str | None = None
-    # The output shows the CLI's non-zero exit is how it reports the agent's own ending, not a failure to run it.
-    exit_reports_ending: bool = False
-    flags: SortedSet[TrialFlag] = frozenset()  # caveats the harness itself reports for this trial
-    split: LatencySplit | None = None
-    approvals: tuple[ApprovalAnswer, ...] = ()  # approval cards the product raised this turn, as answered
+# ---------------------------------------------------------------------------
+# results
+# ---------------------------------------------------------------------------
 
 
 class TrajectoryStatus(StrEnum):
@@ -999,110 +707,6 @@ class TrajectoryStatus(StrEnum):
     HARNESS_ERROR = "harness_error"
     BOOT_ERROR = "boot_error"
     TIMEOUT = "timeout"
-
-
-class Trajectory(Model):
-    schema_version: Literal["parallax.trajectory/1"] = "parallax.trajectory/1"
-    status: TrajectoryStatus
-    error: str | None = None
-    delivered_turns: tuple[TurnInput, ...] = ()
-    execution_invalid_reasons: tuple[str, ...] = ()  # runner-recorded infrastructure failures, separate from quality
-    answers: tuple[str, ...]  # one per delivered turn ("" if none)
-    steps: tuple[Step, ...]
-    usage: tuple[Usage, ...]  # meter usage REPLACES harness usage when metered
-    actual_models: tuple[str, ...]  # distinct observed models (meter first, else harness claim)
-    harness_version: str
-    boot_ms: int
-    ttft_ms: int | None
-    wall_ms: int
-    agent_ms: int | None = None  # sum of `turn_latency_ms`
-    turn_latency_ms: tuple[int, ...] = ()  # per delivered turn: prompt submitted to final reply
-    turn_split: tuple[LatencySplit | None, ...] = ()  # per delivered turn, from harnesses that report one
-    approvals: tuple[ApprovalAnswer, ...] = Field(default=(), exclude_if=lambda v: not v)
-    extra: JsonObject = {}  # diagnostics: stderr tail, harness-claimed cost, native_web
-
-
-class ParserId(StrEnum):
-    CLAUDE_STREAM_JSON = "claude_stream_json"
-    CODEX_JSONL = "codex_jsonl"
-    OPENCLAW_JSON = "openclaw_json"
-    HERMES_QUIET = "hermes_quiet"
-    PLAIN_TEXT = "plain_text"
-
-
-class ConfigFile(Model):
-    path: str  # "home:<rel>" or "workspace:<rel>"
-    format: Literal["json", "toml", "yaml"]
-    content: JsonObject  # string leaves may contain {placeholders}
-    requires_mcp: bool = False
-    mcp_content: JsonObject | None = None
-    # Merged into `content` (nested objects merged key by key) when the trial requires `desktop`: how the harness
-    # reaches the box's desktop session, such as cua-driver's MCP server.
-    desktop_content: JsonObject | None = None
-
-
-class Tb2Artifact(Model):
-    """A host-fetched, checksum-verified file copied into a live task container."""
-
-    name: str
-    url: str
-    algorithm: Literal["sha256", "sha512"] = "sha256"
-    digest: str
-
-
-class ManifestSpec(Model):
-    """harnesses/manifests/<name>.toml
-
-    Placeholders (typed argv substitution, never a shell): {model} {model_provider} {model_name}
-    {prompt} {prompt_file} {session} {workspace} {home} {world_url} {world_token} {world_token_env}
-    {meter_openai} {meter_anthropic} {meter_key}
-    """
-
-    info: HarnessInfo
-    protocol: Literal["cli"] = "cli"
-    argv_first: tuple[str, ...]  # the first turn of a session
-    argv_next: tuple[str, ...] = ()  # cli: continuation; empty => MULTI_TURN may not be declared
-    mcp_argv: tuple[str, ...] = ()  # exact argv elements omitted when the trial has no MCP world
-    stdin: Literal["prompt", "none"] = "prompt"
-    session: Literal["from_output", "preassigned"] = "from_output"  # preassigned: runner mints a uuid {session}
-    parser: ParserId | None = None  # required for cli
-    env: dict[str, str] = {}
-    config: tuple[ConfigFile, ...] = ()
-    status_note: str = ""  # e.g. "binary not installed in reference env: unverified"
-    # TB2 (live-container) mode, Harbor-style: `tb2_install` runs as root inside the owned task
-    # container once per trial, then the agent command (`tb2_argv_first`/`tb2_argv_next`) runs
-    # inside that container via `docker exec`, with credentials passed per exec from `env`
-    # (the manifest's env allowlist), never baked into the image or written to disk. Declaring
-    # these grants `live_container`; a manifest without them is NA on TB2 tasks.
-    tb2_install: str = ""
-    tb2_prerequisites: tuple[str, ...] = ()
-    tb2_artifacts: tuple[Tb2Artifact, ...] = ()
-    tb2_argv_first: tuple[str, ...] = ()
-    tb2_argv_next: tuple[str, ...] = ()
-
-    @model_validator(mode="after")
-    def _meter_wire_matches_base_url(self) -> ManifestSpec:
-        """A fixed meter wire must be the only meter base URL the manifest points its CLI at."""
-        match self.info.meter_wire:
-            case "model":
-                return self
-            case "openai":
-                wanted, other = "{meter_openai}", "{meter_anthropic}"
-            case "anthropic":
-                wanted, other = "{meter_anthropic}", "{meter_openai}"
-            case unreachable:
-                assert_never(unreachable)
-        rendered = self.model_dump_json(exclude={"info", "status_note"})
-        if wanted not in rendered or other in rendered:
-            raise ValueError(
-                f"{self.info.name}: meter_wire={self.info.meter_wire!r} needs {wanted} and no {other} in its manifest"
-            )
-        return self
-
-
-# ---------------------------------------------------------------------------
-# results
-# ---------------------------------------------------------------------------
 
 
 class Verdict(StrEnum):
@@ -1122,122 +726,6 @@ class CheckResult(Model):
     weight: float
     passed: bool | None  # None => missing evidence
     detail: str  # "mail.sent: 0 rows matched where to~priya (want 1)"
-
-
-class TrialResult(Model):
-    schema_version: Literal["parallax.result/2"] = "parallax.result/2"
-    key: str  # fingerprint; resume key
-    task_id: str
-    task_version: int
-    task_hash: str
-    harness: str
-    harness_version: str
-    harness_kind: HarnessKind
-    config_hash: str
-    model: str | None
-    actual_models: tuple[str, ...]
-    repeat: int
-    verdict: Verdict
-    xfail: bool  # report derives XFAIL (fail&xfail) / XPASS (pass&xfail)
-    score: float  # weighted fraction of non-advisory checks passed (partial credit)
-    invalid_reason: str | None
-    na_reason: str | None
-    status: TrajectoryStatus | None  # None for NA rows
-    checks: tuple[CheckResult, ...]
-    usage: tuple[Usage, ...]
-    cost_usd: float | None
-    cost_source: CostSource
-    boot_ms: int | None
-    ttft_ms: int | None
-    wall_ms: int | None  # the whole trial: setup, every turn, teardown and evidence collection
-    agent_ms: int | None = None  # the agent's own time: its turns' latencies summed (None: no turn ran)
-    # The part of `wall_ms` spent grading (None: nothing was graded); browser open and close are in `timing_breakdown`.
-    grade_ms: int | None = Field(default=None, exclude_if=lambda v: v is None)
-    latency_split: LatencySplit | None = None  # its turns' splits summed, when the harness reports them
-    judge: tuple[str, ...]
-    judge_same_family: bool | None
-    web_isolation: WebIsolation
-    maturity: Maturity
-    split: Split
-    area: Area
-    lite: bool
-    dir: str | None  # trials/<task>/<harness>/<model>/<repeat>/
-    flags: SortedSet[TrialFlag] = frozenset()
-    # Named measurements a harness reports for the trial (e.g. a voice replay's reply latency), absent when none.
-    metrics: dict[str, float] = Field(default={}, exclude_if=lambda v: not v)
-    # Every field below is absent from a row at its default, so rows written before it existed are unchanged.
-    # The physical attempt of this trial: 0 the first, 1 the first retry. Every attempt keeps its row and its dir.
-    attempt: int = Field(default=0, exclude_if=lambda v: v == 0)
-    # What `agent_ms` measures and how the trial's time divides into phases (`protocols.TrialTiming`).
-    timing_basis: str | None = Field(default=None, exclude_if=lambda v: v is None)
-    timing_breakdown: dict[str, float] = Field(default={}, exclude_if=lambda v: not v)
-    # Spend by component (agent model, browser, proxy); sums to `cost_usd` when every component is known.
-    cost_by_component: dict[str, float] = Field(default={}, exclude_if=lambda v: not v)
-    # Opaque, secret-free facts the harness reports for the row (`protocols.TrialDetails`), such as a lease's wait.
-    details: JsonObject = Field(default={}, exclude_if=lambda v: not v)
-    # The identity of the judging policy that graded the row (`judging.JudgePolicy.identity`); rows graded under
-    # different identities never pool (`stats.judge_identity`). None for a policy that declares none.
-    judge_identity: str | None = Field(default=None, exclude_if=lambda v: v is None)
-    # The trial's own Langfuse trace (`Trial.trace_id`); None when the live feed was off.
-    trace_url: str | None = Field(default=None, exclude_if=lambda v: v is None)
-    # Traces of the agent's own turns the harness reported (`protocols.TrialTraceLinks`), by URL or trace id.
-    trace_links: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
-
-
-class JudgeStop(Model):
-    reason: str
-    unstarted_trials: int = Field(ge=0)
-
-
-class RunManifest(Model):
-    schema_version: Literal["parallax.run/2"] = "parallax.run/2"
-    run_id: str
-    created_at: AwareDatetime
-    parallax_version: str
-    harnesses: tuple[HarnessInfo, ...]
-    models: tuple[str | None, ...]
-    tasks: tuple[tuple[str, str], ...]  # (id, hash)
-    repeats: int
-    judge: tuple[str, ...]
-    isolation: Isolation
-    selection: str
-    bootstrap_seed: int = 0
-    grading_policy: str  # `semantic.policy_identity()`: which judge configuration graded the run
-    # The live feed's session for this run directory, kept across resumes. Runs in different directories can share
-    # a name, so the name alone would merge their feeds. None, and left out, on a run written before the field existed.
-    live_session: str | None = Field(default=None, exclude_if=lambda v: v is None)
-    judge_stop: JudgeStop | None = Field(default=None, exclude_if=lambda v: v is None)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _drop_jev(cls, data: object) -> object:
-        """A run written before Jev was removed records whether it asked Jev. Its `grading_policy` already names that
-        judge, so the flag adds nothing and is dropped on read."""
-        if isinstance(data, dict) and "jev" in data:
-            return {k: v for k, v in data.items() if k != "jev"}
-        return data
-
-
-def fingerprint(
-    task_hash: str,
-    harness: str,
-    harness_version: str,
-    config_hash: str,
-    model: str | None,
-    repeat: int,
-    judge: tuple[str, ...],
-    parallax_version: str,
-    *,
-    isolation: Isolation,
-    capabilities: frozenset[Capability],
-) -> str:
-    """Resume key: any input that can change a verdict is part of it. Isolation decides where the
-    harness and trusted verify run; the declared capabilities decide NA."""
-    payload = [
-        task_hash, harness, harness_version, config_hash, model, repeat, list(judge), parallax_version,
-        isolation.value, sorted(c.value for c in capabilities),
-    ]  # fmt: skip
-    return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()[:24]
 
 
 # `from __future__ import annotations` defers every annotation, so rebuild each model

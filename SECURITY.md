@@ -26,17 +26,15 @@ or customer data.
 Parallax runs third-party agent harnesses against a mock world, so the security
 boundary matters. In scope:
 
-- escape from `DockerBox` isolation, or egress beyond the sidecar (world server
-  and meter);
-- reading the world server's control API, another trial's world, or trusted
-  verify output from inside the box;
+- escape from a harness's container, or network access from one that is given none;
+- reaching another trial's world, or trusted verify output, from inside a harness;
 - a harness under test influencing its own grade other than through world state,
   workspace or answers (grader tampering);
-- leaking the metering proxy's upstream credentials to the box;
+- leaking the run's API keys to a harness, a log or an error;
 - secrets or private data in the published tree, wheel or images.
 
-Host isolation trusts the harness and does not provide a sandbox boundary.
-Report credential leaks and other vulnerabilities regardless of isolation mode.
+A harness installed as a package runs in the same process as Parallax and is trusted. Only what it runs in a container
+is confined.
 
 ## Supported versions
 

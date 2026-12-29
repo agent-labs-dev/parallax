@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import assert_never
 
 from pydantic import JsonValue
 
-from parallax.harnesses.parsers import turn_answer
-from parallax.models import ENVIRONMENT_INTERRUPTION, CheckResult, Step, StepKind, TrajectoryStatus, Verdict
+from parallax.models import CheckResult, Step, StepKind, TrajectoryStatus, Verdict
 
 # A run that ended with one of these statuses faulted in execution on any harness; the row's `status` says so.
 EXECUTION_FAULTS = frozenset({TrajectoryStatus.HARNESS_ERROR, TrajectoryStatus.TIMEOUT, TrajectoryStatus.OVER_BUDGET})
@@ -37,22 +36,12 @@ def decide(
     """NA > INVALID > FAIL > PASS; returns the verdict and, for INVALID, its reason."""
     if na_reason is not None:
         return Verdict.NA, None
-    missing = [
-        c.detail if c.detail.startswith(ENVIRONMENT_INTERRUPTION) else f"{c.id}: {c.detail}"
-        for c in checks
-        if c.passed is None and not c.advisory
-    ]
+    missing = [f"{c.id}: {c.detail}" for c in checks if c.passed is None and not c.advisory]
     reasons = [*invalid_reasons, *missing]
     if execution_valid is False:
         reasons.insert(0, "semantic judge rejected execution validity")
-    if (
-        status in EXECUTION_FAULTS
-        and execution_valid is not True
-        and reasons
-        and not any(r.startswith(ENVIRONMENT_INTERRUPTION) for r in reasons)
-    ):
-        # An undecided check beside a faulted run: keep the fault, so the row says why it measured nothing. A reported
-        # site outage already names its cause.
+    if status in EXECUTION_FAULTS and execution_valid is not True and reasons:
+        # An undecided check beside a faulted run: keep the fault, so the row says why it measured nothing.
         reasons.insert(0, f"execution incomplete: {status.value}")
     if status is TrajectoryStatus.BOOT_ERROR:
         reasons.insert(0, "boot_error")
@@ -83,13 +72,14 @@ def score(checks: Sequence[CheckResult]) -> float:
     return sum(c.weight for c in counted if c.passed is True) / total
 
 
+def joined(texts: Iterable[str]) -> str:
+    return "\n\n".join(t for t in (t.strip() for t in texts) if t)
+
+
 def final_message(answer: str, steps: Sequence[Step]) -> str:
     """A turn's closing message: the run of message steps after the turn's last tool step that
-    the answer ends with. Adapters build the answer with `turn_answer` over message texts, so the
-    run is the text written after the last tool call, even when it spans several text blocks;
-    requiring the suffix skips message steps that are not assistant text (CLI notices, a remote
-    product's status lines, sub-agent text). An adapter that reports no such step (the oracle,
-    a remote product's final message, hermes) delivers the reply as a single message, so the answer is it."""
+    the answer ends with. Requiring the suffix skips messages the user was never shown. With no such step the
+    whole answer is the closing message."""
     body = answer.strip()
     run: list[str] = []
     for s in reversed(steps):
@@ -98,9 +88,9 @@ def final_message(answer: str, steps: Sequence[Step]) -> str:
                 break
             continue
         text = (s.output or "").strip()
-        if text and body.endswith(turn_answer([text, *run])):
+        if text and body.endswith(joined([text, *run])):
             run.insert(0, text)
-    return turn_answer(run) if run else body
+    return joined(run) if run else body
 
 
 def turn_finals(answers: Sequence[str], steps: Sequence[Step]) -> tuple[str, ...]:

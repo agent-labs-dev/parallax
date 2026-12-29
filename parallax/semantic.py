@@ -9,23 +9,20 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 
 import httpx
-from pydantic import Field, JsonValue
+from pydantic import JsonValue
 
 from parallax import extensions
 from parallax.judge import (
     JudgeConfig,
-    JudgeConfigError,
     JudgePanel,
     MissingEvidence,
-    config_from_env,
     family,
-    panel_from_env,
 )
-from parallax.judging import VALIDITY_QUESTIONS, Decision, Judgment, identity, judge_questions
+from parallax.judging import VALIDITY_QUESTIONS, Decision, Judgment, judge_questions
 from parallax.match import match_fields
 from parallax.models import (
     CallError,
@@ -67,45 +64,6 @@ STEPS_SCOPE = (
     " decide it from `tool_diagnostics`: its `tool`, `count`, `before_turn` and `after_turn` read against each"
     " step's `name` and `turn`."
 )
-
-
-def policy_identity(tasks: Sequence[Task] = (), panel: JudgePanel | None = None) -> str:
-    """Non-secret judge configuration is part of resume identity. A task source's tasks add the policies they name,
-    each with its judge's identity under this run's route and `panel` (default: the environment's); a run of task
-    directories alone gets the string it always did."""
-    named = sorted({t.grading for t in tasks if t.grading is not None})
-    policies = extensions.grading_policies() if named else {}
-    sourced: list[str] = []
-    for name in named:
-        policy = policies[name]
-        sourced.append(
-            policy.identity()
-            if policy.identity is not None
-            else name
-            if policy.judge is None
-            else identity(policy.judge, panel if panel is not None else panel_from_env(), _route_config())
-        )
-    return ":".join(
-        (
-            POLICY_VERSION,
-            os.environ.get("PARALLAX_JUDGE_BASE_URL", ""),
-            json.dumps(route.routing(), sort_keys=True) if (route := _route_config()) is not None else "",
-            *sorted(
-                ext.policy.id
-                for ext in extensions.task_extensions().values()
-                if ext.policy is not None and (ext.policy.identity is None or ext.policy.id in named)
-            ),
-            *sourced,
-        )
-    )
-
-
-def _route_config() -> JudgeConfig | None:
-    """The fallback's route from the environment, None when unconfigured (the identity then names no fallback)."""
-    try:
-        return config_from_env()
-    except JudgeConfigError:
-        return None
 
 
 def _files(root: Path | None) -> dict[str, JsonValue] | None:
@@ -272,17 +230,11 @@ class Graded(Model):
     same_family: bool = False
     execution_valid: bool | None = None
     judgments: tuple[Judgment, ...] = ()
-    # The judging identity the checks were decided under (`judging.identity`); None for a policy that declares none.
-    judge_identity: str | None = Field(default=None, exclude_if=lambda v: v is None)
-    # A published judge's own score in [0, 1], used as the trial score in place of the checks' weighted fraction.
-    score: float | None = Field(default=None, ge=0, le=1, exclude_if=lambda v: v is None)
-    # Judge calls made outside `judgments` that report no price, such as a published judge's own bridge.
-    unpriced_calls: int = Field(default=0, ge=0, exclude_if=lambda v: v == 0)
 
 
 async def grade_checks(
     task: Task,
-    ev: Evidence | None,
+    ev: Evidence,
     panel: JudgePanel | None,
     config: JudgeConfig | None,
     harness_model: str | None,
@@ -290,32 +242,8 @@ async def grade_checks(
     client: httpx.AsyncClient | None = None,
     execution: dict[str, JsonValue] | None = None,
     product: JsonObject | None = None,
-    answers: Sequence[str] = (),
-    task_container: str | None = None,
-    runner_recorded: JsonObject | None = None,
 ) -> Graded:
-    """Grade one trial. `ev` is None for a world-less task, which only its policy's own `grade` can judge; `answers`
-    (the turns' answers) are read only by such a policy, since world evidence carries its own."""
-    policy = extensions.grading_policy(task)
-    checks = tuple(policy.checks(task)) if policy is not None else task.checks.checks
-    if policy is not None and policy.grade is not None:
-        if execution is not None and execution.get("status") == TrajectoryStatus.BOOT_ERROR:
-            return Graded(checks=tuple(result(c, None, "missing evidence: boot error") for c in checks))
-        own = client if client is not None else httpx.AsyncClient(timeout=120)
-        try:
-            return await policy.grade(
-                extensions.GradeRequest(
-                    task=task, evidence=ev, answers=tuple(answers) if ev is None else ev.answers, product=product,
-                    execution=execution or {}, harness_model=harness_model, panel=panel, judge_config=config,
-                    client=own, task_container=task_container, runner_recorded=runner_recorded,
-                )
-            )  # fmt: skip
-        finally:
-            if client is None:
-                await own.aclose()
-    if ev is None:
-        reason = f"missing evidence: task {task.id} has no world evidence and its grading policy no grade of its own"
-        return Graded(checks=tuple(result(c, None, reason) for c in checks))
+    """Grade one trial from its evidence, asking the panel over HTTP."""
     own = client if client is not None else httpx.AsyncClient(timeout=120)
 
     async def ask(state: dict[str, JsonValue], questions: Mapping[str, str], name: str) -> Judgment:

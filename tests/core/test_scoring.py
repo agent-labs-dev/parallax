@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
-import sys
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -144,14 +142,6 @@ def test_a_saved_log_is_graded_again_by_another_judge_without_running_the_agent(
     assert (before.value, after.value) == (1, 0)
     assert before.metadata["judge_identity"] != after.metadata["judge_identity"]
     assert len(sent) == 2
-
-
-def test_grading_does_not_load_the_runner():
-    code = (
-        "import sys, parallax.scoring; print([m for m in sys.modules if m in ('parallax.runner', 'parallax.trials')])"
-    )
-    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
-    assert done.stdout.strip() == "[]"
 
 
 def test_grading_again_later_reads_the_dates_the_trial_ran_with(tmp_path, monkeypatch):

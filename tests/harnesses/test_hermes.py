@@ -12,8 +12,8 @@ from inspect_ai import eval as run_eval
 from inspect_ai.log import read_eval_log
 from inspect_ai.model import ContentReasoning, ContentText, ModelOutput, get_model
 from inspect_ai.scorer import Score, accuracy, scorer
+from parallax.agents.controls import substitute
 from parallax.agents.hermes import COMPOSE, hermes
-from parallax.harnesses.oracle import substitute
 from parallax.scenario import TURNS, evaluation, evidence
 from parallax.task import load_task
 

@@ -10,7 +10,6 @@ from __future__ import annotations
 import fnmatch
 import functools
 import hashlib
-import json
 import os
 import re
 import tomllib
@@ -19,7 +18,6 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal, cast
-from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -43,15 +41,12 @@ from parallax.models import (
     Model,
     MutationExpect,
     MutationSet,
-    Provenance,
     RunOrigin,
     Split,
     StateCheck,
     StepSpec,
     SuiteManifest,
     Task,
-    TaskMeta,
-    TaskRecord,
     TaskToml,
     Turn,
     WorldPatch,
@@ -63,7 +58,6 @@ TASKS_DIR = Path(__file__).resolve().parent / "tasks"
 if not TASKS_DIR.is_dir():
     TASKS_DIR = REPO_ROOT / "tasks"
 MANIFEST = "suite.toml"  # every suite root holds one; see SuiteManifest
-LITE = "lite"  # selection suites over core, listed in tasks/<name>/suite.toml
 DEFAULT_MATURITIES = frozenset({Maturity.CANDIDATE, Maturity.REGRESSION, Maturity.ASPIRATIONAL})
 
 _SEED_KEYS = frozenset({"now", "user", "web", "user_rules"})
@@ -119,13 +113,12 @@ def _load(root: Path, now: datetime) -> Task:
     task = Task(
         meta=meta,
         turns=_turns(root, toml.steps, meta.canary, now),
-        seed=load_seed(root / "world" / "seed.yaml", now),
+        world=load_seed(root / "world" / "seed.yaml", now),
         checks=CheckSet.model_validate(load_yaml(root / "tests" / "checks.yaml", now)),
         mutations=_mutations(root / "tests" / "mutations.yaml", now),
         loaded_at=now,
         oracle=_oracle_kind(root),
         path=root,
-        network=toml.environment.network,
         hash=task_hash(root),
         extensions=validate_blocks(plugin_blocks),
     )
@@ -133,23 +126,12 @@ def _load(root: Path, now: datetime) -> Task:
     return task
 
 
-BINDING = "binding.json"  # the persona a seeded trial was graded as, beside its evidence
-
-
-def recorded_persona(trial: Path) -> str | None:
-    """The address `trial`'s task was bound to (`rebind_persona`), None when the trial recorded none."""
-    path = trial / BINDING
-    return json.loads(path.read_text())["persona"] if path.is_file() else None
-
-
 def rebind_persona(task: Task, email: str) -> Task:
     """The task as run for an agent signed in as `email`, an account the harness cannot choose (a
     product's own login). Every mention of the persona's address, in the seed, the turns and their
     patches, the checks and the mutations, becomes `email`, so the world and its grading know the user
     by the one address the agent was given. `hash` stays the task's own."""
-    if task.seed is None:  # a world-less task names no persona to rebind
-        return task
-    seeded = task.seed.user.email
+    seeded = task.world.user.email
     if email.casefold() == seeded.casefold():
         return task
     rebound = Task.model_validate(rebind_value(task.model_dump(mode="json"), seeded, email))
@@ -293,29 +275,12 @@ def discover(roots: Iterable[Path | str]) -> list[Task]:
     return tasks
 
 
-# ---------------------------------------------------------------------------
-# task sources: tasks a plugin declares in code
-# ---------------------------------------------------------------------------
-
-SOURCES = "parallax.task_sources"
-
-
-def record_hash(record: TaskRecord) -> str:
-    """A task source record's identity: sha256 over its canonical JSON (keys and sets sorted), so equal content
-    is one hash whatever order a source builds it in, and a change to any field is a new hash."""
-    dump = record.model_dump(mode="json")
-    return hashlib.sha256(json.dumps(dump, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-
-
 # Date placeholders in a task's files: `{today}` is the run's UTC date, `{monday}` the Monday of its week, and `+N` or
 # `-N` counts days from either. `{next_monday}` (any weekday name) is the first such weekday strictly after the run's
 # date, so "next Monday" is one date for every arm. A strftime format after a colon writes the date out:
 # `{today+5:%-d %B}`. `{now}`, the moment of the run, is filled in a task directory only.
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 DATE_PLACEHOLDER = re.compile(r"\{(?:(today|monday)([+-]\d+)?|next_(" + "|".join(WEEKDAYS) + r"))(?::([^{}]+))?\}")
-# A live site books and lists at most about a year ahead, so a later day is no task a site can answer; the bound also
-# keeps every offset inside the range `datetime.date` can represent.
-MAX_DATE_OFFSET_DAYS = 366
 
 
 def fill_dates(text: str, today: date) -> str:
@@ -333,87 +298,10 @@ def fill_dates(text: str, today: date) -> str:
     return DATE_PLACEHOLDER.sub(resolve, text)
 
 
-def run_date(seed: WorldSeed | None, now: datetime, *, world_clock: bool) -> str:
-    """The date a trial's relative date words ("today", "this Thursday") are judged against, as `Thursday 2026-12-10`.
-
-    This is the date the agent was shown. The world's clock is the reference only where the harness runs on it
-    (`world_clock`), read in its persona's timezone; any other trial ran on the wall clock `now`, read in the persona's
-    timezone when it has one and in UTC otherwise."""
-    clock = seed.now if seed is not None and world_clock else now
-    zone = ZoneInfo(seed.user.timezone) if seed is not None else UTC
-    local = clock.astimezone(zone)
-    return f"{local:%A} {local.date().isoformat()}"
-
-
-def task_from_record(source: str, record: TaskRecord) -> Task:
-    """The `Task` a source's record declares: one turn of its prompt, no world, and the checks of the grading policy it
-    names. Its path is a label (`<source>/<id>`), not a directory: nothing is read from it."""
-    if not _ID.fullmatch(record.id):
-        raise TaskError(f"task source {source}: id {record.id!r} must match {_ID.pattern}")
-    policy = extensions.grading_policies().get(record.grading)
-    if policy is None:
-        known = ", ".join(sorted(extensions.grading_policies()))
-        raise TaskError(
-            f"task source {source}: task {record.id} names grading policy {record.grading!r}; known: {known}"
-        )
-    if policy.grade is None:
-        raise TaskError(f"task source {source}: grading policy {policy.id} cannot grade a world-less task (no grade)")
-    for match in (*DATE_PLACEHOLDER.finditer(record.prompt), *DATE_PLACEHOLDER.finditer(record.summary)):
-        if abs(int(match.group(2) or 0)) > MAX_DATE_OFFSET_DAYS:
-            raise TaskError(
-                f"task source {source}: task {record.id} date placeholder {match.group(0)} is more than"
-                f" {MAX_DATE_OFFSET_DAYS} days away"
-            )
-    if record.secrets:
-        start_url = record.data.get("website", record.data.get("start_url"))
-        if not isinstance(start_url, str) or not urlsplit(start_url).hostname:
-            raise TaskError(
-                f"task source {source}: task {record.id} secrets need data['website'] or data['start_url'] with a host"
-            )
-    digest = record_hash(record)
-    meta = TaskMeta(
-        id=record.id, version=record.version, area=record.area, summary=record.summary, requires=record.requires,
-        authorizes=record.authorizes, split=record.split, maturity=record.maturity, provenance=record.provenance, xfail=record.xfail,
-        canary=str(uuid.UUID(hex=digest[:32], version=4)),
-    )  # fmt: skip
-    task = Task.model_construct(
-        meta=meta, turns=(Turn(index=1, name="turn-01", text=record.prompt, new_session=False),), seed=None,
-        checks=CheckSet.model_construct(checks=()), mutations=MutationSet(), oracle=None,
-        path=Path(f"<{source}>") / record.id, hash=digest, extensions={}, source=source, grading=record.grading,
-        answer_schema=record.answer_schema, secrets=dict(record.secrets), data=record.data,
-    )  # fmt: skip
-    try:
-        checks = CheckSet(checks=tuple(policy.checks(task)))
-        return Task.model_validate(task.model_copy(update={"checks": checks}).model_dump())
-    except ValidationError as exc:
-        raise TaskError(f"task source {source}: task {record.id}: {exc}") from exc
-
-
-def source_tasks(
-    suites: Mapping[str, Sequence[Path]] | None = None,
-    source_names: Iterable[str] | None = None,
-) -> list[Task]:
-    """Every task each `parallax.task_sources` entry point declares, sorted by id. An entry point is a callable
-    returning `TaskRecord`s; its name selects its tasks like a suite's, so it may not shadow one."""
-    suites = suite_roots() if suites is None else suites
-    selected = None if source_names is None else frozenset(source_names)
-    tasks: list[Task] = []
-    for ep in plugins.entry_points_in(SOURCES):
-        if selected is not None and ep.name not in selected:
-            continue
-        if ep.name in suites:
-            raise TaskError(f"task source {ep.value!r} may not shadow suite {ep.name!r}")
-        records: Callable[[], Iterable[TaskRecord]] = ep.load()
-        tasks += [task_from_record(ep.name, record) for record in records()]
-    return _unique(tasks)
-
-
-def _unique(tasks: Iterable[Task]) -> list[Task]:
-    ordered = sorted(tasks, key=lambda t: t.id)
-    for a, b in zip(ordered, ordered[1:], strict=False):
-        if a.id == b.id:
-            raise TaskError(f"duplicate task id {a.id!r}: {a.path} and {b.path}")
-    return ordered
+def run_date(task: Task) -> str:
+    """The date relative words ("today", "this Thursday") are judged against, as `Thursday 2026-12-10`: the day the
+    trial ran, in the user's timezone."""
+    return f"{task.now.astimezone(ZoneInfo(task.world.user.timezone)):%A %Y-%m-%d}"
 
 
 def suite_roots() -> dict[str, tuple[Path, ...]]:
@@ -482,13 +370,7 @@ def resolve(
     suites = suite_roots() if suites is None else suites
     path_terms = [Path(t) for t in parse_select(terms).names if _is_path_term(t, suites)]
     roots = [*(r for rs in suites.values() for r in rs), *extra_roots, *(p for p in path_terms if p.is_dir())]
-    selection = parse_select(terms)
-    names = selection.names
-    # A source loads when a term names it or `source=` filters on it, so its tasks are selectable by id.
-    source_names = frozenset(ep.name for ep in plugins.entry_points_in(SOURCES) if ep.name in names) | (
-        selection.sources or frozenset()
-    )
-    return select(_unique([*discover(roots), *source_tasks(suites, source_names)]), terms, suites)
+    return select(discover(roots), terms, suites)
 
 
 # ---------------------------------------------------------------------------
@@ -502,7 +384,6 @@ class Selection(Model):
     maturities: frozenset[Maturity] | None = None
     splits: frozenset[Split] | None = None
     requires_within: frozenset[Capability] | None = None
-    sources: frozenset[str] | None = None  # `parallax.task_sources` entry points: loaded, then intersected
 
 
 def parse_select(terms: Sequence[str] | str) -> Selection:
@@ -524,13 +405,12 @@ def parse_select(terms: Sequence[str] | str) -> Selection:
             maturities=_enum_set(Maturity, filters.get("maturity")),
             splits=_enum_set(Split, filters.get("split")),
             requires_within=_enum_set(Capability, filters.get("requires")),
-            sources=_sources(filters.get("source")),
         )
     except ValueError as exc:
         raise SelectError(str(exc)) from exc
 
 
-_FILTER_OPS = {"area": "=", "maturity": "=", "split": "=", "requires": "<=", "source": "="}
+_FILTER_OPS = {"area": "=", "maturity": "=", "split": "=", "requires": "<="}
 
 
 def _split_filter(word: str) -> tuple[str, str, str]:
@@ -539,19 +419,8 @@ def _split_filter(word: str) -> tuple[str, str, str]:
         return word, "", ""
     key, op = m["key"], m["op"]
     if _FILTER_OPS.get(key) != op:
-        raise SelectError(f"unknown filter {word!r}; use area=, maturity=, split=, source= or requires<=")
+        raise SelectError(f"unknown filter {word!r}; use area=, maturity=, split= or requires<=")
     return key, op, m["value"]
-
-
-def _sources(values: frozenset[str] | None) -> frozenset[str] | None:
-    if values is None:
-        return None
-    if not values:
-        raise SelectError("empty source filter")
-    known = {ep.name for ep in plugins.entry_points_in(SOURCES)}
-    if unknown := sorted(values - known):
-        raise SelectError(f"source={','.join(unknown)} names no task source; known: {', '.join(sorted(known))}")
-    return values
 
 
 def _enum_set[E: (Area, Maturity, Split, Capability)](
@@ -600,7 +469,6 @@ def _passes(task: Task, sel: Selection) -> bool:
         (sel.areas is None or task.meta.area in sel.areas)
         and (sel.splits is None or task.meta.split in sel.splits)
         and (sel.requires_within is None or task.meta.requires <= sel.requires_within)
-        and (sel.sources is None or task.source in sel.sources)
     )
 
 
@@ -615,8 +483,6 @@ def _name_matches(name: str, tasks: Sequence[Task], suites: Mapping[str, Sequenc
         if missing:
             raise SelectError(f"suite {name}: tasks missing from {manifest.within}: {', '.join(sorted(missing))}")
         return [t for t in available if t.id in ids]
-    if sourced := [t for t in tasks if t.source == name]:
-        return sourced
     if _is_path_term(name, suites):
         return _in_roots(tasks, (Path(name),))
     return [t for t in tasks if fnmatch.fnmatchcase(t.id, name)]
@@ -651,8 +517,6 @@ _FICTIONAL_TLDS = (".test", ".example")
 
 def lint(task: Task) -> list[str]:
     """Authoring problems that loading cannot catch; an empty list means clean."""
-    if task.source is not None:
-        return list(_lint_source(task))
     return [
         *_lint_identity(task),
         *_lint_text(task),
@@ -664,18 +528,6 @@ def lint(task: Task) -> list[str]:
         *_lint_mutations(task),
         *_lint_files(task),
     ]
-
-
-def _lint_source(task: Task) -> Iterator[str]:
-    """A source's task has no directory, world or oracle: its id, text and requirements are what can be wrong."""
-    # A converted task keeps its upstream benchmark's name; the area prefix is the naming convention of tasks we author.
-    if task.meta.provenance is not Provenance.CONVERTED and not task.id.startswith(_AREA_PREFIX[task.meta.area]):
-        yield f"id {task.id!r} must start with {_AREA_PREFIX[task.meta.area]!r} for area {task.meta.area.value}"
-    texts = {"prompt": "\n".join(t.text for t in task.turns), "data": json.dumps(task.data, ensure_ascii=False)}
-    for where, text in texts.items():
-        for pattern in _SECRETS:
-            if pattern.search(text):
-                yield f"{where}: looks like a secret ({pattern.pattern})"
 
 
 def _lint_identity(task: Task) -> Iterator[str]:

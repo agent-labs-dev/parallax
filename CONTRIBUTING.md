@@ -67,10 +67,8 @@ Read [docs/authoring.md](docs/authoring.md) first. In short:
 
 ## Contributing a harness adapter
 
-Read [docs/adapters.md](docs/adapters.md). Prefer a declarative manifest under
-`parallax/harnesses/manifests/` over Python. Run the `conformance` canaries
-against a new adapter before comparing its results. The planned Agno and Mastra
-adapters are on the [roadmap](docs/roadmap.md).
+Read [docs/adapters.md](docs/adapters.md). A harness lives in its own package. Run the `conformance` tasks against it
+before comparing its results.
 
 ## Code
 

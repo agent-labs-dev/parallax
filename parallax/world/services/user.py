@@ -39,8 +39,7 @@ class UserService(Service):
     name: ClassVar[str] = "user"
     tables: ClassVar[tuple[str, ...]] = ("rules", "interactions")
 
-    # The box's system clock is real time, not the world's; without this default tool no agent can
-    # resolve "tomorrow" or "next Tuesday" against the seed's frozen clock.
+    # The world's clock moves when a scheduled job comes due, which a system clock does not show.
     @tool(
         mutates=False,
         description="The user's current date and time, in their time zone. Use this to resolve relative dates "

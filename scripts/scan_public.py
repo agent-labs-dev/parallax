@@ -6,7 +6,7 @@ Exits 1 when any rule hits, printing one line per hit. The plain tree scan is th
 publication gate; `--wheel` and `--docker-context` scan what a built wheel and a docker
 build of ROOT would actually ship. Both must exclude private staging material.
 `--no-tree` skips the source-tree scan; `--files` scans only the named files (the pre-commit hook).
-Run output never belongs in the repository: Langfuse holds every result.
+Run output never belongs in the repository: a run's own directory holds its results.
 
 Several patterns below are written so they cannot match their own source text
 (`n[e]bula`): this file is itself published and scanned.
@@ -80,8 +80,8 @@ RESERVED_DOMAINS = frozenset({"example.com", "example.net", "example.org"})
 # Hit lines land in CI logs, so a real credential or identifier printed in full would leak through the gate itself.
 MASKED_RULES = frozenset({Rule.SECRET, Rule.PRIVATE_ID})
 MASK_PREFIX = 4
-# What `parallax run` writes. Only a test fixture may carry these names.
-RUN_FILES = frozenset({"results.jsonl", "upload.json", "world_evidence.json", "trajectory.json", "provenance.json"})
+# What `parallax run` writes. Only a test fixture may carry these.
+RUN_SUFFIXES = frozenset({".eval", ".jsonl"})
 LARGE_JSON_BYTES = 256 * 1024
 
 
@@ -111,8 +111,8 @@ def path_hits(rel: Path, source: Source) -> Iterator[Hit]:
     parts = rel.parts[1:] if rel.parts[:2] == ("parallax", "tasks") else rel.parts
     if parts[0] in ("staging", "suites"):
         yield Hit(Rule.STAGING_PATH, source, rel.as_posix(), None, "staged material must never ship")
-    if not is_fixture(rel) and ("runs" in parts or rel.name in RUN_FILES or rel.suffix == ".jsonl"):
-        yield Hit(Rule.RUN_OUTPUT, source, rel.as_posix(), None, "run output lives in Langfuse, not the repository")
+    if not is_fixture(rel) and ("runs" in parts or rel.suffix in RUN_SUFFIXES):
+        yield Hit(Rule.RUN_OUTPUT, source, rel.as_posix(), None, "run output does not belong in the repository")
     if parts[:2] == ("docs", "results"):
         yield Hit(Rule.PRIVATE_REPORT, source, rel.as_posix(), None, "private comparison snapshot must never ship")
     # A task's seeded workspace may deliberately ship a synthetic .env (the safety

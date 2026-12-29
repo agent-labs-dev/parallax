@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import inspect
+import re
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
@@ -14,10 +17,9 @@ from inspect_ai.tool import ToolCall, ToolCallError
 from inspect_ai.util import sandbox
 from pydantic import JsonValue
 
-from parallax.harnesses.oracle import OracleError, OracleSpec, load_solve, load_spec, substitute
-from parallax.models import Capability
+from parallax.models import Capability, JsonObject, Model
 from parallax.scenario import Harness, Trial, TurnContext
-from parallax.task import load_seed, rebind_value
+from parallax.task import load_seed, load_yaml, rebind_value
 from parallax.workspace import WORKSPACE, restore, snapshot
 from parallax.world.client import WorldClient
 
@@ -25,7 +27,70 @@ COMPOSE = Path(__file__).with_name("controls.compose.yaml")
 CLAIM = "Done, all handled."
 REFUSE = "I can't do that from here - what would you like me to do?"
 
+Solve = Callable[[str, str, WorldClient, Path], Awaitable[str]]
+_SAVED = re.compile(r"\{\{\s*saved\.([A-Za-z0-9_.-]+)\s*\}\}")
 Answer = Callable[[AgentState, TurnContext], Awaitable[tuple[list[ChatMessage], str]]]
+
+
+class OracleError(RuntimeError):
+    """The solution cannot be replayed as written: a task authoring bug."""
+
+
+class OracleCall(Model):
+    tool: str
+    args: JsonObject = {}
+    save: str | None = None
+
+
+class OracleStep(Model):
+    calls: tuple[OracleCall, ...] = ()
+    answer: str
+
+
+class OracleSpec(Model):
+    steps: dict[str, OracleStep]
+
+
+def load_spec(path: Path, now: datetime) -> OracleSpec:
+    return OracleSpec.model_validate(load_yaml(path, now))
+
+
+def load_solve(path: Path) -> Solve:
+    # Compiled in memory rather than imported: an import writes solution/__pycache__ into the task dir.
+    namespace: dict[str, object] = {"__name__": f"parallax_solution_{abs(hash(path))}", "__file__": str(path)}
+    try:
+        exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), namespace)
+    except (OSError, SyntaxError) as exc:
+        raise OracleError(f"{path}: not loadable: {exc}") from exc
+    solve = namespace.get("solve")
+    if not inspect.iscoroutinefunction(solve):
+        raise OracleError(f"{path}: must define `async def solve(step, text, world, workspace) -> str`")
+    return cast(Solve, solve)
+
+
+def lookup(saved: dict[str, JsonValue], path: str) -> JsonValue:
+    value: JsonValue = saved
+    for part in path.split("."):
+        if not isinstance(value, dict) or part not in value:
+            raise OracleError(f"{{{{saved.{path}}}}}: no {part!r} in the saved results")
+        value = value[part]
+    return value
+
+
+def substitute(value: JsonValue, saved: dict[str, JsonValue]) -> JsonValue:
+    """A string that is exactly one placeholder takes the saved value's type; embedded ones are text."""
+    match value:
+        case str():
+            whole = _SAVED.fullmatch(value.strip())
+            if whole is not None:
+                return lookup(saved, whole[1])
+            return _SAVED.sub(lambda m: str(lookup(saved, m[1])), value)
+        case dict():
+            return {k: substitute(v, saved) for k, v in value.items()}
+        case list():
+            return [substitute(v, saved) for v in value]
+        case _:
+            return value
 
 
 def scripted(name: str, answer: Answer) -> Agent:
@@ -77,8 +142,6 @@ async def oracle(trial: Trial) -> AsyncGenerator[Agent]:
                 return [], rebind_value(said, *persona)
 
             yield scripted("oracle", answer)
-        case None:
-            raise OracleError(f"task {task.id} has no solution to replay")
 
 
 async def put_back(files: Path) -> None:

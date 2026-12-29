@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -30,7 +31,6 @@ from inspect_ai.tool import Tool, ToolDef, ToolError, ToolParams
 from inspect_ai.util import Limit, SandboxEnvironmentType, store, time_limit
 from pydantic import JsonValue
 
-from parallax.harnesses.parsers import canonical_tool_name
 from parallax.models import (
     Capability,
     CommandCheck,
@@ -49,6 +49,8 @@ from parallax.world.core import World
 from parallax.world.service import ToolSpec
 
 logger = logging.getLogger(__name__)
+# Harnesses namespace MCP tools as <prefix><server><sep><tool>; the world server is always "world".
+_MCP_PREFIX = re.compile(r"^(?:mcp__world__|mcp_world_|world__|world\.|world/)")
 
 EVIDENCE = "parallax:evidence"
 COMPLETE = "parallax:complete"  # absent when the trial faulted or was stopped: never a plain failure
@@ -170,7 +172,7 @@ def scenario(harness: Harness, deadline_s: float | None) -> Solver:
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         store().set(NOW, datetime.now(UTC).isoformat())  # its own: a long campaign crosses midnight
         task = planned(state)
-        store().set(RUN_DATE, run_date(task.seed, task.now, world_clock=False))
+        store().set(RUN_DATE, run_date(task))
         trial = Trial(task)
         try:
             # From here, not from the sample's start: waiting for the campaign's budget is not the agent's time.
@@ -187,6 +189,10 @@ def scenario(harness: Harness, deadline_s: float | None) -> Solver:
         return state
 
     return solve
+
+
+def canonical_tool_name(name: str) -> str:
+    return _MCP_PREFIX.sub("", name)
 
 
 def steps(messages: Sequence[ChatMessage], turn: int) -> list[JsonValue]:

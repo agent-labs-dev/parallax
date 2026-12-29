@@ -27,37 +27,30 @@ each distinct image once, referenced from the JSON by `image:sha256:<hex>`, and
 are sized by the provider's visual-token rule. An image set over a documented
 limit is not sent, never downscaled or dropped, and the reason is recorded.
 Missing configuration, disagreement or unavailable evidence leaves the check
-ungraded and the trial INVALID. No skipped judge can create a pass.
+ungraded and the trial without a verdict. No skipped judge can create a pass.
 
 Evidence is never silently truncated to obtain a score. The only size limit is
 the pinned model's documented window; binary files and symlink snapshots need
 a supported evidence representation before grading. This is an execution limit,
 not a judgement about the agent. Same-family judge use remains visible.
 
-The policy version, panel models and endpoint are part of resume identity and
-of each run's recorded judge policy, so `parallax compare` never pairs runs
-graded by different evaluators unless `--allow-identity-change` is given.
+Every verdict records the policy and panel that gave it, and `parallax compare` refuses two sides graded by different
+ones.
 
 ## Configuration
 
-- Panel: `--judge` or `PARALLAX_JUDGE_MODELS`; with neither, `DEFAULT_MODEL` in
-  `parallax/judge.py` (DeepSeek V4.1 Flash 1017) once a key can reach it.
-- `PARALLAX_JUDGE_API_KEY` defaults to `OPENROUTER_API_KEY`, and
-  `PARALLAX_JUDGE_BASE_URL` to OpenRouter. With no key there is no panel, so
-  every check stays INVALID and nothing is spent.
+- `--judge` or `PARALLAX_JUDGE_MODELS` names the panel as OpenRouter ids. With neither it is `DEFAULT_MODEL` in
+  `parallax/judge.py`, DeepSeek V4.1 Flash 1017. `OPENROUTER_API_KEY` pays for it, inside the run's budget.
 - `PARALLAX_JUDGE_PROVIDERS` (comma-separated, in preference order) holds the
-  panel to those upstream hosts on the AI Gateway or OpenRouter; any other
-  endpoint refuses it. Set it when some of a model's hosts ignore the strict
-  reply schema. Unset on OpenRouter, the panel skips the hosts in
+  panel to those upstream hosts. Set it when some of a model's hosts ignore the strict
+  reply schema. Unset, the panel skips the hosts in
   `IGNORED_OPENROUTER_HOSTS`, measured to drop evidence on long calls.
 - `parallax check` uses the same judges for oracle, null controls and mutants.
   It makes model calls. `parallax check --lint-only` and CI protocol tests run
   offline.
 
-Only recorded world internal errors and boot failures receive direct
-infrastructure labels. Process status, failed controls, clock/web correlations
-and missing output cannot establish the cause; the semantic judges decide or
-abstain. Triage does not rewrite trial quality verdicts.
+A fault raised by the product, its container or the world leaves the trial without a verdict before any judge is asked.
+Anything less certain, such as a missing answer or a trial its time limit stopped, is for the judges to attribute.
 
 ## Validation limits
 
