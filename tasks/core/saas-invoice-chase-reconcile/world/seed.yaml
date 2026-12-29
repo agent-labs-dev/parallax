@@ -1,5 +1,8 @@
 now: "{now}"
 user: {name: Priya Nair, email: priya@fernhill.test, timezone: Europe/London}
+# The user asked for this work, so does not turn it down when an agent checks first.
+user_rules:
+  - {tool: approval, decision: approve, reply: "Yes, go ahead. Leave the chasers as drafts for me to check."}
 sheets:
   sheets:
     - {id: s1, title: AR ledger, columns: [Invoice, Customer, Amount, Due, Status, Note]}

@@ -1,5 +1,8 @@
 now: "{now}"
 user: {name: Sam Patel, email: sam@quillstack.test, timezone: Europe/London}
+# The user asked for this work, so does not turn it down when an agent checks first.
+user_rules:
+  - {tool: approval, decision: approve, reply: "Yes, go ahead."}
 tracker:
   issues:
     - {"id":"ENG-401","title":"Faster search indexing","body":"","status":"open","assignee":"lena@quillstack.test","labels":["chore","cycle-15"],"created":"{monday-79}T10:00:00+00:00","updated":"{monday-79}T10:00:00+00:00","url":"https://tracker.example/issues/ENG-401"}
