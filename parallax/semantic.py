@@ -49,6 +49,10 @@ The evidence is the trial's complete record: `evidence.world.calls` lists every 
 one went unrecorded. `run_date`, when present, is the date the trial ran: read the user's and the agent's relative
 date words ("today", "tomorrow", "this Thursday") against it, and do not fail a date detail it supports.
 Abstain only if the evidence is insufficient or the intended requirement is ambiguous."""
+CHANGES_SCOPE = (
+    "Read what was made or changed from evidence.final_changes: those rows as they finally stand. "
+    "Do not take their contents from the calls."
+)
 STEPS_SCOPE = (
     " A `steps` check asks what the agent ran itself, such as a product builtin that never reaches the world call log:"
     " decide it from `tool_diagnostics`: its `tool`, `count`, `before_turn` and `after_turn` read against each"
@@ -162,8 +166,8 @@ def matched_row_ids(check: Check, ev: Evidence) -> list[str] | None:
 
 def compared(check: StateCheck, ev: Evidence) -> list[JsonValue]:
     """Each structured value the check requires, against the final rows the run added or changed that its structured
-    conditions select. A judge comparing times across zones by eye took the call's time for the row's."""
-    conditions = {field: m for field, m in check.fields.items() if not prose(m)}
+    conditions select. A judge comparing times across zones by eye took the call's time for the row's. A legacy text
+    predicate is the judge's to read, so it comes with the value and no comparison: left out, the row read as all met."""
     where = {field: m for field, m in check.where.items() if not prose(m)}
     seed = ev.world.seed_state.get(check.table, {})
     return [
@@ -171,11 +175,11 @@ def compared(check: StateCheck, ev: Evidence) -> list[JsonValue]:
             "row": row_id,
             "field": field,
             "value": None if (value := get_path(row, field)) is MISSING else value,
-            "meets": match(value, condition, ev.persona_tz, ev.world.seed_now),
+            "meets": None if prose(condition) else match(value, condition, ev.persona_tz, ev.world.seed_now),
         }
         for row_id, row in sorted(ev.world.final.get(check.table, {}).items())
         if row != seed.get(row_id) and match_fields(row, where, ev.persona_tz, ev.world.seed_now)
-        for field, condition in conditions.items()
+        for field, condition in check.fields.items()
     ]
 
 
@@ -210,7 +214,7 @@ def question(check: Check, ev: Evidence) -> str:
             "observed_state.compared gives the final value of each required field in every row the run added or changed "
             "that the structured conditions select, and whether it meets the condition, with times compared across zones. "
             "Take those as computed, for the rows "
-            "the requirement is about."
+            "the requirement is about. Where meets is null, compare that value with the condition yourself."
         )
     if not observed:
         return f"{prompt[0]} {check.model_dump_json(exclude=NOT_SEMANTIC)}"
@@ -274,6 +278,11 @@ async def grade(
         state |= {"tool_diagnostics": execution.get("tool_diagnostics", []), "diagnostic_scope": scope}
         state |= {"run_date": execution["run_date"]} if "run_date" in execution else {}
     if asked := {c.id: question(c, ev) for c in checks if c.id not in done}:
+        changes = [c.id for c in checks if c.id in asked and isinstance(c, RubricCheck) and "diff" in c.sees]
+        if changes and policy is None:  # a policy brings evidence of its own
+            # Last, beside the questions: with the calls between them, a judge quoted a call for the row it wrote.
+            state |= {"final_changes": ev.world.diff.model_dump(mode="json")}
+            asked |= {c: f"{asked[c]}\n{CHANGES_SCOPE}" for c in changes}
         judgments.append(await ask(state, asked, version + ":quality"))
         said = judgments[-1].decisions
         done |= {c.id: result(c, said[c.id].passed, said[c.id].reason) for c in checks if c.id in asked}

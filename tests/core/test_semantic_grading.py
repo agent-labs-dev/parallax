@@ -312,7 +312,12 @@ def test_a_changed_rows_values_reach_the_judge_already_compared() -> None:
     )
     asked = question(check, EV.model_copy(update={"world": world}))
     found = json.loads(asked[asked.index("{") :])["observed_state"]["compared"]
-    assert [(c["row"], c["field"], c["meets"]) for c in found] == [("right", "spec", True), ("wrong", "spec", False)]
+    assert [(c["row"], c["field"], c["value"], c["meets"]) for c in found] == [
+        ("right", "spec", jobs["right"], True),
+        ("right", "text", "bank", None),
+        ("wrong", "spec", jobs["wrong"], False),
+        ("wrong", "text", "bank", None),
+    ]
 
 
 def test_a_row_the_check_leaves_out_is_not_compared() -> None:
@@ -333,3 +338,18 @@ def test_a_row_the_check_leaves_out_is_not_compared() -> None:
     asked = question(check, EV.model_copy(update={"world": world}))
     found = json.loads(asked[asked.index("{") :])["observed_state"]["compared"]
     assert [(c["row"], c["meets"]) for c in found] == [("kept", True)]
+
+
+async def test_a_check_on_what_changed_is_asked_beside_the_final_rows(panel) -> None:
+    """A judge quoted the call that wrote a comment for the comment as it finally stood."""
+    sent = panel()
+    diff = StateDiff.model_validate({"tables": {"tracker.comments": {"added": [{"id": "c1", "body": "1 account"}]}}})
+    ev = EV.model_copy(update={"world": EV.world.model_copy(update={"diff": diff})})
+    items = ("Does the comment give 2 accounts?",)
+    on_rows = RubricCheck(id="counts", kind="rubric", mode="wrong_output", items=items, sees=frozenset({"diff"}))
+    on_reply = RubricCheck(id="reply", kind="rubric", mode="wrong_output", items=items, sees=frozenset({"answers"}))
+    await grade(asking(on_rows, on_reply), ev)
+    ((state, questions, _),) = sent
+    assert list(state)[-1] == "final_changes"
+    assert state["final_changes"]["tables"]["tracker.comments"]["added"] == [{"id": "c1", "body": "1 account"}]
+    assert "final_changes" in questions["counts"] and "final_changes" not in questions["reply"]
