@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -30,6 +31,7 @@ from parallax.workspace import WORKSPACE
 COMPOSE = Path(__file__).with_name("hermes.compose.yaml")
 HOME = "/home/agent/.hermes"
 MODEL = "inspect"  # the bridge's name for the model under test
+CALL_ID = re.compile(r"[A-Za-z0-9_-]+")  # hermes rewrites any other character when it sends a call back
 SESSION = re.compile(r"^session_id: (\S+)$", re.MULTILINE)
 LISTENING = """
 import socket, sys, time
@@ -67,12 +69,17 @@ class Reasoning:
     """
 
     def __init__(self) -> None:
-        self.behind: dict[str, list[ContentReasoning]] = {}
+        self.behind: dict[str, list[ContentReasoning]] = {}  # every call id of the trial
 
-    async def keep(self, model: Model, output: ModelOutput, asked: GenerateInput) -> None:
+    async def keep(self, model: Model, output: ModelOutput, asked: GenerateInput) -> ModelOutput:
         content = output.message.content
         thought = [c for c in content if isinstance(c, ContentReasoning)] if isinstance(content, list) else []
-        self.behind.update({call.id: thought for call in output.message.tool_calls or [] if thought})
+        for call in output.message.tool_calls or []:
+            # Some hosts repeat an id on every step, and the reasoning is found again by it.
+            if call.id in self.behind or not CALL_ID.fullmatch(call.id):
+                call.id = f"call_{uuid.uuid4().hex}"
+            self.behind[call.id] = thought
+        return output
 
     async def restore(
         self,
