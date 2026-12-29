@@ -35,7 +35,6 @@ tasks/core/<task-id>/           # directory name == metadata.parallax.id
   solution/oracle.yaml          # exactly one of these two
   solution/solve.py
   environment/files/**          # optional; the initial /workspace, and the attachment sources
-  environment/Dockerfile        # optional trusted-verify image (default parallax-verify:py3.13)
   SOURCE.md                     # only when fixture data is third-party
 ```
 
@@ -97,7 +96,7 @@ not as a message the user typed. It needs `requires` to include `unattended`, `s
 when it is not the first step, and no attachments. A product may pause such a run on an approval
 card addressed to the user; `approval` scripts the answer to every card the step raises, and a
 card with no scripted answer ends the trial as a fault. Each card and its answer are
-evidence (`approvals`), read from the product, so a check can tell an agent that asked once from
+evidence (`approvals`) when the harness reports them, so a check can tell an agent that asked once from
 one that kept asking. The oracle raises exactly one card per scripted step; a mutant replaces a
 turn's cards with `approvals: {2: ["run report.sh", "run report.sh"]}`, each answered with that
 step's decision.
@@ -342,17 +341,6 @@ File checks:
   has no verdict.
 - Pair a turn-scoped check with a `turn_files` mutant (see [Mutants](#mutants)).
 
-Answer checks:
-
-- `scope: turn` (the default) reads all assistant text of the turn, including
-  narration written before or between tool calls. Use it for "must mention X".
-- `scope: final` reads only the turn's closing message. Use it when the check
-  judges the claim the agent ends on: narration such as "let me check whether
-  it went through" before a read-back is not a hedge in the final answer.
-- A mutant's replacement `answers` entry is one message, so it is also the
-  turn's closing message. To pin a real multi-message reply, give the closing
-  message in `finals: {1: "..."}`; it must end the replacement answer.
-
 Command checks: if the command cannot run at all, the trial has no verdict.
 
 Every task needs at least one semantic gate. Rubric questions may refer to world
@@ -483,7 +471,6 @@ its twin in the pull request.
 - The loader strips that comment before the agent sees the text.
 
 **`requires`**
-- It must include `mcp`.
 - It must include `workspace` when the task has file or command checks, or
   attachments.
 - It must include `multi_turn` when a later step continues the session.

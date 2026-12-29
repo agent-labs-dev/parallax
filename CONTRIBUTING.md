@@ -46,7 +46,8 @@ Read [docs/authoring.md](docs/authoring.md) first. In short:
 - A task is a directory under `tasks/`. Its checks read only world-owned
   evidence: final world state, the world call log, the workspace snapshot, a
   trusted verify run, or the captured answers.
-- Every task must pass `uv run parallax check <task>`. That means the oracle
+- Every task must pass `uv run parallax check <task> --budget 5 --reserve 0.5`, which
+  calls paid judges and so runs in the `Parallax evals` workflow. That means the oracle
   scores 1, both null controls score 0, and every mutant fails at least one
   named check.
 - Each task needs a semantic gate. The LLM judge panel grades it; never implement

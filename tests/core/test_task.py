@@ -27,7 +27,6 @@ from parallax.task import (
     lint,
     lint_suites,
     load_task,
-    members,
     parse_select,
     rebind_persona,
     rebind_value,
@@ -231,11 +230,6 @@ def test_lint_suites_names_unknown_ids_and_sources(tasks: list, tmp_path: Path) 
 def test_suite_without_manifest_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(TaskError, match="suite.toml"):
         suite_manifest((tmp_path,))
-
-
-def test_builtin_members_are_empty_without_a_tasks_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(task_module, "TASKS_DIR", tmp_path)  # an installation with no bundled corpus
-    assert members("lite") == frozenset()
 
 
 def test_draft_under_a_given_root_is_selectable(tmp_path: Path) -> None:

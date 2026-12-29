@@ -53,7 +53,7 @@ class GradingPolicy:
 
     id: str  # versioned and part of the run's grading policy: change a question, change the id
     checks: Callable[[Task], Sequence[Check]]  # replaces the task's checks; each becomes one question
-    # The judge's evidence from the world evidence and the harness's `trial_metadata` (None when it
+    # The judge's evidence from the world evidence and the harness's `parallax.scenario.PRODUCT` (None when it
     # reported none); raises `judge.MissingEvidence` when they cannot support a grade.
     evidence: Callable[[Task, Evidence, JsonObject | None], dict[str, JsonValue]]
 

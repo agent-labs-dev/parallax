@@ -65,7 +65,7 @@ Every task passes four controls before it ships (see [authoring.md](authoring.md
 3. `null-refuse` scores 0.
 4. Every mutant is killed.
 
-`parallax check SELECT` runs them. The controls are also ordinary harnesses
+`parallax check SELECT --budget 5 --reserve 0.5` runs them. The controls are also ordinary harnesses
 (`oracle`, `null-claim`, `null-refuse`), so a run can include them as rows of
 their own.
 
@@ -151,7 +151,7 @@ A maintainer moves such a task by editing `task.toml` and bumping the task
   world state, file and judge reply, and the hash of every planned task.
 - **Resuming.** Running the same command with the same `--out` finishes the run. A trial that finished is not run or paid
   for again.
-- **Grading again.** `inspect score` judges a saved run again without running any agent. The task must still be the
+- **Grading again.** `inspect score LOG --action overwrite --overwrite` judges a saved run again without running any agent. The task must still be the
   version that ran, and its dates are read as they were on that day.
 
 ## ABC checklist self-assessment

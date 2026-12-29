@@ -337,12 +337,6 @@ def _manifest(root: Path) -> SuiteManifest:
         raise TaskError(f"{path}: {exc}") from exc
 
 
-def members(name: str) -> frozenset[str]:
-    """The task ids a built-in selection suite lists, without discovering any task."""
-    root = (TASKS_DIR / name).resolve()
-    return frozenset(_manifest(root).tasks) if (root / MANIFEST).is_file() else frozenset()
-
-
 def lint_suites(tasks: Sequence[Task], suites: Mapping[str, Sequence[Path]]) -> list[str]:
     """Manifest problems: a selection suite must draw on a directory suite and list only its tasks."""
     problems: list[str] = []

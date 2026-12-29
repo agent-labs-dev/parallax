@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 import httpx
 
 from parallax import __version__
-from parallax.judge import DEFAULT_MODEL, JudgeConfigError, panel_from_env
+from parallax.judge import panel_models
 from parallax.models import Task
 from parallax.task import SelectError, TaskError, discover, lint, lint_suites, resolve, suite_roots
 from parallax.world.hosting import HostingError
@@ -60,8 +60,7 @@ def priced_judges(a: argparse.Namespace) -> list[Model]:
     """The panel, once the budget knows what every model of this campaign can cost."""
     from parallax import plan
 
-    configured = panel_from_env()
-    judges = plan.judges(csv(a.judge) or (configured.models if configured else (DEFAULT_MODEL,)))
+    judges = plan.judges(panel_models(a.judge))
     with httpx.Client(timeout=30) as client:
         for model in [*map(str, judges), *([a.model] if a.model else [])]:
             plan.price(model, client)
@@ -243,7 +242,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     func: Callable[[argparse.Namespace], int] = args.func
     try:
         return func(args)
-    except (UsageError, TaskError, SelectError, JudgeConfigError, ValueError) as exc:
+    except (UsageError, TaskError, SelectError, ValueError) as exc:
         print(f"parallax: {exc}", file=sys.stderr)
         return USAGE
     except (EnvironmentFault, HostingError, httpx.HTTPError) as exc:

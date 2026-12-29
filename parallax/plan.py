@@ -9,10 +9,10 @@ from inspect_ai.model import GenerateConfig, Model, ModelCost, ModelInfo, get_mo
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from parallax.agents import Product
-from parallax.judge import OPENROUTER_BASE_URL, JudgeConfig, providers_from_env
+from parallax.judge import OPENROUTER, routing
 from parallax.models import Capability, Task
 
-OPENROUTER = "openrouter/"
+CATALOG = "https://openrouter.ai/api/v1/models"
 HIDDEN_RETRIES = 0  # the HTTP client's own, which the budget never sees. Inspect retries instead, and each try is held
 
 
@@ -49,8 +49,7 @@ def agent(name: str, config: GenerateConfig) -> Model:
 
 def judges(models: Iterable[str]) -> list[Model]:
     """The panel on OpenRouter, held to hosts that enforce the reply's schema."""
-    config = JudgeConfig(base_url=OPENROUTER_BASE_URL, api_key="", providers=providers_from_env())
-    provider = config.routing()["provider"]
+    provider = routing()
     return [get_model(OPENROUTER + name, provider=provider, max_retries=HIDDEN_RETRIES) for name in models]
 
 
@@ -61,7 +60,7 @@ def price(model: str, client: httpx.Client) -> None:
         return
     if not model.startswith(OPENROUTER):
         raise ValueError(f"{model} has no known price, so a budget cannot hold it; name an {OPENROUTER} model")
-    reply = client.get(f"{OPENROUTER_BASE_URL}/models/{model.removeprefix(OPENROUTER)}/endpoints")
+    reply = client.get(f"{CATALOG}/{model.removeprefix(OPENROUTER)}/endpoints")
     reply.raise_for_status()
     hosts = [Host.model_validate(h) for h in reply.json()["data"]["endpoints"]]
     set_model_info(model, dearest(model, hosts))

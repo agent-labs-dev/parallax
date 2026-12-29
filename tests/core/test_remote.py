@@ -133,3 +133,23 @@ def test_an_entry_point_that_is_not_a_product_or_not_installed_is_refused(monkey
     monkeypatch.setattr(agents, "entry_points", lambda group: [entry])
     with pytest.raises(ValueError, match="not a parallax.agents.Product"):
         load("other")
+
+
+def test_two_packages_naming_one_harness_are_refused(monkeypatch):
+    entry = SimpleNamespace(name="other", value="pkg:thing", load=object)
+    monkeypatch.setattr(agents, "entry_points", lambda group: [entry, entry])
+    with pytest.raises(ValueError, match="2 installed packages"):
+        load("other")
+
+
+async def test_the_world_is_served_on_the_port_asked_for_or_not_at_all(monkeypatch):
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        monkeypatch.setenv(hosting.PORT, str(port))
+        with pytest.raises(hosting.HostingError, match="is the port taken"):
+            async with hosting.served(World.for_task(load_task(TASK))):
+                pass
+    async with hosting.served(World.for_task(load_task(TASK))) as world:
+        assert f":{port}/" in world.url

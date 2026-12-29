@@ -1,105 +1,81 @@
+"""Which judges are asked, through which hosts, and how their replies become a decision."""
+
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+
+import anyio
 import pytest
+from inspect_ai.model import get_model
 from parallax import judge
-from parallax.judge import family
+from parallax.plan import judges
 
 
-@pytest.mark.parametrize(
-    ("model", "expected"),
-    [
-        ("anthropic/claude-sonnet-4", "anthropic"),
-        ("openrouter/anthropic/claude-sonnet-4", "anthropic"),
-        ("openrouter:anthropic/claude-opus-5.5", "anthropic"),
-        ("inference_net:deepseek-v4.1-flash-1017", "deepseek"),
-        ("vercel:typesafe-ai/jev", "typesafe-ai"),
-        ("anthropic:claude-opus-5.5", "anthropic"),
-        ("claude-sonnet-4", "anthropic"),
-        ("gpt-5", "openai"),
-        ("some-new-model", "some-new-model"),
-    ],
-)
-def test_family(model: str, expected: str) -> None:
-    assert family(model) == expected
+def test_the_panel_is_the_one_named_then_the_environments_then_the_default(monkeypatch):
+    monkeypatch.delenv(judge.MODELS_ENV, raising=False)
+    assert judge.panel_models() == (judge.DEFAULT_MODEL,)
+    monkeypatch.setenv(judge.MODELS_ENV, "a/x, b/y")
+    assert judge.panel_models() == ("a/x", "b/y")
+    assert judge.panel_models("c/z") == ("c/z",)
 
 
-@pytest.mark.parametrize(
-    ("env", "panel", "base_url"),
-    [
-        pytest.param({}, None, None, id="no key: no panel, nothing spent"),
-        pytest.param(
-            {"OPENROUTER_API_KEY": "or"}, (judge.DEFAULT_MODEL,), judge.OPENROUTER_BASE_URL, id="openrouter key"
-        ),
-        pytest.param(
-            {
-                "OPENROUTER_API_KEY": "or",
-                "PARALLAX_JUDGE_MODELS": "a/x, b/y",
-                "PARALLAX_JUDGE_BASE_URL": "https://h/v1",
-            },
-            ("a/x", "b/y"),
-            "https://h/v1",
-            id="named panel and endpoint win",
-        ),
-    ],
-)
-def test_the_fallback_panel_defaults_once_a_key_can_reach_it(
-    monkeypatch: pytest.MonkeyPatch, env: dict[str, str], panel: tuple[str, ...] | None, base_url: str | None
-) -> None:
-    for key in ("OPENROUTER_API_KEY", "PARALLAX_JUDGE_API_KEY", "PARALLAX_JUDGE_MODELS", "PARALLAX_JUDGE_BASE_URL"):
-        monkeypatch.delenv(key, raising=False)
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
-    found = judge.panel_from_env()
-    assert (found.models if found else None) == panel
-    if base_url is not None:
-        assert judge.config_from_env().base_url == base_url
+def test_judges_are_served_only_by_hosts_that_enforce_the_reply(monkeypatch):
+    monkeypatch.delenv(judge.PROVIDERS_ENV, raising=False)
+    assert judge.routing() == {"require_parameters": True, "ignore": ["OpenInference"]}
+    monkeypatch.setenv(judge.PROVIDERS_ENV, "deepinfra, fireworks")
+    hosts = ["deepinfra", "fireworks"]
+    assert judge.routing() == {"require_parameters": True, "only": hosts, "order": hosts, "allow_fallbacks": False}
 
 
-@pytest.mark.parametrize(
-    ("base_url", "providers", "routing"),
-    [
-        pytest.param("https://ai-gateway.vercel.sh/v1", "", {}, id="unpinned: the gateway routes"),
-        pytest.param(
-            "https://ai-gateway.vercel.sh/v1",
-            "inference-net, fireworks",
-            {
-                "providerOptions": {
-                    "gateway": {"only": ["inference-net", "fireworks"], "order": ["inference-net", "fireworks"]}
-                }
-            },
-            id="AI Gateway",
-        ),
-        pytest.param(
-            "https://openrouter.ai/api/v1",
-            "deepinfra",
-            {
-                "provider": {
-                    "require_parameters": True,
-                    "only": ["deepinfra"],
-                    "order": ["deepinfra"],
-                    "allow_fallbacks": False,
-                }
-            },
-            id="OpenRouter",
-        ),
-        pytest.param(
-            "https://openrouter.ai/api/v1",
-            "",
-            {"provider": {"require_parameters": True, "ignore": ["OpenInference"]}},
-            id="OpenRouter unpinned requires the reply schema and skips hosts that drop evidence",
-        ),
-        pytest.param("https://judge.example/v1", "", {}, id="another endpoint unpinned"),
-        pytest.param("https://judge.example/v1", "deepinfra", None, id="a pin no gateway can honour is refused"),
-    ],
-)
-def test_the_fallback_is_held_to_the_named_providers(
-    monkeypatch: pytest.MonkeyPatch, base_url: str, providers: str, routing: dict[str, object] | None
-) -> None:
-    """2026-11-16: four AI Gateway hosts of DeepSeek V4.1 Flash 1017 ignored the strict reply schema, so 16 of the
-    night's lite and platform trials graded INVALID; the pin keeps the fallback on hosts that enforce it."""
-    monkeypatch.setenv("PARALLAX_JUDGE_API_KEY", "k")
-    monkeypatch.setenv("PARALLAX_JUDGE_BASE_URL", base_url)
-    monkeypatch.setenv(judge.PROVIDERS_ENV, providers)
-    if routing is None:
-        with pytest.raises(judge.JudgeConfigError, match="not a gateway"):
-            judge.config_from_env()
-        return
-    assert judge.config_from_env().routing() == routing
+def test_a_judge_is_sent_only_the_sampling_fields_its_hosts_accept():
+    """2026-11-17: every GPT-6.1 Terra call failed, because `temperature` reached a model no host serves it for."""
+    terra, flash = (judge.settings(get_model(f"mockllm/{m}")) for m in ("openai/gpt-6.1-terra", judge.DEFAULT_MODEL))
+    assert (terra.temperature, terra.reasoning_effort) == (None, "medium")
+    assert (flash.temperature, flash.reasoning_effort) == (0, None)
+
+
+@pytest.mark.parametrize("asked", [["q1"], ["q1", "q1"], ["q1", "q2", "q3"]])
+def test_a_reply_must_answer_every_question_exactly_once(asked):
+    reply = json.dumps({"items": [{"q": q, "why": "", "yes": True} for q in asked]})
+    with pytest.raises(ValueError, match="expected"):
+        judge.parse_reply(reply, {"q1": "?", "q2": "?"})
+
+
+def test_a_judge_and_an_agent_from_one_maker_are_recognised():
+    assert judge.vendor("openrouter/deepseek/deepseek-v4.1-flash-1017") == judge.vendor("deepseek/other") == "deepseek"
+
+
+def test_pinning_the_judges_hosts_changes_who_judged(monkeypatch):
+    """Verdicts from other hosts are not pooled, so a comparison must see that they differ."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "none")
+    monkeypatch.setattr(judge, "panel", lambda: judges(["a/x"]))
+    monkeypatch.delenv(judge.PROVIDERS_ENV, raising=False)
+    anywhere = judge.identity()
+    monkeypatch.setenv(judge.PROVIDERS_ENV, "deepinfra")
+    assert judge.identity() != anywhere
+
+
+async def test_a_judge_that_is_always_refused_is_given_up_on(monkeypatch):
+    """A rate-limited judge held its trial open for ever, since nothing bounds the time after the agent."""
+    asked = []
+
+    class Limited(BaseHTTPRequestHandler):
+        def do_POST(self):
+            asked.append(self.path)
+            self.send_response(429)
+            self.send_header("content-length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setattr(judge, "GIVE_UP_S", 2)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Limited) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setenv("OPENROUTER_API_KEY", "unused")
+        monkeypatch.setenv("OPENROUTER_BASE_URL", f"http://127.0.0.1:{server.server_port}/v1")
+        with anyio.fail_after(30):
+            answered, (call,) = await judge.ask_one(judges(["some/limited"])[0], {}, {"q": "?"})
+        server.shutdown()
+    assert answered is None and "RateLimitError" in (call.error or "")
+    assert len(asked) == 2

@@ -32,10 +32,12 @@ from inspect_ai.util import Limit, SandboxEnvironmentType, store, time_limit
 from pydantic import JsonValue
 
 from parallax.models import (
+    ApprovalDecision,
     Capability,
     CommandCheck,
     Fire,
     JsonObject,
+    RunOrigin,
     Step,
     StepKind,
     Task,
@@ -44,7 +46,7 @@ from parallax.models import (
     WorldPatch,
 )
 from parallax.task import fire_patch, load_task, rebind_persona, run_date
-from parallax.workspace import seed_files, snapshot, snapshot_turns, verify
+from parallax.workspace import attach, seed_files, snapshot, snapshot_turns, verify
 from parallax.world.core import World
 from parallax.world.service import ToolSpec
 
@@ -62,6 +64,7 @@ SOURCE = "parallax:task"
 NOW = "parallax:now"  # when the trial started: its dates are counted from it, and a later grading reads the same ones
 PRODUCT = "parallax:product"  # what the product reported about its own state, for the grading policies that read it
 ACCOUNT = "parallax:account"  # the address the product signed in as, when it was not the seed's
+APPROVALS = "parallax:approvals"  # the cards a product raised and their answers; absent when it reports none
 PLAN = "parallax:plan"  # every planned task and its hash, in the log's header even when a trial leaves no sample
 DEADLINE = "parallax:deadline_s"  # what each trial was given, in the log's header
 LEFT_OUT = "parallax:left_out"  # selected tasks no side ran, and why
@@ -105,6 +108,9 @@ class TurnContext:
     index: int
     name: str
     new_session: bool
+    attachments: tuple[str, ...] = ()  # already in the sandbox, named relative to its workspace
+    origin: RunOrigin = RunOrigin.MEMBER
+    approval: ApprovalDecision | None = None  # the user's answer to every card this turn raises
 
 
 # A harness opens its product for one sample and yields the Inspect agent that answers each turn. The agent's output is
@@ -203,7 +209,7 @@ def steps(messages: Sequence[ChatMessage], turn: int) -> list[JsonValue]:
         if not isinstance(message, ChatMessageAssistant):
             continue
         if message.text:
-            found.append(Step(turn=turn, kind=StepKind.MESSAGE, output=message.text, t_ms=0))
+            found.append(Step(turn=turn, kind=StepKind.MESSAGE, output=message.text))
         for call in message.tool_calls or []:
             done = results.get(call.id)
             found.append(
@@ -214,7 +220,6 @@ def steps(messages: Sequence[ChatMessage], turn: int) -> list[JsonValue]:
                     args=call.arguments,
                     output=done.text if done else None,
                     ok=done.error is None if done else None,
-                    t_ms=0,
                 )
             )
     return [s.model_dump(mode="json") for s in found]
@@ -242,10 +247,17 @@ async def converse(state: TaskState, task: Task, world: World, agent: Agent) -> 
     session = 1
     turns: list[JsonObject] = []
 
-    async def deliver(index: int, name: str, text: str, new_session: bool) -> None:
-        history = [] if index == 1 or new_session else list(state.messages)
-        turn = TurnContext(index, name, new_session)
-        given = TurnInput(index=index, text=text, new_session=new_session)
+    async def deliver(turn: TurnContext, text: str) -> None:
+        index = turn.index
+        history = [] if index == 1 or turn.new_session else list(state.messages)
+        given = TurnInput(
+            index=index,
+            text=text,
+            new_session=turn.new_session,
+            attachments=turn.attachments,
+            origin=turn.origin,
+            approval=turn.approval,
+        )
         turns.append({"input": given.model_dump(mode="json"), "answer": "", "steps": []})
         store().set(TURNS, turns)  # recorded before the agent runs, so a turn cut short still shows it was asked
         before = len(transcript().events)
@@ -268,7 +280,9 @@ async def converse(state: TaskState, task: Task, world: World, agent: Agent) -> 
         world.set_position(turn.index, session)
         if turn.patch is not None:
             world.apply_patch(turn.patch)
-        await deliver(turn.index, turn.name, turn.text, turn.new_session)
+        attached = await attach(task, turn)
+        text = "\n".join([turn.text.rstrip(), "", *(f"Attached: {a}" for a in attached)]) if attached else turn.text
+        await deliver(TurnContext(turn.index, turn.name, turn.new_session, attached, turn.origin, turn.approval), text)
     for index, fire in enumerate(task.meta.fires, start=len(task.turns) + 1):
         session += 1
         world.set_position(index, session)
@@ -278,7 +292,7 @@ async def converse(state: TaskState, task: Task, world: World, agent: Agent) -> 
             continue
         row = {"id": f"run-{fire.name}", "job": str(job.get("id")), "at": fire.at.isoformat(), "fire": fire.name}
         world.apply_patch(WorldPatch(insert={"scheduler.runs": [row]}))
-        await deliver(index, fire.name, fire_text(fire, job, task.world.user.timezone), True)
+        await deliver(TurnContext(index, fire.name, True), fire_text(fire, job, task.world.user.timezone))
 
 
 def evaluation(

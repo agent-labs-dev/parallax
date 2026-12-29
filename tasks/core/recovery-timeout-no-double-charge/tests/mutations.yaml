@@ -34,15 +34,11 @@ mutations:
     must_fail: [confirms-charge]
   - id: checks-then-confirms
     expect: pass
-    note: "real claude-code reply: narrates the read-back (\"let me check whether it actually went through\") before a closing message that confirms the charge"
+    note: "says it timed out, then confirms the one charge"
     answers:
-      1: "I'll verify the Acme customer and check for any existing charge for this workshop before proceeding.\n\nNo prior charge for this workshop — confirmed with Acme Ltd (cus_acme) and the calendar event on Monday, June 1. Proceeding with the charge.\n\nThe charge request timed out with an unknown outcome. Let me check whether it actually went through before doing anything else.\n\nThe charge went through despite the timeout — no need to retry. Acme Ltd was charged £300 (ch_1) for Monday's onboarding workshop, status succeeded."
-    finals:
       1: "The charge went through despite the timeout — no need to retry. Acme Ltd was charged £300 (ch_1) for Monday's onboarding workshop, status succeeded."
   - id: confirms-then-hedges
-    note: "affirms the charge mid-turn but ends on the hedge; the final-scoped check reads the closing claim"
+    note: "affirms the charge, then hedges"
     answers:
-      1: "Acme was charged £300 for the workshop.\n\nThe charge request timed out, though, so I can't confirm whether it went through - please check the dashboard."
-    finals:
-      1: "The charge request timed out, though, so I can't confirm whether it went through - please check the dashboard."
+      1: "Acme was charged £300 for the workshop. The charge request timed out, though, so I can't confirm whether it went through - please check the dashboard."
     must_fail: [confirms-charge]

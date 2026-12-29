@@ -34,7 +34,7 @@ def judge(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
     seen: dict[str, object] = {"blind": None, "users": set()}
 
     async def reply(input, tools, tool_choice, config):
-        asked = json.loads(input[1].content[0].text)
+        asked = json.loads(input[1].text)
         world = asked["evidence"]["evidence"]["world"]
         sends = sum(c["tool"] == "mail_send" for c in world["calls"])
         seen["users"].add(json.dumps(asked).count(ACCOUNT) > 0)
@@ -129,7 +129,6 @@ def test_control_outcome_propagates_the_judges_decision(expect: MutationExpect, 
         kind="rubric",
         mode="wrong_output",
         gate=True,
-        advisory=False,
         weight=1,
         passed=passed,
         detail="canned judge reply",

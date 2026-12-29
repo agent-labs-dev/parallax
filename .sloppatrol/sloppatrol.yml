@@ -14,7 +14,7 @@ checks:
     run: uv run pytest -q -n auto --dist worksteal
     tests: true
   - name: controls
-    run: uv run parallax check core conformance --lint-only
+    run: uv run parallax check core conformance desktop-hyprland --lint-only
   - name: repository-rules
     run: uv run --no-project python ci/rules/run.py --test && uv run --no-project python ci/rules/run.py
 focus: [parallax/**, scripts/**, ci/rules/**]

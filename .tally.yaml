@@ -22,7 +22,6 @@ keys:
     expires: 2027-02-11
     expiresNote: expires_at from the OpenRouter key endpoint, read 2026-11-13
     limit: $50/day
-    note: parallax.yml also passes it as PARALLAX_JUDGE_API_KEY; the meter serves both wires through OpenRouter on it (variable PARALLAX_UPSTREAM_ANTHROPIC)
   - id: langfuse-secret-key
     service: langfuse
     group: ci

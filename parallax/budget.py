@@ -91,17 +91,6 @@ class CampaignBudget:
             self._lock.close()
             raise
 
-    @classmethod
-    def from_journal(cls, journal: Path) -> CampaignBudget:
-        """Reopen a budget using the immutable limit and reservation in its journal header."""
-        lines = [line for line in journal.read_text().splitlines() if line.strip()]
-        if not lines:
-            raise ValueError(f"the campaign budget at {journal} is empty")
-        header = _BUDGET_EVENT.validate_json(lines[0])
-        if not isinstance(header, _BudgetHeader):
-            raise ValueError(f"the campaign budget at {journal} has no header")
-        return cls(header.limit_usd, header.reservation_usd, journal)
-
     def _replay(self) -> None:
         header = _BudgetHeader(policy=BUDGET_POLICY, limit_usd=self.limit, reservation_usd=self.reservation)
         if not self.journal.read_text().strip():
