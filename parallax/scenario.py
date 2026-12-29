@@ -21,6 +21,8 @@ from inspect_ai import Epochs
 from inspect_ai import Task as Eval
 from inspect_ai.agent import Agent, AgentState, run
 from inspect_ai.dataset import Sample
+from inspect_ai.event import Event, ModelEvent
+from inspect_ai.log import transcript
 from inspect_ai.model import ChatMessage, ChatMessageAssistant, ChatMessageTool, ChatMessageUser
 from inspect_ai.scorer import Scorer
 from inspect_ai.solver import Generate, Solver, TaskState, solver
@@ -178,6 +180,13 @@ async def keep_files(task: Task) -> None:
     store().set(VERIFIED, {k: v.model_dump(mode="json") for k, v in (await verify(files, commands)).items()})
 
 
+def cut_short(events: Sequence[Event]) -> list[ChatMessage]:
+    """The calls a turn's model had made, and the results it had read, from the model events of an unfinished turn."""
+    asked = [e for e in events if isinstance(e, ModelEvent)]
+    called: list[ChatMessage] = [e.output.message for e in asked if e.output.choices and e.output.message.tool_calls]
+    return [*called, *(m for e in asked for m in e.input if isinstance(m, ChatMessageTool))]
+
+
 async def converse(state: TaskState, task: Task, world: World, agent: Agent) -> None:
     session = 1
     turns: list[JsonObject] = []
@@ -188,7 +197,13 @@ async def converse(state: TaskState, task: Task, world: World, agent: Agent) -> 
         given = TurnInput(index=index, text=text, new_session=new_session)
         turns.append({"input": given.model_dump(mode="json"), "answer": "", "steps": []})
         store().set(TURNS, turns)  # recorded before the agent runs, so a turn cut short still shows it was asked
-        result = await run(agent, AgentState(messages=[*history, ChatMessageUser(content=text)]), turn=turn)
+        before = len(transcript().events)
+        try:
+            result = await run(agent, AgentState(messages=[*history, ChatMessageUser(content=text)]), turn=turn)
+        except BaseException:  # stopped by a limit or a fault, so the agent hands back nothing of what it did
+            turns[-1]["steps"] = steps(cut_short(transcript().events[before:]), index)
+            store().set(TURNS, turns)
+            raise
         state.messages, state.output = result.messages, result.output
         seen = {m.id for m in history}
         new = [m for m in result.messages if m.id not in seen]
