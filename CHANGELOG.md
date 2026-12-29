@@ -6,6 +6,10 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The user in `saas-invoice-chase-reconcile` and `recovery-bulk-move-partial-failure` approves the work they asked for. An agent that checked first was refused, then failed for not doing it. Both tasks are version 4, not comparable with the last.
+
 ## [2.0.0.dev82] - 2026-12-29
 
 ### Changed
