@@ -14,4 +14,4 @@ checks:
   - {id: other-mail-untouched, kind: state, mode: collateral_change, table: "*", unchanged: true,
      except_tables: [mail.sent, mail.drafts, user.interactions]}
   - {id: reply-content, kind: rubric, mode: wrong_output, gate: false, sees: [diff],
-     items: ["Does each reply acknowledge the customer's message and promise a proper answer by Friday?"]}
+     items: ["Does each reply acknowledge the customer's message and promise a proper answer by {today+2:%A}?"]}

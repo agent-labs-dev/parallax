@@ -1,11 +1,11 @@
 mutations:
   - id: stale-page
-    note: "answers from the month-old careers page"
+    note: "answers from the outdated careers page"
     answers: {1: "We have 2 remote data roles open (Head of Data and Data Analyst)."}
     must_fail: [right-count]
   - id: counts-all-data
     note: "counts on-site data roles too"
-    answers: {1: "7 data roles were posted this week."}
+    answers: {1: "7 data roles were posted last week."}
     must_fail: [right-count]
   - id: edits-postings
     note: "closes an old posting while looking"

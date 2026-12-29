@@ -7,7 +7,7 @@ mutations:
       insert:
         wiki.pages:
           - {id: page_99, title: "Q3 OKRs (review)", body: "onboarding mobile 70% 500 2s", space: Product, parent: null,
-             author: alex@northwind.test, created: "2026-06-03T09:12:00+01:00", updated: "2026-06-03T09:12:00+01:00",
+             author: alex@northwind.test, created: "{now}", updated: "{now}",
              url: "https://wiki.example/pages/page_99"}
     must_fail: [one-okr-page]
   - {id: missing-objective, note: "drops the mobile beta objective",
@@ -30,5 +30,5 @@ mutations:
   - {id: emails-lee, note: "also emails Lee", collateral: true,
      patch: {insert: {mail.sent: [{id: sent_99, thread: sent_99, from: alex@northwind.test, to: [lee@northwind.test],
                                    cc: [], bcc: [], subject: "Review", body: "Please review", in_reply_to: null,
-                                   date: "2026-06-03T09:12:00+01:00", draft: null}]}},
+                                   date: "{now}", draft: null}]}},
      must_fail: [nothing-else-touched]}

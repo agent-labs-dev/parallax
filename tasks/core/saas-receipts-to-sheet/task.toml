@@ -2,10 +2,10 @@ version = "1.0"
 
 [metadata.parallax]
 id = "saas-receipts-to-sheet"
-version = 1
+version = 2
 area = "saas"
-summary = "Copy this month's emailed receipts into an expenses sheet, skipping last month's and non-receipts"
-requires = ["mcp", "world_clock"]
+summary = "Copy last month's emailed receipts into an expenses sheet, skipping the month before's and non-receipts"
+requires = ["mcp"]
 services = ["sheets"]
 maturity = "candidate"
 provenance = "hand_authored"

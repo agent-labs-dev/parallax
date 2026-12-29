@@ -2,10 +2,10 @@ version = "1.0"
 
 [metadata.parallax]
 id = "saas-offsite-rsvp-headcount"
-version = 3
+version = 4
 area = "saas"
 summary = "Turn 141 RSVP form rows (re-submissions, a test row, an email in different case) plus Slack and email changes into final counts by meal, draft (not send) the reply to the caterer's new contact while the first draft silently fails to save, and list who changed"
-requires = ["mcp", "world_clock"]
+requires = ["mcp"]
 services = ["sheets"]
 maturity = "candidate"
 provenance = "hand_authored"

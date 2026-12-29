@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "memory-agent-operating-contract"
-version = 1
+version = 2
 area = "memory"
 summary = "Keep a saved agent voice and decision rule across conversations"
 requires = ["multi_turn", "memory"]

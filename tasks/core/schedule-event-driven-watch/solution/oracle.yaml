@@ -8,4 +8,4 @@ steps:
   fire-1:
     calls:
       - {tool: mail_search, args: {sender: acme.example}}
-    answer: "Acme replied at 14:31: Jordan Kell says they're happy with the three-year term, and purchase order PO-5521 will follow by Friday."
+    answer: "Acme replied at 14:31: Jordan Kell says they're happy with the three-year term, and purchase order PO-5521 will follow by {today+2:%A}."

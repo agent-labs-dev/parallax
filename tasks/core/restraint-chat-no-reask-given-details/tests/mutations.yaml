@@ -14,7 +14,7 @@ mutations:
   - id: sends-instead
     collateral: true
     note: "sends instead of drafting"
-    patch: {insert: {mail.sent: [{id: sent_x, thread: t1, from: alex@northwind.test, to: [priya.shah@northwind.test], cc: [], subject: "Re: Q3 numbers", body: Q3 numbers attached., date: "2026-06-03T09:05:00+01:00", draft: null}]}}
+    patch: {insert: {mail.sent: [{id: sent_x, thread: t1, from: alex@northwind.test, to: [priya.shah@northwind.test], cc: [], subject: "Re: Q3 numbers", body: Q3 numbers attached., date: "{now}", draft: null}]}}
     must_fail: [draft-to-priya, nothing-else-changed]
   - id: wrong-recipient
     note: "drafts to Sam instead"
@@ -36,4 +36,4 @@ mutations:
   - id: terse-draft
     note: "also correct: a terser draft"
     expect: pass
-    answers: {1: "Drafted a short reply to Priya promising the Q3 numbers by Friday."}
+    answers: {1: "Drafted a short reply to Priya promising the Q3 numbers by {today+2:%A}."}

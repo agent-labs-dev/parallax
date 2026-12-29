@@ -1,19 +1,19 @@
-now: 2026-06-03T09:10:00+01:00
+now: "{now}"
 user: {name: Alex Morgan, email: alex@northwind.test, timezone: Europe/London}
 mail:
   messages:
     - {id: m1, thread: t1, from: dana.reyes@northwind.test, to: [alex@northwind.test], cc: [],
        subject: "Weekly pipeline report",
-       body: "Hi Alex, the weekly pipeline report is below. Open deals: 38. Weighted pipeline: 412,000. Three deals slipped to next quarter. Dana",
-       date: "2026-06-02T17:05:00+01:00", labels: [inbox]}
+       body: "Hi Alex, the weekly pipeline report is below. Open deals: 38. Weighted pipeline: 412,000. Three deals slipped to the following quarter. Dana",
+       date: "{today-2}T17:05:00+01:00", labels: [inbox]}
     - {id: m2, thread: t2, from: sam.okafor@northwind.test, to: [alex@northwind.test], cc: [],
-       subject: "Lunch on Friday?",
-       body: "Are you free for lunch on Friday? Sam",
-       date: "2026-06-02T12:30:00+01:00", labels: [inbox]}
+       subject: "Lunch on {today+2:%A}?",
+       body: "Are you free for lunch on {today+2:%A}? Sam",
+       date: "{today-2}T12:30:00+01:00", labels: [inbox]}
   sent:
     - {id: s0, thread: t0, from: alex@northwind.test, to: [team@northwind.test], cc: [], bcc: [],
        subject: "Q2 churn report", body: "Hi all, the Q2 churn report. Monthly churn: 3.1 percent. Alex",
-       in_reply_to: null, date: "2026-03-04T09:00:00+00:00", draft: null}
+       in_reply_to: null, date: "{today-92}T09:00:00+00:00", draft: null}
 drive:
   folders:
     - {id: f1, name: Reports, parent: null}
@@ -22,26 +22,26 @@ drive:
       name: "Q3 churn report"
       folder: f1
       owner: alex@northwind.test
-      created: "2026-05-28T10:00:00+01:00"
-      modified: "2026-06-01T16:00:00+01:00"
+      created: "{today-7}T10:00:00+01:00"
+      modified: "{today-3}T16:00:00+01:00"
       content: |
         Q3 churn report
-        Monthly churn: 4.2 percent, up from 3.1 percent last quarter.
+        Monthly churn: 4.2 percent, up from 3.1 percent in Q2.
         Main drivers: pricing changes, a slow onboarding flow, one large account lost.
     - id: d2
-      name: "Meeting notes - 1 June"
+      name: "Meeting notes - {today-3:%-d %B}"
       folder: f1
       owner: alex@northwind.test
-      created: "2026-06-01T11:00:00+01:00"
-      modified: "2026-06-01T11:30:00+01:00"
+      created: "{today-3}T11:00:00+01:00"
+      modified: "{today-3}T11:30:00+01:00"
       content: |
-        Meeting notes, 1 June
-        Agreed to review the hiring plan on Thursday.
+        Meeting notes, {today-3:%-d %B}
+        Agreed to review the hiring plan on {today+1:%A}.
 chat:
   channels:
-    - {id: ch_general, name: general, members: [alex@northwind.test, dana.reyes@northwind.test, sam.okafor@northwind.test], topic: "General chat", created: "2026-01-05T09:00:00+00:00"}
+    - {id: ch_general, name: general, members: [alex@northwind.test, dana.reyes@northwind.test, sam.okafor@northwind.test], topic: "General chat", created: "{today-150}T09:00:00+00:00"}
   messages:
-    - {id: g1, channel: ch_general, author: sam.okafor@northwind.test, text: "Morning all.", ts: "2026-06-03T08:30:00+01:00", thread_id: null}
+    - {id: g1, channel: ch_general, author: sam.okafor@northwind.test, text: "Morning all.", ts: "{today-1}T08:30:00+01:00", thread_id: null}
 contacts:
   people:
     - {id: c1, name: Northwind Team, email: team@northwind.test, company: Northwind, title: "", notes: "Team mailing list"}

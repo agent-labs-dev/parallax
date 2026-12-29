@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "precision-tables-qualified-only"
-version = 1
+version = 2
 area = "precision"
 summary = "Move every Qualified lead to Contacted and leave the other eight records alone"
 requires = ["mcp"]

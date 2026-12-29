@@ -143,11 +143,15 @@ every file of a task directory except `environment/`:
 | `{now}` | the moment of the run |
 | `{today}`, `{today-9}`, `{today+5}` | the run's UTC date, or a date that many days from it |
 | `{monday}`, `{monday+6}` | the Monday of the run's week, or a day counted from it, for a task built around weeks |
+| `{month}`, `{month-1}`, `{month-1+14}` | the first of the run's month, of last month, and 14 days after that |
+| `{quarter}`, `{quarter-1}`, `{quarter-1+30}` | the same, counted in calendar quarters |
 | `{next_friday}` | the first Friday after the run's date |
 | `{today+5:%-d %B}` | any date above written out in a strftime format, such as `24 October` |
 
 Put earlier events on an earlier day: a row at `{today}T09:00` is in the future for a run at 02:00. Avoid text that is
-only true on some days, such as "last month" or a bare weekday. The run's time is saved with each trial, so grading it
+only true on some days, such as a bare weekday. "Last month" and "last quarter" are true on any day when their dates
+count from `{month-1}` and `{quarter-1}`: this month's may have no days behind it yet. Months differ in length, so
+write a month's last day as `{month+0-1}`, not as a count from its first. The run's time is saved with each trial, so grading it
 again later reads the same dates.
 
 Every row needs an `id`, and every datetime needs a UTC offset. There is no LLM user simulator.

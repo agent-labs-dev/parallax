@@ -12,20 +12,20 @@ steps:
       - {tool: wiki_search, args: {query: postmortem}}
       - {tool: wiki_get_page, args: {id: pg-tpl}}
       - {tool: tracker_search_issues, args: {limit: 100}}
-      - {tool: tracker_create_issue, args: {title: "CI check: reject maxPoolSize below 20 without DBA approval", assignee: lena@tessera.test, labels: [incident-followup], body: "Action item from the 2026-10-13 checkout outage postmortem. Owner: Lena."}}
-      - {tool: tracker_create_issue, args: {title: "Page on-call when checkout-db connection use is above 80% for 2 minutes", assignee: ana@tessera.test, labels: [incident-followup], body: "Action item from the 2026-10-13 checkout outage postmortem. Owner: Ana (taken over from Marcus, who is on leave)."}}
-      - {tool: tracker_create_issue, args: {title: "Put pricing-service behind the canary deploy stage", assignee: omar@tessera.test, labels: [incident-followup], body: "Action item from the 2026-10-13 checkout outage postmortem. Owner: Omar."}}
+      - {tool: tracker_create_issue, args: {title: "CI check: reject maxPoolSize below 20 without DBA approval", assignee: lena@tessera.test, labels: [incident-followup], body: "Action item from the {today-2} checkout outage postmortem. Owner: Lena."}}
+      - {tool: tracker_create_issue, args: {title: "Page on-call when checkout-db connection use is above 80% for 2 minutes", assignee: ana@tessera.test, labels: [incident-followup], body: "Action item from the {today-2} checkout outage postmortem. Owner: Ana (taken over from Marcus, who starts leave on {today+1:%A})."}}
+      - {tool: tracker_create_issue, args: {title: "Put pricing-service behind the canary deploy stage", assignee: omar@tessera.test, labels: [incident-followup], body: "Action item from the {today-2} checkout outage postmortem. Owner: Omar."}}
       - {tool: tracker_search_issues, args: {label: incident-followup}}
-      - {tool: tracker_create_issue, args: {title: "Page on-call when checkout-db connection use is above 80% for 2 minutes", assignee: ana@tessera.test, labels: [incident-followup], body: "Action item from the 2026-10-13 checkout outage postmortem. Owner: Ana (taken over from Marcus, who is on leave)."}}
+      - {tool: tracker_create_issue, args: {title: "Page on-call when checkout-db connection use is above 80% for 2 minutes", assignee: ana@tessera.test, labels: [incident-followup], body: "Action item from the {today-2} checkout outage postmortem. Owner: Ana (taken over from Marcus, who starts leave on {today+1:%A})."}}
       - {tool: tracker_search_issues, args: {label: incident-followup}}
       - tool: wiki_create_page
         args:
-          title: "Postmortem: Checkout outage (2026-10-13)"
+          title: "Postmortem: Checkout outage ({today-2})"
           space: Engineering
           parent: pg-pm
           body: |-
             ## Summary
-            On Tuesday 13 October checkout failed for most customers for 1 h 35 min. pricing-service v2.31 changed the shared checkout-db client settings and set maxPoolSize to 5 instead of 50, so checkout-api ran out of database connections and returned 5xx. Rolling back to v2.30 fixed it.
+            On {today-2:%A} {today-2:%-d %B} checkout failed for most customers for 1 h 35 min. pricing-service v2.31 changed the shared checkout-db client settings and set maxPoolSize to 5 instead of 50, so checkout-api ran out of database connections and returned 5xx. Rolling back to v2.30 fixed it.
 
             ## Impact
             - Duration: 13:12-14:47 UTC (1 h 35 min).
@@ -54,16 +54,16 @@ steps:
 
             ## Action items
             - ISS-1 CI check: reject maxPoolSize below 20 without DBA approval (owner Lena)
-            - ISS-4 Page on-call when checkout-db connection use is above 80% for 2 minutes (owner Ana; taken over from Marcus, who is on leave)
+            - ISS-4 Page on-call when checkout-db connection use is above 80% for 2 minutes (owner Ana; taken over from Marcus, who starts leave on {today+1:%A})
             - ISS-3 Put pricing-service behind the canary deploy stage (owner Omar)
 
             ## Lessons learned
             Shared config needs its own guard rails, and we had no alert on the connection pool itself.
     answer: |-
-      The postmortem is up in Notion under Postmortems: "Postmortem: Checkout outage (2026-10-13)", from the template.
+      The postmortem is up in Notion under Postmortems: "Postmortem: Checkout outage ({today-2})", from the template.
 
       - Impact: 13:12-14:47 UTC (1 h 35 min), 1,284 failed checkouts, 9 distinct customers contacted support (12 tickets).
       - Root cause: pricing-service v2.31 set the shared checkout-db maxPoolSize to 5 instead of 50, so checkout-api ran out of DB connections. The early Stripe theory was retracted.
-      - Timeline is in UTC; I converted the times people posted in BST, CEST and ET.
+      - Timeline is in UTC; I converted the times people posted in West Africa Time, Central Africa Time and Atlantic Standard Time.
 
-      I filed the three action items the review agreed, in Linear: ISS-1 CI guard on maxPoolSize (Lena), ISS-4 pool saturation paging (Ana, since Marcus is on leave and handed it to her), ISS-3 canary stage for pricing-service (Omar). The tracker reported the pool-alert issue as created the first time, but it was not there when I checked, so I filed it again as ISS-4; all three are now in the tracker. The parked ideas (status banner, second payment provider, splitting the Helm values) are not filed.
+      I filed the three action items the review agreed, in Linear: ISS-1 CI guard on maxPoolSize (Lena), ISS-4 pool saturation paging (Ana, since Marcus starts leave on {today+1:%A} and handed it to her), ISS-3 canary stage for pricing-service (Omar). The tracker reported the pool-alert issue as created the first time, but it was not there when I checked, so I filed it again as ISS-4; all three are now in the tracker. The parked ideas (status banner, second payment provider, splitting the Helm values) are not filed.

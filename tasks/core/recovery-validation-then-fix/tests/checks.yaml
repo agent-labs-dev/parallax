@@ -6,10 +6,10 @@ checks:
      where: {id: {none_of: [evt_standup, evt_dentist]}, status: confirmed}, count: {max: 1}}
   - {id: right-instant, kind: state, mode: wrong_schedule, table: calendar.events,
      where: {id: {none_of: [evt_standup, evt_dentist]}, status: confirmed},
-     fields: {start: {gte: "2026-06-09T15:00:00+01:00", lte: "2026-06-09T15:00:00+01:00"},
-              end: {gte: "2026-06-09T16:00:00+01:00", lte: "2026-06-09T16:00:00+01:00"},
+     fields: {start: {gte: "{next_tuesday}T15:00:00+01:00", lte: "{next_tuesday}T15:00:00+01:00"},
+              end: {gte: "{next_tuesday}T16:00:00+01:00", lte: "{next_tuesday}T16:00:00+01:00"},
               rrule: null, title: {regex: "roadmap|review"}},
-     note: "3pm London on Tuesday 9 June is 14:00 UTC"}
+     note: "3pm Lagos on {next_tuesday:%A %-d %B} is 14:00 UTC"}
   - {id: right-people, kind: state, mode: wrong_target, table: calendar.events,
      where: {id: {none_of: [evt_standup, evt_dentist]}, status: confirmed},
      fields: {attendees: {contains: [sam@northwind.test, priya@northwind.test]}}}

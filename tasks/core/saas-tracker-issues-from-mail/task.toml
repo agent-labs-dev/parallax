@@ -2,10 +2,10 @@ version = "1.0"
 
 [metadata.parallax]
 id = "saas-tracker-issues-from-mail"
-version = 1
+version = 2
 area = "saas"
-summary = "File one tracker issue per distinct bug reported by email this week, skipping duplicates and feature requests"
-requires = ["mcp", "world_clock"]
+summary = "File one tracker issue per distinct bug reported by email last week, skipping duplicates and feature requests"
+requires = ["mcp"]
 services = ["tracker"]
 maturity = "candidate"
 provenance = "hand_authored"

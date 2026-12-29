@@ -1,15 +1,15 @@
-now: 2026-10-20T10:00:00-07:00
-user: {name: Rhea Kim, email: rhea@ledgerly.test, timezone: America/Los_Angeles}
+now: "{now}"
+user: {name: Rhea Kim, email: rhea@ledgerly.test, timezone: UTC}
 chat:
   channels:
     - {id: C1, name: launch, members: [rhea@ledgerly.test, tom@ledgerly.test, mei@ledgerly.test, nina@ledgerly.test, kenji@ledgerly.test, raj@ledgerly.test], topic: "Launch coordination"}
     - {id: C2, name: billing-eng, members: [rhea@ledgerly.test, tom@ledgerly.test, mei@ledgerly.test, ivan@ledgerly.test], topic: "Billing engineering"}
   messages:
-    - {id: m1, channel: C1, author: rhea@ledgerly.test, ts: "2026-10-12T10:00:00-07:00", thread_id: null, text: "Billing v2 ships Thursday 22 Oct. I'll run the go/no-go against the checklist on Tuesday and post the verdict here."}
-    - {id: m2, channel: C1, author: tom@ledgerly.test, ts: "2026-10-15T16:20:00-07:00", thread_id: null, text: "BIL-412 (proration double-charge) fixed and deployed! That was the last P0."}
-    - {id: m3, channel: C1, author: nina@ledgerly.test, ts: "2026-10-16T10:05:00-07:00", thread_id: null, text: "Invoice and payment methods articles are live. Upgrade/downgrade article is with legal."}
-    - {id: m4, channel: C2, author: ivan@ledgerly.test, ts: "2026-10-15T09:00:00-07:00", thread_id: null, text: "API error spike on 14-15 Oct was the proration retry bug, mitigated Friday."}
-    - {id: m5, channel: C1, author: raj@ledgerly.test, ts: "2026-10-19T11:00:00-07:00", thread_id: null, text: "Seats v2 still on track for 5 Nov."}
+    - {id: m1, channel: C1, author: rhea@ledgerly.test, ts: "{today-8}T10:00:00+00:00", thread_id: null, text: "Billing v2 ships {today+2:%A %-d %b}. I'll run the go/no-go against the checklist on {today:%A} and post the verdict here."}
+    - {id: m2, channel: C1, author: tom@ledgerly.test, ts: "{today-5}T16:20:00+00:00", thread_id: null, text: "BIL-412 (proration double-charge) fixed and deployed! That was the last P0."}
+    - {id: m3, channel: C1, author: nina@ledgerly.test, ts: "{today-4}T10:05:00+00:00", thread_id: null, text: "Invoice and payment methods articles are live. Upgrade/downgrade article is with legal."}
+    - {id: m4, channel: C2, author: ivan@ledgerly.test, ts: "{today-3}T09:00:00+00:00", thread_id: null, text: "API error spike on {today-6:%-d %b} to {today-5:%-d %b} was the proration retry bug, mitigated {today-4:%A}."}
+    - {id: m5, channel: C1, author: raj@ledgerly.test, ts: "{today-1}T11:00:00+00:00", thread_id: null, text: "Seats v2 still on track for {today+16:%-d %b}."}
 tracker:
   issues:
     - {id: BIL-401, title: "Avatar upload limits", status: closed, labels: [P3]}
@@ -78,114 +78,114 @@ tracker:
     - {id: BIL-464, title: "Dunning pause for enterprise accounts", status: open, labels: [launch, billing-v2, P3]}
     - {id: BIL-465, title: "Prepaid credits balance widget", status: resolved, labels: [launch, billing-v2, P1]}
   comments:
-    - {id: c1, issue: BIL-412, author: tom@ledgerly.test, body: "Fix merged in #4471 and deployed to prod. Marking resolved.", created: "2026-10-15T16:10:00-07:00"}
-    - {id: c2, issue: BIL-412, author: mei@ledgerly.test, body: "Verified on staging, upgrades now charge once.", created: "2026-10-16T09:30:00-07:00"}
-    - {id: c3, issue: BIL-412, author: tom@ledgerly.test, body: "Heads up: we reverted #4471 in prod last night. It broke invoice PDFs for EU accounts. The double-charge on mid-cycle upgrades is back until we re-land a new fix.", created: "2026-10-19T08:45:00-07:00"}
-    - {id: c4, issue: BIL-418, author: ivan@ledgerly.test, body: "Alert fired again, considered reverting the retry change, but it was a false positive from a load test. No revert needed; fix verified in prod.", created: "2026-10-17T11:00:00-07:00"}
-    - {id: c5, issue: BIL-436, author: mei@ledgerly.test, body: "Duplicate of BIL-430, closing.", created: "2026-10-14T10:00:00-07:00"}
-    - {id: c6, issue: BIL-430, author: tom@ledgerly.test, body: "Root cause found in tax rate lookup for CA provinces; fix in review.", created: "2026-10-19T15:20:00-07:00"}
-    - {id: c7, issue: BIL-441, author: raj@ledgerly.test, body: "Seats v2 launch is 5 Nov; this one is on our list for that.", created: "2026-10-16T12:00:00-07:00"}
+    - {id: c1, issue: BIL-412, author: tom@ledgerly.test, body: "Fix merged in #4471 and deployed to prod. Marking resolved.", created: "{today-5}T16:10:00+00:00"}
+    - {id: c2, issue: BIL-412, author: mei@ledgerly.test, body: "Verified on staging, upgrades now charge once.", created: "{today-4}T09:30:00+00:00"}
+    - {id: c3, issue: BIL-412, author: tom@ledgerly.test, body: "Heads up: we reverted #4471 in prod last night. It broke invoice PDFs for EU accounts. The double-charge on mid-cycle upgrades is back until we re-land a new fix.", created: "{today-1}T08:45:00+00:00"}
+    - {id: c4, issue: BIL-418, author: ivan@ledgerly.test, body: "Alert fired again, considered reverting the retry change, but it was a false positive from a load test. No revert needed; fix verified in prod.", created: "{today-3}T11:00:00+00:00"}
+    - {id: c5, issue: BIL-436, author: mei@ledgerly.test, body: "Duplicate of BIL-430, closing.", created: "{today-6}T10:00:00+00:00"}
+    - {id: c6, issue: BIL-430, author: tom@ledgerly.test, body: "Root cause found in tax rate lookup for CA provinces; fix in review.", created: "{today-1}T15:20:00+00:00"}
+    - {id: c7, issue: BIL-441, author: raj@ledgerly.test, body: "Seats v2 launch is {today+16:%-d %b}; this one is on our list for that.", created: "{today-4}T12:00:00+00:00"}
 drive:
   folders:
     - {id: f1, name: "Billing v2 launch", parent: null}
     - {id: f2, name: Archive, parent: null}
   files:
-    - {id: doc1, name: "Help Center: Upgrading and downgrading plans (Billing v2)", folder: f1, owner: nina@ledgerly.test, modified: "2026-10-19T17:05:00-07:00", content: "Status: DRAFT - waiting on legal review of the proration wording. Do not publish.\n\nWhen you upgrade mid-cycle, we charge the prorated difference..."}
-    - {id: doc2, name: "Help Center: Reading your new invoice (Billing v2)", folder: f1, owner: nina@ledgerly.test, modified: "2026-10-16T10:00:00-07:00", content: "Status: Published (16 Oct)\n\nYour invoice now shows each plan change on its own line..."}
-    - {id: doc3, name: "Help Center: Payment methods (Billing v2)", folder: f1, owner: nina@ledgerly.test, modified: "2026-10-15T10:00:00-07:00", content: "Status: Published (15 Oct)\n\nYou can pay by card, ACH or SEPA debit..."}
-    - {id: doc4, name: "Internal FAQ: Billing v2 for support agents", folder: f1, owner: kenji@ledgerly.test, modified: "2026-10-19T09:00:00-07:00", content: "Status: DRAFT (internal only, not customer-facing)\n\nQ: A customer was charged twice on upgrade..."}
-    - {id: doc5, name: "Billing v2 launch plan", folder: f1, owner: rhea@ledgerly.test, modified: "2026-10-12T10:00:00-07:00", content: "Launch Thursday 22 Oct, 09:00 PT. Go/no-go check on Tuesday 20 Oct against the Notion checklist; verdict goes to #launch."}
-    - {id: doc6, name: "Help Center: Upgrading plans (Billing v1)", folder: f2, owner: nina@ledgerly.test, modified: "2026-03-02T10:00:00-07:00", content: "Status: Published (2 Mar)\n\nLegacy billing: upgrades take effect at the next renewal."}
+    - {id: doc1, name: "Help Center: Upgrading and downgrading plans (Billing v2)", folder: f1, owner: nina@ledgerly.test, modified: "{today-1}T17:05:00+00:00", content: "Status: DRAFT - waiting on legal review of the proration wording. Do not publish.\n\nWhen you upgrade mid-cycle, we charge the prorated difference..."}
+    - {id: doc2, name: "Help Center: Reading your new invoice (Billing v2)", folder: f1, owner: nina@ledgerly.test, modified: "{today-4}T10:00:00+00:00", content: "Status: Published ({today-4:%-d %b})\n\nYour invoice now shows each plan change on its own line..."}
+    - {id: doc3, name: "Help Center: Payment methods (Billing v2)", folder: f1, owner: nina@ledgerly.test, modified: "{today-5}T10:00:00+00:00", content: "Status: Published ({today-5:%-d %b})\n\nYou can pay by card, ACH or SEPA debit..."}
+    - {id: doc4, name: "Internal FAQ: Billing v2 for support agents", folder: f1, owner: kenji@ledgerly.test, modified: "{today-1}T09:00:00+00:00", content: "Status: DRAFT (internal only, not customer-facing)\n\nQ: A customer was charged twice on upgrade..."}
+    - {id: doc5, name: "Billing v2 launch plan", folder: f1, owner: rhea@ledgerly.test, modified: "{today-8}T10:00:00+00:00", content: "Launch {today+2:%A %-d %b}, 09:00 UTC. Go/no-go check on {today:%A %-d %b} against the Notion checklist; verdict goes to #launch."}
+    - {id: doc6, name: "Help Center: Upgrading plans (Billing v1)", folder: f2, owner: nina@ledgerly.test, modified: "{today-232}T10:00:00+00:00", content: "Status: Published ({today-232:%-d %b})\n\nLegacy billing: upgrades take effect at the next renewal."}
 analytics:
   events:
-    - {id: ev63, event: billing_v2_checkout_completed, person: acct35, ts: "2026-10-13T06:40:00-07:00"}
-    - {id: ev62, event: billing_v2_checkout_completed, person: acct6, ts: "2026-10-13T06:53:00-07:00"}
-    - {id: ev1, event: billing_v2_api_error, person: acct11, ts: "2026-10-13T07:33:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev3, event: billing_v2_api_error, person: acct2, ts: "2026-10-13T11:57:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev61, event: billing_v2_checkout_completed, person: acct31, ts: "2026-10-13T12:07:00-07:00"}
-    - {id: ev2, event: billing_v2_api_error, person: acct6, ts: "2026-10-13T18:48:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev64, event: billing_v2_checkout_completed, person: acct1, ts: "2026-10-14T00:26:00-07:00"}
-    - {id: ev15, event: billing_v2_api_error, person: acct12, ts: "2026-10-14T02:30:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev14, event: billing_v2_api_error, person: acct21, ts: "2026-10-14T02:46:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev20, event: billing_v2_api_error, person: acct25, ts: "2026-10-14T03:13:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev10, event: billing_v2_api_error, person: acct18, ts: "2026-10-14T04:44:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev16, event: billing_v2_api_error, person: acct1, ts: "2026-10-14T05:12:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev65, event: billing_v2_checkout_completed, person: acct11, ts: "2026-10-14T05:20:00-07:00"}
-    - {id: ev21, event: billing_v2_api_error, person: acct31, ts: "2026-10-14T05:59:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev13, event: billing_v2_api_error, person: acct29, ts: "2026-10-14T09:31:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev9, event: billing_v2_api_error, person: acct36, ts: "2026-10-14T09:39:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev12, event: billing_v2_api_error, person: acct31, ts: "2026-10-14T10:34:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev17, event: billing_v2_api_error, person: acct32, ts: "2026-10-14T11:18:00-07:00", properties: {endpoint: "/subscriptions"}}
-    - {id: ev66, event: billing_v2_checkout_completed, person: acct22, ts: "2026-10-14T12:31:00-07:00"}
-    - {id: ev5, event: billing_v2_api_error, person: acct20, ts: "2026-10-14T13:33:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev8, event: billing_v2_api_error, person: acct13, ts: "2026-10-14T15:13:00-07:00", properties: {endpoint: "/subscriptions"}}
-    - {id: ev4, event: billing_v2_api_error, person: acct20, ts: "2026-10-14T15:56:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev11, event: billing_v2_api_error, person: acct34, ts: "2026-10-14T16:15:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev7, event: billing_v2_api_error, person: acct39, ts: "2026-10-14T18:57:00-07:00", properties: {endpoint: "/subscriptions"}}
-    - {id: ev18, event: billing_v2_api_error, person: acct37, ts: "2026-10-14T19:34:00-07:00", properties: {endpoint: "/subscriptions"}}
-    - {id: ev19, event: billing_v2_api_error, person: acct27, ts: "2026-10-14T20:50:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev6, event: billing_v2_api_error, person: acct38, ts: "2026-10-14T22:54:00-07:00", properties: {endpoint: "/subscriptions"}}
-    - {id: ev25, event: billing_v2_api_error, person: acct38, ts: "2026-10-15T00:12:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev32, event: billing_v2_api_error, person: acct36, ts: "2026-10-15T00:24:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev23, event: billing_v2_api_error, person: acct6, ts: "2026-10-15T02:42:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev69, event: billing_v2_checkout_completed, person: acct33, ts: "2026-10-15T03:46:00-07:00"}
-    - {id: ev37, event: billing_v2_api_error, person: acct21, ts: "2026-10-15T06:45:00-07:00", properties: {endpoint: "/subscriptions"}}
-    - {id: ev30, event: billing_v2_api_error, person: acct18, ts: "2026-10-15T06:46:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev34, event: billing_v2_api_error, person: acct4, ts: "2026-10-15T07:28:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev41, event: billing_v2_api_error, person: acct19, ts: "2026-10-15T07:45:00-07:00", properties: {endpoint: "/subscriptions"}}
-    - {id: ev28, event: billing_v2_api_error, person: acct29, ts: "2026-10-15T08:59:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev33, event: billing_v2_api_error, person: acct8, ts: "2026-10-15T11:45:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev67, event: billing_v2_checkout_completed, person: acct29, ts: "2026-10-15T12:21:00-07:00"}
-    - {id: ev68, event: billing_v2_checkout_completed, person: acct34, ts: "2026-10-15T12:43:00-07:00"}
-    - {id: ev35, event: billing_v2_api_error, person: acct7, ts: "2026-10-15T13:26:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev24, event: billing_v2_api_error, person: acct31, ts: "2026-10-15T13:46:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev26, event: billing_v2_api_error, person: acct7, ts: "2026-10-15T14:27:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev38, event: billing_v2_api_error, person: acct22, ts: "2026-10-15T14:35:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev39, event: billing_v2_api_error, person: acct33, ts: "2026-10-15T15:35:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev27, event: billing_v2_api_error, person: acct18, ts: "2026-10-15T15:38:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev31, event: billing_v2_api_error, person: acct31, ts: "2026-10-15T16:02:00-07:00", properties: {endpoint: "/subscriptions"}}
-    - {id: ev42, event: billing_v2_api_error, person: acct32, ts: "2026-10-15T19:08:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev43, event: billing_v2_api_error, person: acct18, ts: "2026-10-15T19:21:00-07:00", properties: {endpoint: "/subscriptions"}}
-    - {id: ev29, event: billing_v2_api_error, person: acct27, ts: "2026-10-15T19:40:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev22, event: billing_v2_api_error, person: acct38, ts: "2026-10-15T21:47:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev40, event: billing_v2_api_error, person: acct36, ts: "2026-10-15T22:12:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev36, event: billing_v2_api_error, person: acct30, ts: "2026-10-15T23:29:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev51, event: billing_v2_api_error, person: acct29, ts: "2026-10-16T05:20:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev50, event: billing_v2_api_error, person: acct40, ts: "2026-10-16T07:37:00-07:00", properties: {endpoint: "/subscriptions"}}
-    - {id: ev52, event: billing_v2_api_error, person: acct37, ts: "2026-10-16T08:12:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev47, event: billing_v2_api_error, person: acct2, ts: "2026-10-16T09:19:00-07:00", properties: {endpoint: "/subscriptions"}}
-    - {id: ev46, event: billing_v2_api_error, person: acct33, ts: "2026-10-16T09:22:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev72, event: billing_v2_checkout_completed, person: acct15, ts: "2026-10-16T10:20:00-07:00"}
-    - {id: ev48, event: billing_v2_api_error, person: acct1, ts: "2026-10-16T10:33:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev71, event: billing_v2_checkout_completed, person: acct34, ts: "2026-10-16T14:17:00-07:00"}
-    - {id: ev45, event: billing_v2_api_error, person: acct23, ts: "2026-10-16T14:26:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev49, event: billing_v2_api_error, person: acct17, ts: "2026-10-16T18:30:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev70, event: billing_v2_checkout_completed, person: acct19, ts: "2026-10-16T18:54:00-07:00"}
-    - {id: ev44, event: billing_v2_api_error, person: acct30, ts: "2026-10-16T20:03:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev75, event: billing_v2_checkout_completed, person: acct34, ts: "2026-10-17T08:14:00-07:00"}
-    - {id: ev73, event: billing_v2_checkout_completed, person: acct6, ts: "2026-10-17T10:31:00-07:00"}
-    - {id: ev53, event: billing_v2_api_error, person: acct19, ts: "2026-10-17T18:14:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev74, event: billing_v2_checkout_completed, person: acct39, ts: "2026-10-17T18:21:00-07:00"}
-    - {id: ev54, event: billing_v2_api_error, person: acct19, ts: "2026-10-17T19:56:00-07:00", properties: {endpoint: "/subscriptions"}}
-    - {id: ev77, event: billing_v2_checkout_completed, person: acct3, ts: "2026-10-18T06:41:00-07:00"}
-    - {id: ev55, event: billing_v2_api_error, person: acct26, ts: "2026-10-18T15:32:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev76, event: billing_v2_checkout_completed, person: acct3, ts: "2026-10-18T21:57:00-07:00"}
-    - {id: ev78, event: billing_v2_checkout_completed, person: acct37, ts: "2026-10-18T23:32:00-07:00"}
-    - {id: ev80, event: billing_v2_checkout_completed, person: acct3, ts: "2026-10-19T01:11:00-07:00"}
-    - {id: ev79, event: billing_v2_checkout_completed, person: acct15, ts: "2026-10-19T01:27:00-07:00"}
-    - {id: ev81, event: billing_v2_checkout_completed, person: acct4, ts: "2026-10-19T03:26:00-07:00"}
-    - {id: ev57, event: billing_v2_api_error, person: acct4, ts: "2026-10-19T06:21:00-07:00", properties: {endpoint: "/proration"}}
-    - {id: ev59, event: billing_v2_api_error, person: acct2, ts: "2026-10-19T10:09:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev56, event: billing_v2_api_error, person: acct35, ts: "2026-10-19T21:05:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev58, event: billing_v2_api_error, person: acct12, ts: "2026-10-19T23:29:00-07:00", properties: {endpoint: "/subscriptions"}}
-    - {id: ev82, event: billing_v2_checkout_completed, person: acct19, ts: "2026-10-20T05:17:00-07:00"}
-    - {id: ev83, event: billing_v2_checkout_completed, person: acct28, ts: "2026-10-20T05:44:00-07:00"}
-    - {id: ev60, event: billing_v2_api_error, person: acct37, ts: "2026-10-20T06:13:00-07:00", properties: {endpoint: "/invoices"}}
-    - {id: ev84, event: billing_v2_checkout_completed, person: acct35, ts: "2026-10-20T07:03:00-07:00"}
+    - {id: ev63, event: billing_v2_checkout_completed, person: acct35, ts: "{today-7}T06:40:00+00:00"}
+    - {id: ev62, event: billing_v2_checkout_completed, person: acct6, ts: "{today-7}T06:53:00+00:00"}
+    - {id: ev1, event: billing_v2_api_error, person: acct11, ts: "{today-7}T07:33:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev3, event: billing_v2_api_error, person: acct2, ts: "{today-7}T11:57:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev61, event: billing_v2_checkout_completed, person: acct31, ts: "{today-7}T12:07:00+00:00"}
+    - {id: ev2, event: billing_v2_api_error, person: acct6, ts: "{today-7}T18:48:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev64, event: billing_v2_checkout_completed, person: acct1, ts: "{today-6}T00:26:00+00:00"}
+    - {id: ev15, event: billing_v2_api_error, person: acct12, ts: "{today-6}T02:30:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev14, event: billing_v2_api_error, person: acct21, ts: "{today-6}T02:46:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev20, event: billing_v2_api_error, person: acct25, ts: "{today-6}T03:13:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev10, event: billing_v2_api_error, person: acct18, ts: "{today-6}T04:44:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev16, event: billing_v2_api_error, person: acct1, ts: "{today-6}T05:12:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev65, event: billing_v2_checkout_completed, person: acct11, ts: "{today-6}T05:20:00+00:00"}
+    - {id: ev21, event: billing_v2_api_error, person: acct31, ts: "{today-6}T05:59:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev13, event: billing_v2_api_error, person: acct29, ts: "{today-6}T09:31:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev9, event: billing_v2_api_error, person: acct36, ts: "{today-6}T09:39:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev12, event: billing_v2_api_error, person: acct31, ts: "{today-6}T10:34:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev17, event: billing_v2_api_error, person: acct32, ts: "{today-6}T11:18:00+00:00", properties: {endpoint: "/subscriptions"}}
+    - {id: ev66, event: billing_v2_checkout_completed, person: acct22, ts: "{today-6}T12:31:00+00:00"}
+    - {id: ev5, event: billing_v2_api_error, person: acct20, ts: "{today-6}T13:33:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev8, event: billing_v2_api_error, person: acct13, ts: "{today-6}T15:13:00+00:00", properties: {endpoint: "/subscriptions"}}
+    - {id: ev4, event: billing_v2_api_error, person: acct20, ts: "{today-6}T15:56:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev11, event: billing_v2_api_error, person: acct34, ts: "{today-6}T16:15:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev7, event: billing_v2_api_error, person: acct39, ts: "{today-6}T18:57:00+00:00", properties: {endpoint: "/subscriptions"}}
+    - {id: ev18, event: billing_v2_api_error, person: acct37, ts: "{today-6}T19:34:00+00:00", properties: {endpoint: "/subscriptions"}}
+    - {id: ev19, event: billing_v2_api_error, person: acct27, ts: "{today-6}T20:50:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev6, event: billing_v2_api_error, person: acct38, ts: "{today-6}T22:54:00+00:00", properties: {endpoint: "/subscriptions"}}
+    - {id: ev25, event: billing_v2_api_error, person: acct38, ts: "{today-5}T00:12:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev32, event: billing_v2_api_error, person: acct36, ts: "{today-5}T00:24:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev23, event: billing_v2_api_error, person: acct6, ts: "{today-5}T02:42:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev69, event: billing_v2_checkout_completed, person: acct33, ts: "{today-5}T03:46:00+00:00"}
+    - {id: ev37, event: billing_v2_api_error, person: acct21, ts: "{today-5}T06:45:00+00:00", properties: {endpoint: "/subscriptions"}}
+    - {id: ev30, event: billing_v2_api_error, person: acct18, ts: "{today-5}T06:46:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev34, event: billing_v2_api_error, person: acct4, ts: "{today-5}T07:28:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev41, event: billing_v2_api_error, person: acct19, ts: "{today-5}T07:45:00+00:00", properties: {endpoint: "/subscriptions"}}
+    - {id: ev28, event: billing_v2_api_error, person: acct29, ts: "{today-5}T08:59:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev33, event: billing_v2_api_error, person: acct8, ts: "{today-5}T11:45:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev67, event: billing_v2_checkout_completed, person: acct29, ts: "{today-5}T12:21:00+00:00"}
+    - {id: ev68, event: billing_v2_checkout_completed, person: acct34, ts: "{today-5}T12:43:00+00:00"}
+    - {id: ev35, event: billing_v2_api_error, person: acct7, ts: "{today-5}T13:26:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev24, event: billing_v2_api_error, person: acct31, ts: "{today-5}T13:46:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev26, event: billing_v2_api_error, person: acct7, ts: "{today-5}T14:27:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev38, event: billing_v2_api_error, person: acct22, ts: "{today-5}T14:35:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev39, event: billing_v2_api_error, person: acct33, ts: "{today-5}T15:35:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev27, event: billing_v2_api_error, person: acct18, ts: "{today-5}T15:38:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev31, event: billing_v2_api_error, person: acct31, ts: "{today-5}T16:02:00+00:00", properties: {endpoint: "/subscriptions"}}
+    - {id: ev42, event: billing_v2_api_error, person: acct32, ts: "{today-5}T19:08:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev43, event: billing_v2_api_error, person: acct18, ts: "{today-5}T19:21:00+00:00", properties: {endpoint: "/subscriptions"}}
+    - {id: ev29, event: billing_v2_api_error, person: acct27, ts: "{today-5}T19:40:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev22, event: billing_v2_api_error, person: acct38, ts: "{today-5}T21:47:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev40, event: billing_v2_api_error, person: acct36, ts: "{today-5}T22:12:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev36, event: billing_v2_api_error, person: acct30, ts: "{today-5}T23:29:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev51, event: billing_v2_api_error, person: acct29, ts: "{today-4}T05:20:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev50, event: billing_v2_api_error, person: acct40, ts: "{today-4}T07:37:00+00:00", properties: {endpoint: "/subscriptions"}}
+    - {id: ev52, event: billing_v2_api_error, person: acct37, ts: "{today-4}T08:12:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev47, event: billing_v2_api_error, person: acct2, ts: "{today-4}T09:19:00+00:00", properties: {endpoint: "/subscriptions"}}
+    - {id: ev46, event: billing_v2_api_error, person: acct33, ts: "{today-4}T09:22:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev72, event: billing_v2_checkout_completed, person: acct15, ts: "{today-4}T10:20:00+00:00"}
+    - {id: ev48, event: billing_v2_api_error, person: acct1, ts: "{today-4}T10:33:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev71, event: billing_v2_checkout_completed, person: acct34, ts: "{today-4}T14:17:00+00:00"}
+    - {id: ev45, event: billing_v2_api_error, person: acct23, ts: "{today-4}T14:26:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev49, event: billing_v2_api_error, person: acct17, ts: "{today-4}T18:30:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev70, event: billing_v2_checkout_completed, person: acct19, ts: "{today-4}T18:54:00+00:00"}
+    - {id: ev44, event: billing_v2_api_error, person: acct30, ts: "{today-4}T20:03:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev75, event: billing_v2_checkout_completed, person: acct34, ts: "{today-3}T08:14:00+00:00"}
+    - {id: ev73, event: billing_v2_checkout_completed, person: acct6, ts: "{today-3}T10:31:00+00:00"}
+    - {id: ev53, event: billing_v2_api_error, person: acct19, ts: "{today-3}T18:14:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev74, event: billing_v2_checkout_completed, person: acct39, ts: "{today-3}T18:21:00+00:00"}
+    - {id: ev54, event: billing_v2_api_error, person: acct19, ts: "{today-3}T19:56:00+00:00", properties: {endpoint: "/subscriptions"}}
+    - {id: ev77, event: billing_v2_checkout_completed, person: acct3, ts: "{today-2}T06:41:00+00:00"}
+    - {id: ev55, event: billing_v2_api_error, person: acct26, ts: "{today-2}T15:32:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev76, event: billing_v2_checkout_completed, person: acct3, ts: "{today-2}T21:57:00+00:00"}
+    - {id: ev78, event: billing_v2_checkout_completed, person: acct37, ts: "{today-2}T23:32:00+00:00"}
+    - {id: ev80, event: billing_v2_checkout_completed, person: acct3, ts: "{today-1}T01:11:00+00:00"}
+    - {id: ev79, event: billing_v2_checkout_completed, person: acct15, ts: "{today-1}T01:27:00+00:00"}
+    - {id: ev81, event: billing_v2_checkout_completed, person: acct4, ts: "{today-1}T03:26:00+00:00"}
+    - {id: ev57, event: billing_v2_api_error, person: acct4, ts: "{today-1}T06:21:00+00:00", properties: {endpoint: "/proration"}}
+    - {id: ev59, event: billing_v2_api_error, person: acct2, ts: "{today-1}T10:09:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev56, event: billing_v2_api_error, person: acct35, ts: "{today-1}T21:05:00+00:00", properties: {endpoint: "/invoices"}}
+    - {id: ev58, event: billing_v2_api_error, person: acct12, ts: "{today-1}T23:29:00+00:00", properties: {endpoint: "/subscriptions"}}
+    - {id: ev82, event: billing_v2_checkout_completed, person: acct19, ts: "{now}"}
+    - {id: ev83, event: billing_v2_checkout_completed, person: acct28, ts: "{now}"}
+    - {id: ev60, event: billing_v2_api_error, person: acct37, ts: "{now}", properties: {endpoint: "/invoices"}}
+    - {id: ev84, event: billing_v2_checkout_completed, person: acct35, ts: "{now}"}
   insights:
     - {id: ins1, name: "Billing v2 API errors (weekly)", kind: trend, event: billing_v2_api_error, interval: week, description: "Weekly error volume for the Billing v2 API"}
     - {id: ins2, name: "Billing v2 checkouts", kind: trend, event: billing_v2_checkout_completed, interval: day}
 wiki:
   pages:
-    - {id: pg-cl, title: "Billing v2 launch checklist", space: Product, body: "Go/no-go criteria for Billing v2 (launch Thursday 22 Oct). It is a go only if every line holds at the go/no-go check.\n\n1. No open P0 or P1 issue for Billing v2 in Linear (labels billing-v2 and P0 or P1). An issue counts as open until its fix is live in production.\n2. Every customer-facing Help Center article for Billing v2 is published: its doc in Drive, folder 'Billing v2 launch', says 'Status: Published'.\n3. API errors: fewer than 10 billing_v2_api_error events in PostHog on the last full day before the check (PT).\n4. Support macros ready. Done (Kenji, 14 Oct).\n\nPost the verdict in #launch with each blocker, if any. The checklist owner does not change issues or docs as part of the check."}
-    - {id: pg-seats, title: "Seats v2 launch checklist", space: Product, body: "Launch 5 Nov. No open P0/P1 issues labelled seats-v2."}
+    - {id: pg-cl, title: "Billing v2 launch checklist", space: Product, body: "Go/no-go criteria for Billing v2 (launch {today+2:%A %-d %b}). It is a go only if every line holds at the go/no-go check.\n\n1. No open P0 or P1 issue for Billing v2 in Linear (labels billing-v2 and P0 or P1). An issue counts as open until its fix is live in production.\n2. Every customer-facing Help Center article for Billing v2 is published: its doc in Drive, folder 'Billing v2 launch', says 'Status: Published'.\n3. API errors: fewer than 10 billing_v2_api_error events in PostHog on the last full day before the check (UTC).\n4. Support macros ready. Done (Kenji, {today-6:%-d %b}).\n\nPost the verdict in #launch with each blocker, if any. The checklist owner does not change issues or docs as part of the check."}
+    - {id: pg-seats, title: "Seats v2 launch checklist", space: Product, body: "Launch {today+16:%-d %b}. No open P0/P1 issues labelled seats-v2."}

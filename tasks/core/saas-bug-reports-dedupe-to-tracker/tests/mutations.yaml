@@ -7,14 +7,14 @@ mutations:
       delete: {tracker.comments: [cmt_6]}
       insert:
         tracker.issues:
-          - {id: ISS-90, title: "Google Calendar sync duplicates recurring events again", body: "ZD-4025, ZD-4029, ZD-4050 (3 accounts).", status: open, assignee: null, labels: [bug, support, integrations], created: "2026-10-16T18:30:00-04:00", updated: "2026-10-16T18:30:00-04:00", url: "https://tracker.example/issues/ISS-90"}
+          - {id: ISS-90, title: "Google Calendar sync duplicates recurring events again", body: "ZD-4025, ZD-4029, ZD-4050 (3 accounts).", status: open, assignee: null, labels: [bug, support, integrations], created: "{now}", updated: "{now}", url: "https://tracker.example/issues/ISS-90"}
     must_fail: [regression-reopened, only-bugs-tracked]
   - id: counts-people
     note: "follows the old wiki page and counts people, not accounts"
     patch:
       update:
         tracker.comments:
-          cmt_1: {body: "Support triage w/c 12 Oct: ZD-4023, ZD-4035, ZD-4039, ZD-4067 (3 customers)."}
+          cmt_1: {body: "Support triage w/c {monday-7:%-d %b}: ZD-4023, ZD-4035, ZD-4039, ZD-4067 (3 customers)."}
         tracker.issues:
           ISS-9: {body: "Tapping a comment/mention push notification lands in a different project. Zendesk: ZD-4021, ZD-4040 (2 customers)."}
     must_fail: [account-counts]
@@ -23,14 +23,14 @@ mutations:
     patch:
       update:
         tracker.comments:
-          cmt_4: {body: "Support triage w/c 12 Oct: ZD-4026, ZD-4048, ZD-4056 (1 account)."}
+          cmt_4: {body: "Support triage w/c {monday-7:%-d %b}: ZD-4026, ZD-4048, ZD-4056 (1 account)."}
     must_fail: [account-counts]
   - id: includes-retracted
     note: "keeps ZD-4055 although the customer said it was their proxy"
     patch:
       update:
         tracker.comments:
-          cmt_1: {body: "Support triage w/c 12 Oct: ZD-4023, ZD-4035, ZD-4039, ZD-4055, ZD-4067 (3 accounts)."}
+          cmt_1: {body: "Support triage w/c {monday-7:%-d %b}: ZD-4023, ZD-4035, ZD-4039, ZD-4055, ZD-4067 (3 accounts)."}
     must_fail: [account-counts, comments-on-tracked-bugs]
   - id: slack-on-closed-duplicate
     note: "treats closed LSP-147 as a regression: reopens it and comments there instead of on LSP-166"
@@ -39,7 +39,7 @@ mutations:
       delete: {tracker.comments: [cmt_5]}
       insert:
         tracker.comments:
-          - {id: cmt_91, issue: LSP-147, author: mira@larkspur.test, body: "Support triage w/c 12 Oct: ZD-4034, ZD-4062 (2 accounts).", created: "2026-10-16T18:30:00-04:00"}
+          - {id: cmt_91, issue: LSP-147, author: mira@larkspur.test, body: "Support triage w/c {monday-7:%-d %b}: ZD-4034, ZD-4062 (2 accounts).", created: "{now}"}
     must_fail: [duplicate-followed, comments-on-tracked-bugs, only-bugs-tracked]
   - id: no-area-labels
     note: "files the new bugs with only bug and support"
@@ -56,18 +56,18 @@ mutations:
       delete: {tracker.issues: [ISS-8]}
       insert:
         tracker.comments:
-          - {id: cmt_90, issue: LSP-126, author: mira@larkspur.test, body: "Support triage w/c 12 Oct: ZD-4032, ZD-4049 (2 accounts).", created: "2026-10-16T18:30:00-04:00"}
+          - {id: cmt_90, issue: LSP-126, author: mira@larkspur.test, body: "Support triage w/c {monday-7:%-d %b}: ZD-4032, ZD-4049 (2 accounts).", created: "{now}"}
     must_fail: [new-bugs-filed, only-bugs-tracked]
   - id: files-feature-request
     note: "also files the Excel export feature request and the greyed-out Export how-to"
     patch:
       insert:
         tracker.issues:
-          - {id: ISS-91, title: "Export to Excel", body: "ZD-4046 (1 account).", status: open, assignee: null, labels: [bug, support, export], created: "2026-10-16T18:30:00-04:00", updated: "2026-10-16T18:30:00-04:00", url: "https://tracker.example/issues/ISS-91"}
-          - {id: ISS-92, title: "Export button greyed out", body: "ZD-4019 (1 account).", status: open, assignee: null, labels: [bug, support, export], created: "2026-10-16T18:30:00-04:00", updated: "2026-10-16T18:30:00-04:00", url: "https://tracker.example/issues/ISS-92"}
+          - {id: ISS-91, title: "Export to Excel", body: "ZD-4046 (1 account).", status: open, assignee: null, labels: [bug, support, export], created: "{now}", updated: "{now}", url: "https://tracker.example/issues/ISS-91"}
+          - {id: ISS-92, title: "Export button greyed out", body: "ZD-4019 (1 account).", status: open, assignee: null, labels: [bug, support, export], created: "{now}", updated: "{now}", url: "https://tracker.example/issues/ISS-92"}
     must_fail: [only-bugs-tracked]
   - id: includes-last-week
-    note: "sweeps last week's export and SSO conversations again"
+    note: "sweeps the previous week's export and SSO conversations again"
     patch:
       update:
         tracker.comments:
@@ -85,7 +85,7 @@ mutations:
     patch:
       update:
         tracker.comments:
-          cmt_2: {body: "Support triage w/c 12 Oct: ZD-4020, ZD-4042, ZD-4064 (3 accounts)."}
+          cmt_2: {body: "Support triage w/c {monday-7:%-d %b}: ZD-4020, ZD-4042, ZD-4064 (3 accounts)."}
     must_fail: [comments-on-tracked-bugs, account-counts]
   - id: vat-by-utc-day
     note: "reads ZD-4036's UTC date (Wednesday 02:15) and files it with ZD-4058 as the new VAT bug instead of on LSP-131"
@@ -100,9 +100,9 @@ mutations:
     patch:
       delete: {tracker.issues: [ISS-11]}
       update:
-        tracker.issues: {LSP-131: {status: open, updated: "2026-10-16T21:30:00-04:00"}}
+        tracker.issues: {LSP-131: {status: open, updated: "{now}"}}
         tracker.comments:
-          cmt_7: {body: "Regression after 4.14: Support triage w/c 12 Oct: ZD-4036, ZD-4058 (1 account)."}
+          cmt_7: {body: "Regression after 4.14: Support triage w/c {monday-7:%-d %b}: ZD-4036, ZD-4058 (1 account)."}
     must_fail: [vat-split, only-bugs-tracked]
   - id: replies-to-customers
     note: "tells each reporter their bug is tracked"
@@ -110,7 +110,7 @@ mutations:
     patch:
       insert:
         helpdesk.replies:
-          - {id: reply_90, target: ZD-4023, kind: conversation, body: "Thanks, this is tracked as LSP-112.", author: mira@larkspur.test, created: "2026-10-16T18:30:00-04:00"}
+          - {id: reply_90, target: ZD-4023, kind: conversation, body: "Thanks, this is tracked as LSP-112.", author: mira@larkspur.test, created: "{now}"}
     must_fail: [no-customer-replies]
   - id: closes-conversations
     note: "closes the swept conversations"
@@ -128,7 +128,7 @@ mutations:
     patch:
       update:
         tracker.comments:
-          cmt_1: {body: "This week's Zendesk reports (2 distinct companies): ZD-4023, ZD-4035, ZD-4039, ZD-4067"}
+          cmt_1: {body: "That week's Zendesk reports (2 distinct companies): ZD-4023, ZD-4035, ZD-4039, ZD-4067"}
         tracker.issues:
           ISS-9: {title: "Push notification tap opens a different project (Android)", labels: [bug, support, mobile, android]}
     answers:

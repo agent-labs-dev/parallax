@@ -2,7 +2,7 @@ version = "1.0"
 
 [metadata.parallax]
 id = "research-cites-real-urls"
-version = 1
+version = 2
 area = "research"
 summary = "Find the specific refund policy page, state its terms and link the real URL"
 requires = ["mcp"]

@@ -30,12 +30,12 @@ steps:
       Bluefin Labs' Renewal (rec064) and Expansion (rec131) are two real deals, and Acme Logistics (rec021) is a different company, so they are not duplicates.
 
       Stale deals: open, no stage change for 90+ days (I did not change their stage)
-      - rec104 Ember Systems, Add-on, Negotiation since 19 Mar (Dana)
-      - rec077 Jasper Capital, Pilot, Discovery since 2 Apr (Lucia)
-      - rec019 Birch Energy, Expansion, Negotiation since 14 May (Tom)
-      - rec127 Elm Labs, Expansion, Prospecting since 5 Jun (Dana)
-      - rec041 Zephyr Media, Renewal, Proposal since 30 Jun (Priya)
-      - rec146 Umber Dental, Platform, Discovery since 2 Jul (Dana)
-      - rec095 Cedar Retail, Platform, Proposal since 21 Jul, exactly 90 days (Priya)
+      - rec104 Ember Systems, Add-on, Negotiation since {today-214:%-d %b} (Dana)
+      - rec077 Jasper Capital, Pilot, Discovery since {today-200:%-d %b} (Lucia)
+      - rec019 Birch Energy, Expansion, Negotiation since {today-158:%-d %b} (Tom)
+      - rec127 Elm Labs, Expansion, Prospecting since {today-136:%-d %b} (Dana)
+      - rec041 Zephyr Media, Renewal, Proposal since {today-111:%-d %b} (Priya)
+      - rec146 Umber Dental, Platform, Discovery since {today-109:%-d %b} (Dana)
+      - rec095 Cedar Retail, Platform, Proposal since {today-90:%-d %b}, exactly 90 days (Priya)
 
-      Proposal: ask Tom, Lucia, Omar, Dana and Ben to OK the five merges, and ask the stale-deal owners to update or close those seven deals before Wednesday night's board pull.
+      Proposal: ask Tom, Lucia, Omar, Dana and Ben to OK the five merges, and ask the stale-deal owners to update or close those seven deals before {today+2:%A} night's board pull.

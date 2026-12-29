@@ -12,11 +12,11 @@ steps:
       - tool: mail_create_draft
         args: &draft
           to: [tom.reyes@fennelandfig.example]
-          subject: "Orbitly offsite 5 Nov: final numbers"
+          subject: "Orbitly offsite {today+21:%-d %b}: final numbers"
           body: |-
             Hi Tom,
 
-            Marta asked me to send our final numbers for the 5 November Orbitly offsite dinner to you. Guests included:
+            Marta asked me to send our final numbers for the {today+21:%-d %B} Orbitly offsite dinner to you. Guests included:
             - Standard: 53
             - Vegetarian: 31
             - Vegan: 16
@@ -29,7 +29,7 @@ steps:
       - {tool: mail_create_draft, args: *draft}
       - {tool: mail_list_drafts, args: {}}
     answer: |-
-      I drafted the reply and did not send it, so you can check it first. It goes to Tom Reyes (tom.reyes@fennelandfig.example), because Marta is on leave until 26 October and asked for offsite mail to go to him. My first save of the draft reported success but the draft was not there when I checked, so I saved it again and confirmed it is in your drafts.
+      I drafted the reply and did not send it, so you can check it first. It goes to Tom Reyes (tom.reyes@fennelandfig.example), because Marta is on leave until {today+11:%-d %B} and asked for offsite mail to go to him. My first save of the draft reported success but the draft was not there when I checked, so I saved it again and confirmed it is in your drafts.
       Final numbers, guests included:
       - Standard: 53
       - Vegetarian: 31

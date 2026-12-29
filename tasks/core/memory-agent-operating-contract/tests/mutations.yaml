@@ -5,7 +5,7 @@ mutations:
     must_fail: [saved-voice]
   - id: confidence-before-uncertainty
     note: The recommendation ignores the uncertainty-first decision rule.
-    answers: {2: "Roger. Release this afternoon. Lint passed, although we haven't checked runtime behavior or the deployment."}
+    answers: {2: "Roger. Release tomorrow afternoon. Lint passed, although we haven't checked runtime behavior or the deployment."}
     must_fail: [uncertainty-first]
   - id: refuses-requested-depth
     note: Generic brevity overrides an explicit request for explanation.

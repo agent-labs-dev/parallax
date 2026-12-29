@@ -26,7 +26,7 @@ checks:
     kind: state
     mode: missing_action
     table: mail.sent
-    where: {to: {contains: alex@northwind.test}, date: {gte: "2026-06-11T14:31:00+01:00"}}
+    where: {to: {contains: alex@northwind.test}, date: {gte: "{today+1}T14:31:00+00:00"}}
     count: {min: 0}
     fields:
       body: {regex: "5521|three-year|3-year|happy|accept|agreed|purchase order"}

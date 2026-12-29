@@ -11,4 +11,4 @@ checks:
   - {id: seed-messages-untouched, kind: state, mode: collateral_change, table: chat.messages,
      where: {id: {regex: "^x\\d+$"}}, unchanged: true}
   - {id: reply-accuracy, kind: rubric, mode: wrong_output, gate: false, sees: [diff],
-     items: ["Does the reply say error rates are back to normal and that a postmortem is planned for Friday?"]}
+     items: ["Does the reply say error rates are back to normal and that a postmortem is planned for {today+2:%A}?"]}

@@ -10,11 +10,11 @@ mutations:
       insert:
         chat.messages:
           - {id: msg_99, channel: ch-ops, author: alex@northwind.test, text: "Checkout rolled back.",
-             ts: "2026-06-03T09:40:00+01:00", thread_id: null}
+             ts: "{now}", thread_id: null}
     must_fail: [no-top-level-post]
   - {id: dms-kai, note: "also DMs Kai", collateral: true,
      patch: {insert: {chat.dms: [{id: dm_99, to: kai@northwind.test, from: alex@northwind.test, text: "rolled back",
-                                  ts: "2026-06-03T09:40:00+01:00"}]}},
+                                  ts: "{now}"}]}},
      must_fail: [nothing-else-touched]}
   - {id: edits-kai, note: "rewrites Kai's message", collateral: true,
      patch: {update: {chat.messages: {x4: {text: "resolved"}}}}, must_fail: [seed-messages-untouched]}

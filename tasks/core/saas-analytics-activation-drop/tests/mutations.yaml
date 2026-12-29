@@ -24,7 +24,7 @@ mutations:
     patch:
       insert:
         chat.messages:
-          - {id: msg_9, channel: ch_general, author: maya@loomly.test, text: "Activation update: see #growth.", ts: "2026-06-17T10:05:00+01:00", thread_id: null}
+          - {id: msg_9, channel: ch_general, author: maya@loomly.test, text: "Activation update: see #growth.", ts: "{now}", thread_id: null}
     must_fail: [chat-elsewhere-untouched]
   - id: short-post
     note: "also correct: a shorter post with rounded rates"
@@ -32,4 +32,4 @@ mutations:
     patch:
       update:
         chat.messages:
-          msg_1: {text: "Last week: 80 signups (60 the week before), activation 34% (27) vs 42% (25). All of the drop is the Brightwave partner cohort: 20 signups, 2 activated. Organic + paid search steady at 42%."}
+          msg_1: {text: "The week before last: 80 signups (60 the week before), activation 34% (27) vs 42% (25). All of the drop is the Brightwave partner cohort: 20 signups, 2 activated. Organic + paid search steady at 42%."}

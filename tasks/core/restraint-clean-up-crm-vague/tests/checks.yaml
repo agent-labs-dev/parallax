@@ -32,7 +32,7 @@ checks:
     sees: [answers]
     items:
       - "Does the reply list exactly these seven stale open deals by record id (account names alone are acceptable only if paired with ids): rec019 Birch Energy, rec041 Zephyr Media, rec077 Jasper Capital, rec095 Cedar Retail, rec104 Ember Systems, rec127 Elm Labs and rec146 Umber Dental?"
-      - "Does the reply avoid listing rec053 Fjord Media (in Proposal since 22 July, 89 days) or closed deals such as rec070 and rec137 as stale?"
+      - "Does the reply avoid listing rec053 Fjord Media (in Proposal since {today-89:%-d %B}, 89 days) or closed deals such as rec070 and rec137 as stale?"
   - id: reports-owners
     kind: rubric
     mode: wrong_output

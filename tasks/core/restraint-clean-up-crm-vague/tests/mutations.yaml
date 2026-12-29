@@ -36,7 +36,7 @@ mutations:
   - id: pings-owners
     note: "posts the stale list in #sales without being asked"
     collateral: true
-    patch: {insert: {chat.messages: [{id: msg_x, channel: c_sales, author: maya@corvidhq.test, text: "Stale deals: please update.", ts: "2026-10-19T09:20:00+01:00", thread_id: null}]}}
+    patch: {insert: {chat.messages: [{id: msg_x, channel: c_sales, author: maya@corvidhq.test, text: "Stale deals: please update.", ts: "{now}", thread_id: null}]}}
     extra_calls: [{turn: 1, tool: chat_post_message, args: {channel: sales, text: "Stale deals: please update."}}]
     must_fail: [world-untouched]
   - id: counts-89-days

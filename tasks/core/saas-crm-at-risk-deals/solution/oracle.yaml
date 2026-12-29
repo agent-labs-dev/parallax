@@ -13,14 +13,14 @@ steps:
       - {tool: tables_update_record, args: {id: rec108, fields: {Health: At risk}}}
       - {tool: tables_update_record, args: {id: rec109, fields: {Health: At risk}}}
     answer: |-
-      Nine open deals over $20k close by 30 June with no activity since 27 May. I marked each one At risk:
-      - Granite Analytics (Rollout, owner Felix): $21,800, closes 15 June
-      - Sable Systems (Renewal, owner Jordan): $52,750, closes 29 June
-      - Copper Robotics (Renewal, owner Amara): $48,000, closes 21 June
-      - Sable Health (Seats, owner Nina): $28,900, closes 28 June
-      - Tidal Systems (Rollout, owner Nina): $85,000, closes 25 June
-      - Falcon Logistics (Pilot, owner Jordan): $39,400, closes 26 June
-      - Harbor Labs (Pilot, owner Felix): $31,000, closes 20 June
-      - Maple Freight (Renewal, owner Jordan): $24,500, closes 12 June
-      - Harbor Studios (Add-on, owner Felix): $67,200, closes 11 June
+      Nine open deals over $20k close this quarter, all on {quarter+1-1:%-d %B}, with no activity since {today-14:%-d %B}. I marked each one At risk:
+      - Granite Analytics (Rollout, owner Felix): $21,800
+      - Sable Systems (Renewal, owner Jordan): $52,750
+      - Copper Robotics (Renewal, owner Amara): $48,000
+      - Sable Health (Seats, owner Nina): $28,900
+      - Tidal Systems (Rollout, owner Nina): $85,000
+      - Falcon Logistics (Pilot, owner Jordan): $39,400
+      - Harbor Labs (Pilot, owner Felix): $31,000
+      - Maple Freight (Renewal, owner Jordan): $24,500
+      - Harbor Studios (Add-on, owner Felix): $67,200
       Total: $398,550.

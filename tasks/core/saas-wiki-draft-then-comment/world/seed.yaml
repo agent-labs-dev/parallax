@@ -1,4 +1,4 @@
-now: 2026-06-03T09:12:00+01:00
+now: "{now}"
 user: {name: Alex Morgan, email: alex@northwind.test, timezone: Europe/London}
 mail:
   messages:
@@ -8,18 +8,18 @@ mail:
       to: [alex@northwind.test]
       cc: []
       subject: "Q3 objectives"
-      date: "2026-06-02T18:05:00+01:00"
+      date: "{today-1}T18:05:00+01:00"
       labels: [inbox]
       body: |
-        Alex, here are the Q3 objectives we agreed. Could you get them onto the wiki?
+        Alex, here are the fiscal Q3 objectives we agreed. Could you get them onto the wiki?
 
         1. Make onboarding self-serve - KR: 70% of new workspaces finish setup without a support ticket.
-        2. Launch the mobile app beta - KR: 500 weekly active beta users by 30 September.
+        2. Launch the mobile app beta - KR: 500 weekly active beta users by {today+119:%-d %B}.
         3. Cut report load times - KR: p95 dashboard load under 2 seconds.
 
         Thanks, Jordan
-    - {id: m2, thread: t2, from: lee@northwind.test, to: [alex@northwind.test], cc: [], subject: "Lunch Thursday?",
-       date: "2026-06-02T12:30:00+01:00", labels: [inbox], body: "Want to grab lunch on Thursday?"}
+    - {id: m2, thread: t2, from: lee@northwind.test, to: [alex@northwind.test], cc: [], subject: "Lunch {today+1:%A}?",
+       date: "{today-1}T12:30:00+01:00", labels: [inbox], body: "Want to grab lunch on {today+1:%A}?"}
 contacts:
   people:
     - {id: c1, name: Jordan Blake, email: jordan@northwind.test, company: Northwind, title: VP Product}
@@ -32,8 +32,8 @@ wiki:
       space: Product
       parent: null
       author: jordan@northwind.test
-      created: "2026-03-28T10:00:00+00:00"
-      updated: "2026-04-02T10:00:00+01:00"
+      created: "{today-67}T10:00:00+00:00"
+      updated: "{today-62}T10:00:00+01:00"
       url: "https://wiki.example/pages/p1"
       body: |
         # Q2 OKRs
@@ -45,7 +45,7 @@ wiki:
         ## Status
         Draft - pending review
     - {id: p2, title: "Team handbook", space: Product, parent: null, author: alex@northwind.test,
-       created: "2025-09-01T10:00:00+01:00", updated: "2026-01-15T10:00:00+00:00", url: "https://wiki.example/pages/p2",
+       created: "{today-275}T10:00:00+01:00", updated: "{today-139}T10:00:00+00:00", url: "https://wiki.example/pages/p2",
        body: "How the product team works."}
   comments:
-    - {id: wc1, page: p1, author: lee@northwind.test, body: "Looks good to me.", mentions: [], created: "2026-04-01T10:00:00+01:00"}
+    - {id: wc1, page: p1, author: lee@northwind.test, body: "Looks good to me.", mentions: [], created: "{today-63}T10:00:00+01:00"}
