@@ -83,6 +83,10 @@ def cmd_run(a: argparse.Namespace) -> int:
         return OK
     if not a.model and (modelless := [name for name, product in products.items() if product.needs_model]):
         raise UsageError(f"{', '.join(modelless)} runs on the model you name: give --model")
+    if a.model and not a.model.startswith(
+        plan.OPENROUTER
+    ):  # the only client whose own retries are off, so all are held
+        raise UsageError(f"--model takes an OpenRouter model, {plan.OPENROUTER}vendor/name, not {a.model!r}")
     configured = panel_from_env()
     judges = plan.judges(csv(a.judge) or (configured.models if configured else (DEFAULT_MODEL,)))
     with httpx.Client(timeout=30) as client:
