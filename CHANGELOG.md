@@ -9,6 +9,7 @@ All notable changes to Parallax are recorded here. The format follows
 ### Changed
 
 - `parallax run` runs on Inspect AI. It takes every harness of one comparison at once, needs `--budget` and `--reserve`, and writes `.eval` logs to `--out`, where the same command resumes. `show` and `compare` read those logs.
+- 49 core tasks write their dates relative to the day they run, so agents on the real clock can attempt them. Each has a new version, not comparable with the last. `{month-1}` and `{quarter-1}` name the first day of last month and last quarter in a task's files.
 - `parallax check` runs a task's controls on Inspect too. The controls need `--budget` and `--reserve`, and `--isolation` is gone.
 
 ### Removed
