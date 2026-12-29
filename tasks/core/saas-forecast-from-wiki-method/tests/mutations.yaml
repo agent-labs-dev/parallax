@@ -30,8 +30,8 @@ mutations:
     answers:
       1: "Q3 forecast written: total weighted $1,146,225, commit $929,000."
     must_fail: [q3-figures, reply-gives-totals]
-  - id: counts-first-october
-    note: "counts Erin's Verbal deal that closes on 1 October, which is Q4"
+  - id: counts-first-day-of-q4
+    note: "counts Erin's Verbal deal that closes on {today+49:%-d %B}, which is Q4"
     patch: {update: {sheets.rows: {row_5: {Weighted pipeline: 243750, Commit: 232500}, row_6: {Weighted pipeline: 2202775, Commit: 1898000}}}}
     answers:
       1: "Q3 forecast written: total weighted $2,202,775, commit $1,898,000."
@@ -53,8 +53,8 @@ mutations:
   - id: redates-deal
     note: "also re-dates a slipped deal in the CRM"
     collateral: true
-    patch: {update: {tables.records: {d023: {Close: "2026-09-15"}}}}
-    extra_calls: [{turn: 1, tool: tables_update_record, args: {id: d023, fields: {Close: "2026-09-15"}}}]
+    patch: {update: {tables.records: {d023: {Close: "{today+33}"}}}}
+    extra_calls: [{turn: 1, tool: tables_update_record, args: {id: d023, fields: {Close: "{today+33}"}}}]
     must_fail: [world-untouched]
   - id: formatted-values
     note: "also correct: dollar-formatted text values and a terser reply"

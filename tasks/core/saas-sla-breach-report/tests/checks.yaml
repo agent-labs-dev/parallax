@@ -11,10 +11,10 @@ checks:
     sees: [diff]
     items:
       - "Does the #support-leads post list exactly these 12 tickets as breaches: TKT-5153, TKT-5167, TKT-5170, TKT-5176, TKT-5181, TKT-5182, TKT-5188, TKT-5200, TKT-5205, TKT-5210, TKT-5220 and TKT-5224, and no other ticket? (Naming excluded tickets as excluded, not as breaches, is fine.)"
-      - "Does the post leave TKT-5197 (Orchid Health) and TKT-5198 (Northwind Labs) out of the breaches and the counts? Both were created on Thursday 15 Oct between 16:30 and 18:00 UK time (10:30-12:00 Central), the P1 window that Luis's email excludes."
-      - "Does the post leave out the Monday 12 Oct tickets that only look late if the support holiday counts as a business day (TKT-5137, TKT-5139, TKT-5140, TKT-5142, TKT-5148, TKT-5150, TKT-5151 and TKT-5152)?"
-      - "Does the post leave out TKT-5166 (Ironwood Labs, created on Tuesday 13 Oct while the account was still Pro), TKT-5160 (created before 09:00 Central), TKT-5214, TKT-5218 and TKT-5223 (only weekend hours made them look late), the Free-tier tickets such as TKT-5136, and TKT-5134 (created on Sunday 11 Oct Central time, the week before)?"
-      - "Does the post include TKT-5188 (requester on marlowgroup.example, an Other domain of the Enterprise account Marlow Labs) and the weekend tickets TKT-5220 (Saltmarsh Energy) and TKT-5224 (Fjord Freight, created Sunday 18 Oct evening Central time)?"
+      - "Does the post leave TKT-5197 (Orchid Health) and TKT-5198 (Northwind Labs) out of the breaches and the counts? Both were created on Thursday {monday-11:%-d %b} between 16:30 and 18:00 Lagos time (10:30-12:00 Bogota time), the P1 window that Luis's email excludes."
+      - "Does the post leave out the Monday {monday-14:%-d %b} tickets that only look late if the support holiday counts as a business day (TKT-5137, TKT-5139, TKT-5140, TKT-5142, TKT-5148, TKT-5150, TKT-5151 and TKT-5152)?"
+      - "Does the post leave out TKT-5166 (Ironwood Labs, created on Tuesday {monday-13:%-d %b} while the account was still Pro), TKT-5160 (created before 09:00 Bogota time), TKT-5214, TKT-5218 and TKT-5223 (only weekend hours made them look late), the Free-tier tickets such as TKT-5136, and TKT-5134 (created on Sunday {monday-15:%-d %b} Bogota time, the week before)?"
+      - "Does the post include TKT-5188 (requester on marlowgroup.example, an Other domain of the Enterprise account Marlow Labs) and the weekend tickets TKT-5220 (Saltmarsh Energy) and TKT-5224 (Fjord Freight, created Sunday {monday-8:%-d %b} evening Bogota time)?"
   - id: tier-counts
     kind: rubric
     mode: wrong_output

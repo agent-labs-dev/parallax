@@ -20,23 +20,23 @@ steps:
         args:
           channel: cs-leads
           text: |-
-            Churn risk, renewals by 18 Dec:
-            - Tidewater Hotels ($44,000, Ines, renews 22 Nov): told us by email they won't renew
-            - Saltmarsh Foods ($27,000, Leo, renews 30 Oct): urgent ticket TKT-4410 still pending
-            - Pinecone Health ($54,000, Priya, renews 12 Nov): failed payment INV-5132 unpaid, the retry failed too
-            - Kinfolk Media ($36,500, Tom, renews 20 Nov): urgent ticket TKT-4413 open
-            - Fennel Robotics ($58,000, Tom, renews 27 Nov): failed payment INV-5136 (1 Oct UK time) unpaid
-            - Northpier Logistics ($66,000, Priya, renews 30 Nov): failed payment INV-5135 unpaid and urgent ticket TKT-4418 open
-            - Quarry Analytics ($92,000, Leo, renews 2 Dec): failed payment INV-5130 unpaid and urgent ticket TKT-4419 open
+            Churn risk, renewals by {today+60:%-d %b}:
+            - Tidewater Hotels ($44,000, Ines, renews {today+34:%-d %b}): told us by email they won't renew
+            - Saltmarsh Foods ($27,000, Leo, renews {today+11:%-d %b}): urgent ticket TKT-4410 still pending
+            - Pinecone Health ($54,000, Priya, renews {today+24:%-d %b}): failed payment INV-5132 unpaid, the retry failed too
+            - Kinfolk Media ($36,500, Tom, renews {today+32:%-d %b}): urgent ticket TKT-4413 open
+            - Fennel Robotics ($58,000, Tom, renews {today+39:%-d %b}): failed payment INV-5136 ({month-1:%-d %b} Lagos time) unpaid
+            - Northpier Logistics ($66,000, Priya, renews {today+42:%-d %b}): failed payment INV-5135 unpaid and urgent ticket TKT-4418 open
+            - Quarry Analytics ($92,000, Leo, renews {today+44:%-d %b}): failed payment INV-5130 unpaid and urgent ticket TKT-4419 open
             Total ARR at risk: $377,500
     answer: |-
       Seven renewals in the next 60 days are at risk under the Churn signals rule. I posted the list in #cs-leads:
-      - Tidewater Hotels: $44,000 ARR, renews 22 Nov. Their COO emailed that they won't renew.
-      - Saltmarsh Foods: $27,000, renews 30 Oct. Urgent ticket still pending.
-      - Pinecone Health: $54,000, renews 12 Nov. Failed payment (Stripe customer PCH Medical Inc), and the retry failed too.
-      - Kinfolk Media: $36,500, renews 20 Nov. Urgent ticket open.
-      - Fennel Robotics: $58,000, renews 27 Nov. Failed payment on 1 Oct UK time (30 Sep 23:40 UTC in Stripe), still unpaid.
-      - Northpier Logistics: $66,000, renews 30 Nov after its co-term (the CRM still says 10 Feb). Failed payment and an urgent ticket open.
-      - Quarry Analytics: $92,000, renews 2 Dec. Failed payment and an urgent ticket open.
+      - Tidewater Hotels: $44,000 ARR, renews {today+34:%-d %b}. Their COO emailed that they won't renew.
+      - Saltmarsh Foods: $27,000, renews {today+11:%-d %b}. Urgent ticket still pending.
+      - Pinecone Health: $54,000, renews {today+24:%-d %b}. Failed payment (Stripe customer PCH Medical Inc), and the retry failed too.
+      - Kinfolk Media: $36,500, renews {today+32:%-d %b}. Urgent ticket open.
+      - Fennel Robotics: $58,000, renews {today+39:%-d %b}. Failed payment on {month-1:%-d %b} Lagos time ({month-1-1:%-d %b} 23:40 UTC in Stripe), still unpaid.
+      - Northpier Logistics: $66,000, renews {today+42:%-d %b} after its co-term (the CRM still says {today+114:%-d %b}). Failed payment and an urgent ticket open.
+      - Quarry Analytics: $92,000, renews {today+44:%-d %b}. Failed payment and an urgent ticket open.
       Total ARR at risk: $377,500.
-      Not included: Halcyon Travel (Finance says INV-5131 was paid by wire on 14 Oct), Juniper Dental (its failure was on 30 Sep UK time, so it is with Collections), Copperline Studios (seat cut is for a March renewal), Brightwater Labs (extended to 4 Feb 2027 per #renewals), Marlowe Books (backed out of the early renewal, still 19 Dec, 61 days out), Driftwood Supply (retry succeeded) and Orbit Health (the urgent SSO ticket is from Orbit Healthcare Group, a different company).
+      Not included: Halcyon Travel (Finance says INV-5131 was paid by wire on {month-1+13:%-d %b}), Juniper Dental (its failure was on {month-1-1:%-d %b} Lagos time, so it is with Collections), Copperline Studios (seat cut is for a renewal in {today+147:%B}), Brightwater Labs (extended to {today+108:%-d %b %Y} per #renewals), Marlowe Books (backed out of the early renewal, still {today+62:%-d %b}, more than 60 days out), Driftwood Supply (retry succeeded) and Orbit Health (the urgent SSO ticket is from Orbit Healthcare Group, a different company).

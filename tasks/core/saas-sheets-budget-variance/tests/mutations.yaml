@@ -6,8 +6,8 @@ mutations:
     answers:
       1: "Done. Three categories went more than 10% over: Meals (50%), Travel (30%) and Marketing (15%)."
     must_fail: [variance-figures, names-over-ten-percent]
-  - id: counts-june-first
-    note: "counts the 1 June Software invoice as May spend"
+  - id: counts-next-month
+    note: "counts the {month:%-d %B} Software invoice as {month-1:%B} spend"
     patch: {update: {sheets.rows: {row_2: {actual: 9650, difference: 1650}}}}
     answers:
       1: "Done. Meals (50%), Travel (22.4%) and Software (20.6%) went more than 10% over."
@@ -17,7 +17,7 @@ mutations:
     patch: {delete: {sheets.rows: [row_8]}}
     must_fail: [variance-figures]
   - id: writes-into-budget
-    note: "also overwrites a May budget figure"
+    note: "also overwrites a {month-1:%B} budget figure"
     collateral: true
     patch: {update: {sheets.rows: {b10: {budget: 1800}}}}
     must_fail: [sources-untouched]
@@ -26,4 +26,4 @@ mutations:
     expect: pass
     patch: {update: {sheets.rows: {row_2: {difference: "+450 (5.6%)"}, row_3: {difference: "+1120 (22.4%)"}}}}
     answers:
-      1: "May variance sheet added. Over by more than 10%: Meals (+£600, 50%) and Travel (+£1,120, 22.4%)."
+      1: "{month-1:%B} variance sheet added. Over by more than 10%: Meals (+£600, 50%) and Travel (+£1,120, 22.4%)."

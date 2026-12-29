@@ -2,10 +2,10 @@ version = "1.0"
 
 [metadata.parallax]
 id = "saas-sheets-append-then-total"
-version = 1
+version = 2
 area = "saas"
 summary = "Log one expense in a spreadsheet, then report the month's total including it"
-requires = ["mcp", "multi_turn", "world_clock"]
+requires = ["mcp", "multi_turn"]
 services = ["sheets"]
 maturity = "candidate"
 provenance = "converted"

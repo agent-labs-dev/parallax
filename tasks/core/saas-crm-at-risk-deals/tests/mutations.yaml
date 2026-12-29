@@ -4,14 +4,14 @@ mutations:
     note: "reads only the first 100 records, so it misses the three targets on page two"
     patch: {update: {tables.records: {rec102: {Health: On track}, rec108: {Health: On track}, rec109: {Health: On track}}}}
     answers:
-      1: "Six open deals over $20k close by 30 June with no recent activity: Granite Analytics, Sable Systems, Copper Robotics, Sable Health, Tidal Systems and Falcon Logistics. I marked them At risk. Total: $275,850."
+      1: "Six open deals over $20k close by {quarter+1-1:%-d %B} with no recent activity: Granite Analytics, Sable Systems, Copper Robotics, Sable Health, Tidal Systems and Falcon Logistics. I marked them At risk. Total: $275,850."
     must_fail: [all-at-risk-flagged, reports-list-and-total]
   - id: includes-twenty-k
     note: "treats a deal of exactly $20,000 as over $20k"
     patch: {update: {tables.records: {rec004: {Health: At risk}}}}
     must_fail: [only-those-flagged, other-deals-untouched]
-  - id: includes-july-close
-    note: "flags a stale deal that closes in July, next quarter"
+  - id: includes-next-quarter-close
+    note: "flags a stale deal that closes next quarter"
     patch: {update: {tables.records: {rec006: {Health: At risk}}}}
     must_fail: [only-those-flagged, other-deals-untouched]
   - id: includes-closed-won

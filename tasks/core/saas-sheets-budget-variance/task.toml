@@ -2,10 +2,10 @@ version = "1.0"
 
 [metadata.parallax]
 id = "saas-sheets-budget-variance"
-version = 1
+version = 2
 area = "saas"
-summary = "Total May spend per category from 133 transactions (net of refunds, month edges excluded) against budget, write a variance sheet and name the categories over 10%"
-requires = ["mcp", "world_clock"]
+summary = "Total {month-1:%B} spend per category from 133 transactions (net of refunds, month edges excluded) against budget, write a variance sheet and name the categories over 10%"
+requires = ["mcp"]
 services = ["sheets"]
 maturity = "candidate"
 provenance = "hand_authored"
