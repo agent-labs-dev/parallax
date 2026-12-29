@@ -8,6 +8,7 @@ import subprocess
 import sys
 from collections import Counter
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import anyio
@@ -17,7 +18,7 @@ from inspect_ai.model import GenerateConfig, ModelCost, ModelInfo, ModelOutput, 
 from inspect_ai.scorer import Score, accuracy, scorer
 from parallax import campaign
 from parallax.campaign import NOT_APPLICABLE, Outcome, remote_spend
-from parallax.scenario import COMPLETE, evaluation
+from parallax.scenario import COMPLETE, NOW, evaluation
 from parallax.task import load_task
 
 TASK = Path(__file__).parents[2] / "tests/core/fixtures/tasks/mini-mail"
@@ -229,3 +230,24 @@ def test_sigterm_closes_the_trial_and_leaves_a_resumable_log(tmp_path):
 
 if __name__ == "__main__":  # the process `test_sigterm_...` terminates
     go(Path(sys.argv[1]), Counter(), act=lambda: os.kill(os.getpid(), signal.SIGTERM))
+
+
+def test_a_trial_counts_its_dates_from_when_it_starts(tmp_path):
+    """A trial that waited past midnight had yesterday's world on today's clock."""
+    began = []
+
+    @asynccontextmanager
+    async def opened(trial):
+        began.append(trial.task.now)
+        async with harness()(trial) as agent:
+            yield agent
+
+    planned_on = datetime.now(UTC) - timedelta(days=3)
+    evals = [evaluation([load_task(TASK, planned_on)], opened, judged())]
+    bill: Counter[str] = Counter()
+    (trial,) = campaign.run(
+        evals, tmp_path, model=mock("agent", bill), judge=mock("judge", bill), budget_usd=10, reserve_usd=3, judge_usd=1
+    )
+    assert trial.outcome is Outcome.VALID
+    assert began[0] - planned_on > timedelta(days=2)
+    assert trial.attempts[-1].store[NOW] == began[0].isoformat()
