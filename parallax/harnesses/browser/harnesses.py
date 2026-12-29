@@ -393,6 +393,13 @@ class BrowserHarness(ABC):
             self._start_url = value if isinstance(value, str) else None
             self._start_host = urlsplit(self._start_url).hostname if self._start_url is not None else None
 
+    def _goal(self, turn: TurnInput) -> str:
+        """The turn's task for an agent whose interface takes no answer schema: the shape the judge is shown, in words."""
+        if self._answer_schema is None:
+            return turn.text
+        schema = json.dumps(self._answer_schema, ensure_ascii=False)
+        return f"{turn.text}\n\nReply with only a JSON value that matches this JSON Schema:\n{schema}"
+
     async def start(self, trial: Trial, box: Any) -> None:
         self._trial = trial
         self._clock = AttemptClock(bounded=False)
@@ -711,6 +718,7 @@ class BrowserHarnessCloud(BrowserHarness):
                     self.trial.model,
                     agent_started=self._agent_started,
                     finished=self._agent_finished,
+                    output_schema=self._answer_schema,
                     proxy_country=self.config.proxy_country,
                 )
             else:
@@ -893,13 +901,17 @@ async def _run_v3(
     *,
     agent_started: Callable[[], None] | None = None,
     finished: Callable[[], None] | None = None,
+    output_schema: dict[str, Any] | None = None,
     proxy_country: str | None = "us",
 ) -> dict[str, Any]:
     session_id: str | None = None
     try:
         try:
             created = await client.sessions.create(
-                task=goal, proxy_country_code=proxy_country, **({"model": model} if model else {})
+                task=goal,
+                proxy_country_code=proxy_country,
+                output_schema=output_schema,
+                **({"model": model} if model else {}),
             )
         except Exception as error:
             raise _failure("session create", error, starting=True) from None
@@ -1082,6 +1094,8 @@ class BrowserHarnessOSS(BrowserHarness):
             "timeout": None,
             "browser_minutes": browser_minutes(self.seconds_left()),
             "proxy_country": self.config.proxy_country,
+            # The schema the judge is shown is the schema the agent answers to.
+            "answer_schema": self._answer_schema,
         }
 
     async def execute(self, turn: TurnInput) -> dict[str, Any]:
@@ -1154,8 +1168,6 @@ class BrowserHarnessLuna(BrowserHarnessOSS):
             request["sensitive_data"] = {origin: dict(self._secret_values)}
         else:
             request["sensitive_data"] = dict(self._secret_values)
-        # The schema the judge is shown is the schema the agent answers to.
-        request["answer_schema"] = self._answer_schema
         request["reasoning_effort"] = self.reasoning_effort
         self._details.update(
             {
@@ -1289,7 +1301,7 @@ class BrowserHarnessRunner(BrowserHarness):
                     raise Unavailable(outage)
                 self._agent_started()
                 request = {
-                    "goal": turn.text,
+                    "goal": self._goal(turn),
                     "model": self.trial.model,
                     "agent": self.agent,
                     "cdp_url": browser.cdp_url,
@@ -1359,7 +1371,7 @@ class CuaCodexHarness(BrowserHarness):
 
     async def execute(self, turn: TurnInput) -> dict[str, Any]:
         request = {
-            "goal": turn.text,
+            "goal": self._goal(turn),
             "model": self.trial.model,
             "start_url": os.environ.get("PARALLAX_BROWSER_START_URL"),
         }
