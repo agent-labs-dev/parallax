@@ -6,7 +6,8 @@ from pathlib import Path
 
 import httpx
 import pytest
-from inspect_ai.model import get_model_info
+from inspect_ai.model import GenerateConfig, get_model_info
+from inspect_ai.tool import ToolInfo, ToolParam, ToolParams
 from parallax import agents, plan
 from parallax.models import Capability
 from parallax.task import load_task
@@ -58,3 +59,11 @@ def test_a_model_costs_what_its_dearest_host_asks_at_its_dearest_hour():
 def test_a_model_the_budget_cannot_hold_is_refused(model, pricing, says):
     with pytest.raises(ValueError, match=says):
         plan.price(model, hosts(pricing))
+
+
+def test_a_harness_may_offer_a_tool_with_an_optional_argument(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "unused")
+    arguments = ToolParams(properties={"q": ToolParam(type="string"), "n": ToolParam(type="integer")}, required=["q"])
+    model = plan.agent("openrouter/some/model", GenerateConfig())
+    [sent] = model.api.tools_to_openai([ToolInfo(name="find", description="Find", parameters=arguments)])
+    assert sent["function"]["strict"] is False
