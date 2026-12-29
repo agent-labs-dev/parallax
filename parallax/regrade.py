@@ -33,11 +33,12 @@ from parallax.models import (
     TrialResult,
     WorldEvidence,
 )
-from parallax.runner import RESULTS, decide, judge_setup, read_results, safe_segment, score, trace_evidence, turn_finals
+from parallax.runner import RESULTS, judge_setup, read_results, safe_segment
 from parallax.semantic import grade_checks, policy_identity, record_grade
 from parallax.task import BINDING, rebind_persona, recorded_persona
 from parallax.track.projection import DEFAULT_DATASET
 from parallax.track.upload import SEAL, Seal, seal
+from parallax.verdict import decide, score, trace_evidence, turn_finals
 
 JUDGMENTS = "judgments.jsonl"
 

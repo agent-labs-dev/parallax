@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict
 from typing import Literal
 
@@ -293,25 +293,13 @@ async def fallback(
     errors = []
     calls: list[FallbackCall] = []
     stalled: list[str] = []  # hosts whose reply ran out of tokens; the next attempt is routed elsewhere
+    content, attached = judge_request(model, state, questions)
     vision = images.VISION.get(model)
-    evidence, attached = images.split(state) if vision is not None else (state, {})
-    if vision is not None and (limit := images.over_limits(attached, vision)) is not None:
-        raise FallbackError(f"images over the fallback's documented limits: {limit}; not sent", ())
-    content = json.dumps(
-        {
-            "evidence": evidence,
-            **({"attached_images": ATTACHED_IMAGES} if attached else {}),
-            "questions": dict(questions),
-        },
-        ensure_ascii=False,
-    )
-    image_tokens = sum(images.visual_tokens(image, vision) for image in attached.values()) if vision else 0
-    if (over := fallback_over_budget(model, FALLBACK_INSTRUCTIONS + content, image_tokens)) is not None:
-        raise FallbackError(over, ())
+    image_tokens = sum(images.visual_tokens(image, vision) for image in attached) if vision else 0
     user: str | list[JsonValue] = content
     if attached:
         user = [{"type": "text", "text": content}]
-        for image in attached.values():
+        for image in attached:
             user += [
                 {"type": "text", "text": image.reference},
                 {"type": "image_url", "image_url": {"url": image.data_url}},
@@ -371,9 +359,7 @@ async def fallback(
                     f"host {host}, reasoning tokens {_reasoning(usage)}"
                 )
             try:
-                reply = JudgeReply.model_validate_json(choice.message.content)
-                if len(reply.items) != len(questions) or {i.q for i in reply.items} != set(questions):
-                    raise ValueError(f"fallback answered {[i.q for i in reply.items]}, expected {list(questions)}")
+                answered = parse_reply(choice.message.content, questions)
             except ValueError as exc:
                 # The next attempt sees its reply and why it was refused, so it can correct the shape rather than
                 # roll the same dice: a host that ignores `response_format` follows the stated error instead.
@@ -383,7 +369,6 @@ async def fallback(
                     {"role": "user", "content": REPLY_CORRECTION.format(error=exc)},
                 ]
                 raise ValueError(f"finish_reason {choice.finish_reason}: {exc}") from exc
-            by_id = {i.q: i for i in reply.items}
             calls.append(
                 FallbackCall(
                     model=model,
@@ -402,9 +387,7 @@ async def fallback(
                     reasoning=reasoning,
                 )
             )
-            return {
-                key: Decision(passed=by_id[key].yes, source="llm", reason=by_id[key].why) for key in questions
-            }, tuple(calls)
+            return answered, tuple(calls)
         except (httpx.HTTPError, ValueError) as exc:
             refused = (
                 fallback_rejection(response.content)
@@ -465,6 +448,54 @@ class Judgment(Model):
         return sum(c for c in costs if c is not None), sum(c is None for c in costs)
 
 
+def agreement(
+    questions: Iterable[str], votes: Sequence[tuple[str, dict[str, Decision]]], errors: Sequence[str], members: int
+) -> dict[str, Decision]:
+    """A question is decided only when every member of the panel answered it alike."""
+    decisions = {}
+    for key in questions:
+        values = {vote[key].passed for _, vote in votes}
+        detail = "; ".join(errors) or "; ".join(f"{m}: {v[key].reason}" for m, v in votes)
+        decisions[key] = Decision(
+            passed=next(iter(values)) if len(votes) == members and len(values) == 1 else None,
+            source="llm",
+            reason=detail or "panel abstained or disagreed",
+            votes=tuple(Vote(model=m, yes=v[key].passed, why=v[key].reason) for m, v in votes),
+        )
+    return decisions
+
+
+def judge_request(
+    model: str, state: dict[str, JsonValue], questions: Mapping[str, str]
+) -> tuple[str, list[images.Image]]:
+    """The text a judge is sent and the images attached after it. Raises when they cannot fit the model's window."""
+    vision = images.VISION.get(model)
+    evidence, attached = images.split(state) if vision is not None else (state, {})
+    if vision is not None and (limit := images.over_limits(attached, vision)) is not None:
+        raise FallbackError(f"images over the fallback's documented limits: {limit}; not sent", ())
+    content = json.dumps(
+        {
+            "evidence": evidence,
+            **({"attached_images": ATTACHED_IMAGES} if attached else {}),
+            "questions": dict(questions),
+        },
+        ensure_ascii=False,
+    )
+    tokens = sum(images.visual_tokens(image, vision) for image in attached.values()) if vision else 0
+    if (over := fallback_over_budget(model, FALLBACK_INSTRUCTIONS + content, tokens)) is not None:
+        raise FallbackError(over, ())
+    return content, list(attached.values())
+
+
+def parse_reply(text: str, questions: Mapping[str, str]) -> dict[str, Decision]:
+    """Every question answered exactly once, or ValueError."""
+    reply = JudgeReply.model_validate_json(text)
+    if len(reply.items) != len(questions) or {i.q for i in reply.items} != set(questions):
+        raise ValueError(f"fallback answered {[i.q for i in reply.items]}, expected {list(questions)}")
+    by_id = {i.q: i for i in reply.items}
+    return {key: Decision(passed=by_id[key].yes, source="llm", reason=by_id[key].why) for key in questions}
+
+
 async def judge_questions(
     state: dict[str, JsonValue],
     client: httpx.AsyncClient,
@@ -498,16 +529,7 @@ async def judge_questions(
                     break  # the remainder of the panel uses the same credential
         if errors:
             reason = "; ".join(errors)
-        for key in questions:
-            values = {vote[key].passed for _, vote in votes}
-            agreed = len(votes) == len(panel.models) and len(values) == 1
-            detail = "; ".join(f"{m}: {v[key].reason}" for m, v in votes)
-            decisions[key] = Decision(
-                passed=next(iter(values)) if agreed else None,
-                source="llm",
-                reason=("; ".join(errors) if errors else detail) or "panel abstained or disagreed",
-                votes=tuple(Vote(model=m, yes=v[key].passed, why=v[key].reason) for m, v in votes),
-            )
+        decisions = agreement(questions, votes, errors, len(panel.models))
     return Judgment(
         policy=policy,
         state_sha256=state_sha(state),

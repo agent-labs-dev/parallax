@@ -245,6 +245,24 @@ def test_a_task_that_never_started_says_why(tmp_path, monkeypatch):
     assert trial.outcome is Outcome.MISSING and "Docker" in trial.detail
 
 
+def test_a_stop_by_the_reserve_is_never_scored_as_the_agents(tmp_path):
+    """The trial ends when a call might not fit, so a small reserve would otherwise read as a failed task."""
+
+    @scorer(metrics=[accuracy()])
+    def always():
+        async def score(state, target) -> Score:
+            return Score(value=0)
+
+        return score
+
+    bill: Counter[str] = Counter()
+    evals = [evaluation([load_task(TASK)], harness(10), always())]
+    (trial,) = campaign.run(
+        evals, tmp_path, model=mock("agent", bill), judge=mock("judge", bill), budget_usd=9, reserve_usd=3, judge_usd=1
+    )
+    assert trial.outcome is Outcome.INVALID and "reserve more" in trial.detail
+
+
 def test_a_call_with_an_image_holds_all_the_model_can_read():
     """A short link can name an image that costs far more than its characters."""
     cost = ModelCost(input=1_000_000, output=0, input_cache_write=0, input_cache_read=0)

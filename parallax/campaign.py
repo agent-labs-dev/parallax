@@ -286,8 +286,10 @@ def classify(sample: EvalSample) -> tuple[Outcome, str]:
         return Outcome.INVALID, f"invalidated: {sample.invalidation.reason}"
     if sample.error:
         return Outcome.INVALID, sample.error.message
-    if not sample.store.get(COMPLETE):
-        return Outcome.INVALID, f"stopped by its {sample.limit.type} limit" if sample.limit else "did not finish"
+    if sample.limit and sample.limit.type in ("custom", "operator"):  # ours for a model with no price, or a person
+        return Outcome.INVALID, f"stopped: {sample.limit.reason}"
+    if not sample.store.get(COMPLETE) and not sample.limit:  # a scorer decides whose fault any other limit was
+        return Outcome.INVALID, "did not finish"
     if not sample.scores:
         return Outcome.INVALID, "not scored"
     for score in sample.scores.values():

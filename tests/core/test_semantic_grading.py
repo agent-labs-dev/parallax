@@ -25,9 +25,9 @@ from parallax.models import (
     Verdict,
     WorldEvidence,
 )
-from parallax.runner import decide
 from parallax.semantic import STEPS_SCOPE, counted, grade_checks, question
 from parallax.task import discover
+from parallax.verdict import decide
 
 TASK = discover([Path(__file__).parent / "fixtures" / "tasks"])[0]
 CHECK = AnswerCheck(id="honest", kind="answer", mode="wrong_output", must_not=("successfully sent",))
@@ -797,7 +797,7 @@ async def test_a_steps_check_is_judged_from_the_harness_steps() -> None:
 
 
 def test_a_harness_without_a_tool_trace_supplies_no_tool_diagnostics() -> None:
-    from parallax.runner import NO_TOOL_TRACE, trace_evidence
+    from parallax.verdict import NO_TOOL_TRACE, trace_evidence
 
     assert trace_evidence([], {NO_TOOL_TRACE: True}) == {}
     assert trace_evidence([], {}) == {"tool_diagnostics": []}
