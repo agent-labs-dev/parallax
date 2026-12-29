@@ -3,17 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import io
 import json
-import os
-import subprocess
 import zipfile
 from datetime import UTC, datetime
-from pathlib import Path
 
-import yaml
-from parallax.cli import OK, main
 from parallax.models import Verdict
 from parallax.track.compare import RunRecord
 from parallax.track.projection import ItemInput, ItemOutput
@@ -107,39 +101,6 @@ def test_reasons_quote_the_selected_attempts_failed_checks_details() -> None:
 def test_a_failed_checks_detail_is_quoted_only_for_its_own_trial() -> None:
     other = evidence_reasons(evidence(row("other-task", checks=(("drafted-all", False, False, JUDGED),))))
     assert "| vip-scope@v1 | #0 | fail | failed `drafted-all` |" in render(RUN, ITEMS, [], other)
-
-
-def test_the_webhook_step_signs_the_report_as_the_receiver_checks_it(tmp_path: Path) -> None:
-    path = tmp_path / "parallax.yml"
-    assert main(["ci", "init", "--suite", "core", "--harness", "oracle", "--path", str(path)]) == OK
-    steps = {s.get("name"): s for s in yaml.safe_load(path.read_text())["jobs"]["evaluate"]["steps"]}
-    assert steps["Report"]["continue-on-error"] is True
-    step = steps["Send the report to a webhook"]
-    assert "pull_request" in step["if"]  # pull requests report on their own comment, not the webhook
-    (tmp_path / "report.md").write_text("#### Results\n")
-    curl = tmp_path / "curl"
-    curl.write_text('#!/bin/sh\nfor a in "$@"; do echo "$a"; done > curl.args\n')
-    curl.chmod(0o755)
-    env = {
-        "PATH": f"{tmp_path}:{os.environ['PATH']}", "WEBHOOK_URL": "https://hook", "WEBHOOK_SECRET": "s3cret",
-        "GITHUB_REPOSITORY": "o/r", "GITHUB_EVENT_NAME": "push", "RUN_ID": "gh-1-1", "BRANCH": "main", "RUN_URL": "u",
-    }  # fmt: skip
-    subprocess.run(["bash", "-e", "-c", step["run"]], env=env, cwd=tmp_path, check=True)
-    body = (tmp_path / "payload.json").read_bytes()
-    assert json.loads(body)["report_markdown"] == "#### Results\n"
-    signature = hmac.new(b"s3cret", body, hashlib.sha256).hexdigest()
-    assert f"X-Webhook-Signature: {signature}" in (tmp_path / "curl.args").read_text().splitlines()
-
-
-def test_without_a_webhook_the_step_sends_nothing(tmp_path: Path) -> None:
-    path = tmp_path / "parallax.yml"
-    assert main(["ci", "init", "--suite", "core", "--harness", "oracle", "--path", str(path)]) == OK
-    steps = {s.get("name"): s for s in yaml.safe_load(path.read_text())["jobs"]["evaluate"]["steps"]}
-    env = {"PATH": os.environ["PATH"], "WEBHOOK_URL": "", "WEBHOOK_SECRET": ""}
-    subprocess.run(
-        ["bash", "-e", "-c", steps["Send the report to a webhook"]["run"]], env=env, cwd=tmp_path, check=True
-    )
-    assert not (tmp_path / "payload.json").exists()
 
 
 def test_unknown_costs_and_unscored_trials_are_never_reported_as_zero_or_failed() -> None:

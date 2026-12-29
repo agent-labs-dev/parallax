@@ -10,7 +10,7 @@ scripts/gate              # format, lint, rules, unit tests; ty on files changed
 scripts/gate --changed    # only what this branch's changed files reach: run this before every push
 ```
 
-Whole-repo `ty check --error-on-warning parallax`, the full suite (smoke included), `parallax check core
+Whole-repo `ty check --error-on-warning parallax`, the full suite, `parallax check core
 conformance desktop-hyprland --lint-only`, the docs link check and the public scan run in CI; do not run them locally.
 
 ## Rules
@@ -18,12 +18,9 @@ conformance desktop-hyprland --lint-only`, the docs link check and the public sc
 - Eval campaigns and paid smoke runs go through the `Parallax evals` workflow, never a local
   `parallax run`: dispatch it with `gh workflow run parallax.yml -f suite=... -f harness=... -f model=...
   -f budget=... -f reserve=...`. `budget` (the campaign's USD limit) and `reserve` (what each trial holds of it) are
-  required, since every run spends inside a budget; `repeats`, `concurrency`, `note` and `runner` are optional. Each
-  dispatch gets a fresh runner, so every run starts from the same clean machine. Offline tests and checks still run
-  locally.
-- The workflow file is generated: change the template in `parallax/ci.py`, then regenerate it with
-  `parallax ci init --suite conformance --harness oracle --repeats 1 --dispatch-runner
-  ubuntu-24.04 --from-checkout --force`.
+  required, since every run spends inside a budget; `repeats`, `concurrency` and `runner` are optional. Each
+  dispatch gets a fresh runner, so every run starts from the same clean machine. Its logs are an artifact that
+  `parallax show` and `parallax compare` read. Offline tests, checks and `--dry-run` still run locally.
 - The repository's own rules live in `ci/rules/checks/`, one file per rule id with fixtures under
   `ci/rules/check-tests/<id>/`. Suppress a hit with a `# rule-ignore: <id> - <reason>` comment line at
   most three lines above it, the reason stating why the site is safe. `run.py --test` runs the fixtures.

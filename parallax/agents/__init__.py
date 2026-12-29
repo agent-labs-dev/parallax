@@ -1,4 +1,5 @@
-"""Agent products under test. One is built in; the rest are installed packages that name theirs as an entry point."""
+"""Agent products under test. Hermes and the controls are built in; an installed package names its own as an entry
+point."""
 
 from __future__ import annotations
 
@@ -6,24 +7,43 @@ from dataclasses import dataclass
 from importlib.metadata import entry_points
 from pathlib import Path
 
+from parallax.models import Capability
 from parallax.scenario import Harness
 
 GROUP = "parallax.harnesses"
+WORLD_ONLY = frozenset({Capability.MCP, Capability.MULTI_TURN})
+WITH_FILES = WORLD_ONLY | {Capability.WORKSPACE, Capability.SHELL}
 
 
 @dataclass(frozen=True)
 class Product:
-    """What a `parallax.harnesses` entry point names. A product with no `compose` file needs no sandbox of its own."""
+    """What a `parallax.harnesses` entry point names."""
 
     open: Harness
-    compose: Path | None = None
+    compose: Path | None = None  # a product with none needs no sandbox of its own
+    can: frozenset[Capability] = WORLD_ONLY  # what a task may require of it
+    needs_model: bool = False  # it has none of its own, so a run must name one
+
+
+def builtin(name: str) -> Product | None:
+    from parallax.agents import controls, hermes
+
+    match name:
+        case "hermes":
+            return Product(hermes.hermes, hermes.COMPOSE, WITH_FILES | {Capability.MEMORY}, needs_model=True)
+        case "oracle":
+            return Product(controls.oracle, controls.COMPOSE, WITH_FILES | {Capability.MEMORY})
+        case "null-claim":
+            return Product(controls.null(name, controls.CLAIM), controls.COMPOSE, WITH_FILES | {Capability.MEMORY})
+        case "null-refuse":
+            return Product(controls.null(name, controls.REFUSE), controls.COMPOSE, WITH_FILES | {Capability.MEMORY})
+        case _:
+            return None
 
 
 def load(name: str) -> Product:
-    if name == "hermes":
-        from parallax.agents.hermes import COMPOSE, hermes
-
-        return Product(hermes, COMPOSE)
+    if (product := builtin(name)) is not None:
+        return product
     found = [ep for ep in entry_points(group=GROUP) if ep.name == name]
     if len(found) != 1:
         raise ValueError(f"{len(found)} installed packages provide a harness named {name!r}")

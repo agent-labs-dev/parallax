@@ -1,7 +1,7 @@
-"""Every GitHub action this repo uses or writes into a consumer's workflow is pinned to a commit SHA.
+"""Every GitHub action this repo uses is pinned to a commit SHA.
 
 Pin as `uses: owner/repo@<40 hex> # vX.Y.Z`. Some actions publish no major tags (setup-uv@v10 does not
-resolve), and a SHA cannot move under a consumer.
+resolve), and a SHA cannot move under a run.
 """
 
 import re
@@ -14,7 +14,7 @@ PINNED = re.compile(r"[^@]+@[0-9a-f]{40}")
 def check(files: list[str]) -> list[tuple[str, int, str]]:
     hits = []
     for path in files:
-        if not (path.startswith(".github/workflows/") or path == "parallax/ci.py"):
+        if not path.startswith(".github/workflows/"):
             continue
         for number, line in enumerate(Path(path).read_text().splitlines(), 1):
             match = USES.search(line)

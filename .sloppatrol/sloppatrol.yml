@@ -17,8 +17,6 @@ checks:
     run: uv run parallax check core conformance --lint-only
   - name: repository-rules
     run: uv run --no-project python ci/rules/run.py --test && uv run --no-project python ci/rules/run.py
-# The Langfuse tier needs Docker and runs only with `-m langfuse`, which no check passes.
-uncheckedTests: [tests/smoke/test_langfuse.py]
 focus: [parallax/**, scripts/**, ci/rules/**]
-# Task worlds and fixtures are data, the workflow file is generated from parallax/ci.py, and the lockfile is uv's.
+# Task worlds and fixtures are data, and the lockfile is uv's.
 ignore: [tasks/**, "**/fixtures/**", ci/rules/check-tests/**, .github/workflows/parallax.yml, uv.lock]

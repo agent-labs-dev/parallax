@@ -1,0 +1,16 @@
+# The controls bring no program of their own, so both containers are the image the command checks run in.
+x-box: &box
+  build:
+    context: ..
+    dockerfile: verify.Dockerfile
+  init: true
+  command: tail -f /dev/null
+  network_mode: none
+
+services:
+  default:
+    <<: *box
+    image: parallax-controls:py3.13
+  verify:
+    <<: *box
+    image: parallax-verify:py3.13
