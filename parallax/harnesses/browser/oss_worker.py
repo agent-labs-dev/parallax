@@ -40,13 +40,17 @@ async def run(request: dict[str, object]) -> None:
                 kwargs["llm"] = getattr(llm_module, llm_name)(model=model)
             except ImportError:
                 pass
+        if schema := request.get("answer_schema"):
+            # A JSON-schema dict takes StructuredDict.
+            kwargs["output_model_schema"] = importlib.import_module("pydantic_ai").StructuredDict(schema)
         result = await agent_type(**kwargs).run(max_steps=1_000_000, timeout=86_400)
         served = models(result.messages)
+        structured = result.structured_output
         emit(
             {
                 "event": "result",
                 "status": result.status,
-                "answer": result.final_result(),
+                "answer": result.final_result() if structured is None else structured,
                 "error": result.error,
                 "step_log": steps(result.messages),
                 "actual_models": served,
