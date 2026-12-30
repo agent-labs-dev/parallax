@@ -147,14 +147,16 @@ def test_a_retry_keeps_the_failed_attempt_and_a_resume_pays_for_nothing_twice(tm
     assert [a.uuid for a in again.attempts] == [a.uuid for a in trial.attempts]
 
 
-def test_a_product_is_charged_what_it_reports(tmp_path):
+@pytest.mark.parametrize(("receipt", "charge"), [([0.1, 0.15], 2.25), ([0], 2), ([], 3)])
+def test_a_product_is_charged_what_it_reports(tmp_path, receipt, charge):
     def bills_itself():
         with remote_spend() as reported:
-            reported.append(0.25)
+            reported.extend(receipt)
 
     (trial,) = go(tmp_path, Counter(), act=bills_itself)
     assert trial.outcome is Outcome.VALID
-    assert '"charge_usd":2.25' in (tmp_path / "budget.jsonl").read_text().splitlines()[-1]
+    event = json.loads((tmp_path / "budget.jsonl").read_text().splitlines()[-1])
+    assert event["charge_usd"] == charge and event["known"] == bool(receipt)
 
 
 @pytest.mark.parametrize("held", [1, None], ids=["a stated maximum", "all the agent has left"])
@@ -187,6 +189,117 @@ def test_a_product_cut_off_mid_call_keeps_its_whole_hold(tmp_path):
 
     go(tmp_path, Counter(), act=dies_after_one_bill)
     assert '"charge_usd":2.0' in (tmp_path / "budget.jsonl").read_text().splitlines()[-1]
+
+
+@pytest.mark.parametrize("maximum", [-0.25, float("nan"), float("inf"), True, 10**400])
+def test_an_invalid_remote_maximum_never_starts_the_product(tmp_path, maximum):
+    calls = Counter()
+
+    def product():
+        with remote_spend(maximum):
+            calls["product"] += 1
+
+    (trial,) = go(tmp_path, calls, act=product)
+    assert trial.outcome is Outcome.INVALID and "finite" in trial.detail
+    assert calls == {"agent": 1}
+
+
+@pytest.mark.parametrize(
+    ("receipt", "charge", "known"),
+    [
+        ([0.75, -0.5], 2, False),
+        ([True], 2, False),
+        ([float("nan")], 2, False),
+        ([1.25, float("inf")], 2.25, False),
+        ([0.75, 0.5], 2.25, True),
+    ],
+)
+def test_a_bad_remote_bill_keeps_the_hold_or_higher_spend_without_a_verdict(tmp_path, receipt, charge, known):
+    def product():
+        with remote_spend(1) as reported:
+            reported.extend(receipt)
+
+    calls = Counter()
+    (trial,) = go(tmp_path, calls, act=product, retries=1)
+    assert trial.outcome is Outcome.INVALID and "remote" in trial.detail
+    assert calls == {"agent": 1}
+    event = json.loads((tmp_path / "budget.jsonl").read_text().splitlines()[-1])
+    assert event["event"] == "settle" and event["charge_usd"] == charge and event["known"] is known
+
+
+def test_an_overflowing_bill_cannot_fund_another_attempt(tmp_path):
+    calls = Counter()
+
+    def product():
+        with remote_spend() as reported:
+            reported.extend([1e308, 1e308])
+
+    trials = go(tmp_path, calls, act=product, repeats=2, cap=5)
+    assert outcomes(trials) == {Outcome.INVALID: 2}
+    assert calls == {"agent": 1}
+    settled = json.loads((tmp_path / "budget.jsonl").read_text().splitlines()[-1])
+    assert settled["charge_usd"] >= 1e308 and not settled["known"]
+
+
+def test_overlapping_bills_above_float_range_are_an_estimate(tmp_path):
+    def product():
+        with remote_spend(0.5) as first:
+            first.append(1e308)
+            with pytest.raises(LimitExceededError), remote_spend(0.5) as second:
+                second.append(1e308)
+
+    (trial,) = go(tmp_path, Counter(), act=product)
+    assert trial.outcome is Outcome.INVALID
+    settled = json.loads((tmp_path / "budget.jsonl").read_text().splitlines()[-1])
+    assert settled["charge_usd"] >= 1e308 and not settled["known"]
+
+
+def test_unpriced_usage_keeps_only_that_calls_worst_case(tmp_path, monkeypatch):
+    compute = campaign.charged
+
+    def invalid_price(data):
+        data.usage.total_cost = -1
+        return compute(data)
+
+    monkeypatch.setattr(campaign, "charged", invalid_price)
+    (trial,) = go(tmp_path, Counter())
+    assert trial.outcome is Outcome.VALID
+    settled = json.loads((tmp_path / "budget.jsonl").read_text().splitlines()[-1])
+    assert settled["charge_usd"] == 2 and not settled["known"]
+
+
+def test_free_call_after_the_last_cent_does_not_open_a_negative_hold(tmp_path):
+    def product():
+        for charge in (0.1, 0.1, 0):
+            with remote_spend() as reported:
+                reported.append(charge)
+
+    (trial,) = go(tmp_path, Counter(), calls=0, act=product, reserve=1.2)
+    assert trial.outcome is Outcome.VALID
+
+
+def test_a_bad_remote_bill_settles_before_the_next_trial_starts(tmp_path):
+    receipts = iter([[-1], [0.25]])
+
+    def product():
+        with remote_spend() as reported:
+            reported.extend(next(receipts))
+
+    trials = go(tmp_path, Counter(), act=product, repeats=2, cap=5)
+    assert outcomes(trials) == {Outcome.INVALID: 1, Outcome.VALID: 1}
+    events = [json.loads(row) for row in (tmp_path / "budget.jsonl").read_text().splitlines()]
+    assert [e["charge_usd"] for e in events if e["event"] == "settle"] == [2, 2.25]
+
+
+def test_a_remote_error_with_an_invalid_receipt_keeps_the_first_error(tmp_path):
+    def product():
+        with remote_spend(1) as reported:
+            reported.extend([1.25, float("nan")])
+            raise RuntimeError("connection lost")
+
+    (trial,) = go(tmp_path, Counter(), act=product)
+    assert trial.outcome is Outcome.INVALID and "connection lost" in trial.detail
+    assert '"charge_usd":2.25' in (tmp_path / "budget.jsonl").read_text().splitlines()[-1]
 
 
 def test_logs_without_their_journal_are_not_resumed(tmp_path):
@@ -223,8 +336,13 @@ def test_a_retried_call_is_charged_again_only_if_it_may_have_been_billed(tmp_pat
 
 @pytest.mark.parametrize(
     ("report", "booked"),
-    [({"cost": 0.25, "is_byok": False}, 3.25), ({"cost": 0.25, "is_byok": True}, 13.0), ({}, 13.0)],
-    ids=["reported", "own-key-at-the-host", "unreported"],
+    [
+        ({"cost": 0.25, "is_byok": False}, 3.25),
+        ({"cost": 0.25, "is_byok": True}, 13.0),
+        ({"cost": -0.05, "is_byok": False}, 13.0),
+        ({}, 13.0),
+    ],
+    ids=["reported", "own-key-at-the-host", "negative", "unreported"],
 )
 def test_a_call_is_booked_at_what_openrouter_charged_for_it(tmp_path, monkeypatch, report, booked):
     api = type(get_model("mockllm/agent").api)

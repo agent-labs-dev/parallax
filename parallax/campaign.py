@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import secrets
 import signal
+import sys
 import time
 from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
@@ -16,6 +17,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
+from typing import TypeGuard
 
 from inspect_ai import Task as Eval
 from inspect_ai import eval_set, task_with
@@ -35,7 +37,7 @@ from inspect_ai.model import ContentAudio, ContentDocument, ContentImage, Conten
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import LimitExceededError, store
 
-from parallax.budget import CampaignBudget, Hold
+from parallax.budget import CampaignBudget, Hold, total_usd
 from parallax.scenario import ACCOUNT, COMPLETE, DEADLINE, LEFT_OUT, PLAN, REFUSED
 
 ADMITTED = "parallax:admitted"
@@ -57,6 +59,11 @@ def refused(message: str) -> LimitExceededError:
     return LimitExceededError("custom", value=0, limit=0, message=message)
 
 
+def dollars(value: object) -> TypeGuard[float]:
+    # A JSON boolean is an int in Python. An oversized JSON integer need not fit a float.
+    return isinstance(value, int | float) and not isinstance(value, bool) and 0 <= value <= sys.float_info.max
+
+
 @dataclass
 class Purse:
     """One attempt's share of the campaign. A call holds its worst case first, so no call can overspend it."""
@@ -68,9 +75,11 @@ class Purse:
 
     @property
     def committed(self) -> float:
-        return self.spent + math.fsum(self.calls.values())
+        return self.spent + total_usd(self.calls.values())
 
     def open(self, usd: float) -> str:
+        if not dollars(usd):
+            raise refused("a call needs a nonnegative, finite dollar limit")
         if self.committed + usd > self.ceiling + 1e-9:
             # What a call might cost decides this, not what the agent did, so it is never the agent's failure.
             raise refused(
@@ -126,14 +135,26 @@ def remote_spend(max_usd: float | None = None) -> Generator[list[float]]:
     """Hold `max_usd`, or all the agent has left, for a product that bills its own calls; append what it reports.
     No report costs the maximum."""
     trial, bill = purse(), []
-    held = trial.ceiling - trial.committed if max_usd is None else max_usd
+    held = max(0.0, trial.ceiling - trial.committed) if max_usd is None else max_usd
     call = trial.open(held)
-    final = False
+    complete = False
     try:
         yield bill
-        final = bool(bill)
-    finally:  # a product cut off mid-call may still be billed for it, so a partial bill frees nothing
-        trial.settle(call, math.fsum(bill) if final else max(held, math.fsum(bill)))
+        complete = True
+    finally:
+        # A partial bill can establish higher spend, but cannot release money. Keep the original
+        # error on a failed call, even when the receipt it left is malformed.
+        amounts = [cost for cost in bill if dollars(cost)]
+        total = total_usd(amounts)
+        valid = len(amounts) == len(bill) and math.isfinite(total)
+        if complete and valid and bill:
+            trial.settle(call, total)
+        else:
+            trial.calls[call] = max(held, total)
+    if not valid:
+        raise refused("the remote product reported an invalid dollar amount")
+    if total > held + 1e-9:
+        raise refused(f"the remote product reported ${total:g} against its ${held:g} limit")
 
 
 def worst_case(data: BeforeModelGenerate) -> float:
@@ -158,9 +179,10 @@ def charged(data: ModelUsageData) -> float | None:
     reply = event.call.response if isinstance(event, ModelEvent) and event.call else None
     usage = (reply or {}).get("usage")
     # On the user's own key at a host, the report is OpenRouter's fee without the host's bill.
-    if isinstance(usage, dict) and usage.get("is_byok") is False and isinstance(cost := usage.get("cost"), int | float):
+    if isinstance(usage, dict) and usage.get("is_byok") is False and dollars(cost := usage.get("cost")):
         return cost
-    return data.usage.total_cost
+    fallback = data.usage.total_cost
+    return fallback if dollars(fallback) else None
 
 
 @hooks(name="parallax_campaign", description="Keeps every model call, judges included, inside the campaign's budget.")
@@ -183,8 +205,9 @@ class Spend(Hooks):
         store().set(REFUSED, [*store().get(REFUSED, []), [time.time(), data.wait_time]])
 
     async def on_model_usage(self, data: ModelUsageData) -> None:
-        trial, cost = purse(), charged(data)
-        trial.settle(_call.get(), trial.hold.amount_usd if cost is None else cost)
+        # Without a usable price, leave this call's worst case outstanding.
+        if (cost := charged(data)) is not None:
+            purse().settle(_call.get(), cost)
 
     async def on_model_cache_usage(self, data: ModelCacheUsageData) -> None:
         purse().settle(_call.get(), 0.0)
@@ -195,7 +218,11 @@ class Spend(Hooks):
 
     async def on_sample_attempt_end(self, data: SampleAttemptEnd) -> None:
         if _campaign and (trial := _campaign.purses.pop(data.sample_id, None)):
-            await _campaign.budget.settle(trial.hold, trial.committed)  # a call cut off in flight keeps its worst case
+            # The journal stores finite amounts, including a lower bound for an unrepresentable bill.
+            total = trial.committed
+            await _campaign.budget.settle(
+                trial.hold, min(sys.float_info.max, total), estimated=bool(trial.calls) or not math.isfinite(total)
+            )
 
 
 @contextmanager
