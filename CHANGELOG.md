@@ -6,6 +6,10 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `parallax compare` reads saved logs without run dates and reports how many pairs lack a date.
+
 ## [2.0.0.dev83] - 2026-12-29
 
 ### Fixed
