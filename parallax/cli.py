@@ -56,13 +56,13 @@ def tasks_for(terms: Sequence[str], extra_roots: Sequence[Path]) -> list[Task]:
     return tasks
 
 
-def priced_judges(a: argparse.Namespace) -> list[Model]:
+def priced_judges(a: argparse.Namespace, models: Sequence[str] = ()) -> list[Model]:
     """The panel, once the budget knows what every model of this campaign can cost."""
     from parallax import plan
 
     judges = plan.judges(panel_models(a.judge))
     with httpx.Client(timeout=30) as client:
-        for model in [*map(str, judges), *([a.model] if a.model else [])]:
+        for model in dict.fromkeys([*map(str, judges), *models]):
             plan.price(model, client)
     return judges
 
@@ -89,24 +89,33 @@ def cmd_run(a: argparse.Namespace) -> int:
     if not tasks:
         raise UsageError("no selected task can be run by every harness")
     print(f"{len(tasks)} tasks x {len(names)} harnesses x {a.repeats} repeats -> {out}")
+    models = {}
+    for name, product in products.items():
+        model = a.model or product.default_model
+        if not model:
+            if product.needs_model:
+                raise UsageError(f"{name} runs on the model you name: give --model")
+            continue
+        if not model.startswith(plan.OPENROUTER):
+            # Any other client retries on its own, where the budget cannot see it.
+            raise UsageError(f"--model takes an OpenRouter model, {plan.OPENROUTER}vendor/name, not {model!r}")
+        models[name] = model
+        print(f"{name}: {model}")
     if a.dry_run:
         print("\n".join(t.id for t in tasks))
         return OK
-    if not a.model and (modelless := [name for name, product in products.items() if product.needs_model]):
-        raise UsageError(f"{', '.join(modelless)} runs on the model you name: give --model")
-    if a.model and not a.model.startswith(plan.OPENROUTER):
-        # Any other client retries on its own, where the budget cannot see it.
-        raise UsageError(f"--model takes an OpenRouter model, {plan.OPENROUTER}vendor/name, not {a.model!r}")
-    judges = priced_judges(a)
+    judges = priced_judges(a, list(models.values()))
+    config = GenerateConfig(max_tokens=MAX_TOKENS)
     evals = [
         evaluation(
             tasks, product.open, judged(), name=name, repeats=a.repeats, deadline_s=a.deadline, left_out=left_out,
+            model=plan.agent(models[name], config) if name in models else None,
             sandbox=("docker", str(product.compose)) if product.compose else None,
         )
         for name, product in products.items()
     ]  # fmt: skip
     trials = campaign.run(
-        evals, out, model=plan.agent(a.model or NO_MODEL, GenerateConfig(max_tokens=MAX_TOKENS)), judge=judges,
+        evals, out, model=NO_MODEL, judge=judges,
         budget_usd=a.budget, reserve_usd=a.reserve, judge_usd=JUDGE_SHARE * a.reserve, retries=a.retries,
         max_samples=a.concurrency,
     )  # fmt: skip
@@ -199,7 +208,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("run", help="run the same tasks against one or more harnesses, inside a budget")
     add_select(p)
     p.add_argument("--harness", required=True, metavar="NAME[,NAME]")
-    p.add_argument("--model", help="the model every harness is given, e.g. openrouter/vendor/name")
+    p.add_argument(
+        "--model", help="override each harness default with one OpenRouter model, e.g. openrouter/vendor/name"
+    )
     p.add_argument("--judge", default="", metavar="M[,M]", help="OpenRouter ids (default: PARALLAX_JUDGE_MODELS)")
     p.add_argument("--budget", type=float, required=True, metavar="USD", help="all the campaign may spend")
     p.add_argument("--reserve", type=float, required=True, metavar="USD", help="what each trial holds of it first")
@@ -228,7 +239,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reserve", type=float, metavar="USD", help="what each control holds of it first, mutants included")
     p.add_argument("--account", metavar="EMAIL", help="run the controls with the user signed in as EMAIL")
     p.add_argument("--out", type=Path, metavar="DIR", help="where the logs go; an unfinished check there is resumed")
-    p.set_defaults(func=cmd_check, model=None)
+    p.set_defaults(func=cmd_check)
     return parser
 
 

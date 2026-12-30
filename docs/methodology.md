@@ -98,9 +98,9 @@ measured one, so no cost difference is given for it.
 
 ## Access to the web
 
-Research tasks are graded against the seeded `web` service. Hermes and the controls run in containers with no network,
-and Hermes's own web tools are off, so they can read only the seeded pages. An installed product that runs elsewhere may
-reach the live web, and Parallax cannot rule that out.
+Research tasks are graded against the seeded `web` service. Hermes chooses its own tools, including web and
+browser tools. Its container has no external network, so only the simulated world can serve pages. The controls
+share that isolation. An installed product that runs elsewhere may reach the live web.
 
 ## Rubrics and judges
 

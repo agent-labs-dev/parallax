@@ -54,6 +54,15 @@ async def my_agent(trial):
 PRODUCT = Product(my_agent)
 ```
 
+If Inspect makes the model calls, set `Product(default_model="openrouter/vendor/name", open=my_agent)` to
+the product's own default. Set `needs_model=True` for a product that requires a choice and has no default.
+A product that makes its own calls receives `none/none` from Inspect unless the run specifies `--model`.
+
+Hermes uses the OpenRouter default from the pinned image. Its CLI receives the model name, a local provider
+for Inspect's bridge and the simulated world's MCP server. The bridge uses non-streamed replies because streaming
+drops sealed reasoning blocks that Hermes needs to associate with tool calls. Hermes chooses which tools to
+show and which to discover as it works.
+
 `open` is entered once per trial and yields an [Inspect agent](https://inspect.aisi.org.uk/agents.html). The agent is
 called once per turn.
 

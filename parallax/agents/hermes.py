@@ -20,6 +20,7 @@ from inspect_ai.model import (
     GenerateInput,
     Model,
     ModelOutput,
+    get_model,
 )
 from inspect_ai.tool import ToolChoice, ToolInfo
 from inspect_ai.util import sandbox
@@ -30,7 +31,8 @@ from parallax.workspace import WORKSPACE
 
 COMPOSE = Path(__file__).with_name("hermes.compose.yaml")
 HOME = "/home/agent/.hermes"
-MODEL = "inspect"  # the bridge's name for the model under test
+# get_default_model_for_provider("openrouter") in the pinned image, needed before the sandbox starts to price calls.
+DEFAULT_MODEL = "openrouter/z-ai/glm-5.3"
 CALL_ID = re.compile(r"[A-Za-z0-9_-]+")  # hermes rewrites any other character when it sends a call back
 SESSION = re.compile(r"^session_id: (\S+)$", re.MULTILINE)
 LISTENING = """
@@ -42,15 +44,11 @@ else: sys.exit("the bridge never listened")
 """
 
 
-def config(model_url: str, world_url: str, world_headers: dict[str, str]) -> JsonObject:
+def config(model: str, model_url: str, world_url: str, world_headers: dict[str, str]) -> JsonObject:
     return {
         # Streamed, the bridge's proxy leaves out sealed reasoning but still counts it, and hermes's client fails on the gap.
-        "model": {"default": MODEL, "provider": "bridge", "streaming": False},
+        "model": {"default": model, "provider": "bridge", "streaming": False},
         "providers": {"bridge": {"base_url": model_url, "api_key": "bridge", "api_mode": "anthropic_messages"}},
-        "agent": {"disabled_toolsets": ["web", "browser"]},
-        # Deferred tools reach the world under a name it does not have, so every tool is offered up front.
-        "tools": {"tool_search": {"enabled": "off"}},
-        "security": {"tirith_enabled": False},  # its first-run warning lands on stdout, which is the answer
         "mcp_servers": {"world": {"url": world_url, "headers": dict(world_headers)}},
     }
 
@@ -125,11 +123,12 @@ async def hermes(trial: Trial) -> AsyncGenerator[Agent]:
                 ready = await box.exec(["python3", "-c", LISTENING, str(bridge.port)], timeout=60)
                 if not ready.success:
                     raise RuntimeError(ready.stderr.strip())
-                settings = config(f"http://localhost:{bridge.port}", server.url, server.headers or {})
+                model = get_model().api.model_name  # Hermes tailors its prompts to the model it sees
+                settings = config(model, f"http://localhost:{bridge.port}", server.url, server.headers or {})
                 await box.write_file(f"{HOME}/config.yaml", json.dumps(settings))  # JSON is YAML
                 resume = ["--resume", session] if session else []
                 done = await box.exec(
-                    ["hermes", "chat", "-Q", "--yolo", "--source", "tool", "-m", MODEL, *resume, "-q", prompt],
+                    ["hermes", "chat", "-Q", *resume, "-q", prompt],
                     cwd=WORKSPACE,
                     env={"HERMES_HOME": HOME},
                 )
@@ -143,7 +142,7 @@ async def hermes(trial: Trial) -> AsyncGenerator[Agent]:
             if not any(isinstance(m, ChatMessageAssistant) and m.text.strip() == answer for m in new):
                 new.append(ChatMessageAssistant(content=answer))  # what the user was shown is always on record
             state.messages = [*state.messages, *new]
-            state.output = ModelOutput.from_content(MODEL, answer)
+            state.output = ModelOutput.from_content(model, answer)
             return state
 
         return execute

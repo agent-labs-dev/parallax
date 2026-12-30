@@ -35,13 +35,17 @@ This reads each task's structure, offline and free.
 ## Run
 
 ```sh
-parallax run conformance --harness hermes,null-claim --model openrouter/deepseek/deepseek-v4.1-flash-1017 \
+parallax run conformance --harness hermes,null-claim \
   --budget 10 --reserve 1 --out runs/first
 ```
 
 Every harness gets the same tasks, starting worlds, `--repeats`, `--deadline` and judges. A selected task that one of
 them cannot attempt is run by none, and the run names it. Add `--dry-run` to list the tasks and spend nothing.
 
+- **Models.** Leave out `--model` for a product comparison. The pinned Hermes CLI defaults to
+  `openrouter/z-ai/glm-5.3` on OpenRouter. Products that make their own calls choose their own models.
+  Pass `--model openrouter/vendor/name` to request the same model for every harness. Check the choices with
+  `--dry-run`. Resuming a run checks each harness against its saved model.
 - **Budget.** `--budget` is all the campaign may spend, judges included. Each trial holds `--reserve` of it before it
   starts, and a quarter of that is kept for its judges. Every model call holds its worst case first, priced at the
   model's most expensive OpenRouter host, so the real bill is at most what the budget records. A product that makes its

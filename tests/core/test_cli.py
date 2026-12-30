@@ -85,9 +85,39 @@ def test_bad_invocations_are_usage_errors(argv: list[str]) -> None:
     assert cli.main(argv) == cli.USAGE
 
 
-def test_a_harness_without_a_model_of_its_own_needs_one_named(capsys):
-    assert cli.main(["run", "--tasks", str(TASKS), "mini-mail", "--harness", "hermes", *BUDGET]) == cli.USAGE
+def test_a_harness_that_requires_an_explicit_model_still_needs_one(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(agents, "load", lambda name: Product(controls.oracle, needs_model=True))
+    assert run(tmp_path, "--harness", "custom") == cli.USAGE
     assert "--model" in capsys.readouterr().err
+
+
+def test_each_product_is_priced_and_resumed_on_its_own_model(offline, monkeypatch, tmp_path, capsys):
+    default = agents.builtin("hermes").default_model
+    assert default == "openrouter/z-ai/glm-5.3"
+    products = {
+        "hermes": Product(controls.oracle, default_model=default),
+        "other": Product(controls.null("other", controls.CLAIM)),
+    }
+    monkeypatch.setattr(agents, "load", products.__getitem__)
+    priced = []
+    monkeypatch.setattr(plan, "price", lambda model, client: priced.append(model))
+    monkeypatch.setattr(
+        plan, "agent", lambda name, config: get_model(name.replace("openrouter/", "mockllm/"), config=config)
+    )
+
+    args = ["--harness", "hermes,other"]
+    assert run(tmp_path, *args) == cli.OK
+    assert default in priced
+    first = capsys.readouterr().out
+    assert "| hermes | mockllm/z-ai/glm-5.3 |" in first and "| other | none/none |" in first
+    assert run(tmp_path, *args) == cli.OK
+    override = "openrouter/vendor/override"
+    assert run(tmp_path, *args, "--model", override) == cli.USAGE
+    assert "other settings: the model" in capsys.readouterr().err
+    priced.clear()
+    assert run(tmp_path / "another", *args, "--model", override) == cli.OK
+    assert override in priced and default not in priced
+    assert capsys.readouterr().out.count("| mockllm/vendor/override |") == 2
 
 
 def test_a_missing_key_is_an_environment_error(monkeypatch, tmp_path, capsys):
