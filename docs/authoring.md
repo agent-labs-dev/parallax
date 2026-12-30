@@ -145,7 +145,9 @@ every file of a task directory except `environment/`:
 | `{monday}`, `{monday+6}` | the Monday of the run's week, or a day counted from it, for a task built around weeks |
 | `{month}`, `{month-1}`, `{month-1+14}` | the first of the run's month, of last month, and 14 days after that |
 | `{quarter}`, `{quarter-1}`, `{quarter-1+30}` | the same, counted in calendar quarters |
-| `{next_friday}` | the first Friday after the run's date |
+| `{next_friday}`, `{next_friday-1}` | the first Friday after the run's date, or a day counted from it |
+| `{next_fallback[Europe/London]+1}` | the day after the next local day longer than 24 hours, looking through the end of next year |
+| `{next_tuesday@08:00[Europe/London]}` | a local time on the given date with its UTC offset, in ISO format. Missing or ambiguous times fail to load |
 | `{today+5:%-d %B}` | any date above written out in a strftime format, such as `24 October` |
 
 Put earlier events on an earlier day: a row at `{today}T09:00` is in the future for a run at 02:00. Avoid text that is
@@ -294,7 +296,11 @@ checks:
 **Semantic requirements.** Every check goes to the LLM judge panel except a plain
 row count: a `state` check with a `count`, no `note`, `fields` or `unchanged`, and
 no `contains`, `regex` or `number` in `where` is decided by comparing the matching
-world rows with the count. Add a `note` when the requirement is more than the count.
+world rows with the count. For a list of identifiers, `has_all` requires each
+whole item in any order. For example, `attendees: {has_all: [alex@example.test,
+sam@example.test]}` selects rows with both attendees. Other attendees are allowed.
+A string containing the addresses cannot match. Add a `note` when the requirement
+is more than the count.
 Use `rubric` questions for new tasks. Legacy matchers (`eq`, `contains`, `regex`,
 `number`, call counts, ordering and similar fields) remain loadable as descriptions
 of intent for the judge. Equivalent wording, negation, attribution and the user

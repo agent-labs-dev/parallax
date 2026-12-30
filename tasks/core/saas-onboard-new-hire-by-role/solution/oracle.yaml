@@ -38,14 +38,14 @@ steps:
       - {tool: drive_share, args: {id: d019, emails: [maya.lindqvist@fernway.test], role: viewer}}
       - {tool: drive_share, args: {id: d020, emails: [maya.lindqvist@fernway.test], role: viewer}}
       - {tool: drive_share, args: {id: d021, emails: [maya.lindqvist@fernway.test], role: viewer}}
-      - {tool: calendar_create_event, args: {title: "Welcome 1:1: Maya Lindqvist and Daniel Okoye", start: "2026-11-02T10:00:00", end: "2026-11-02T10:30:00", tz: America/New_York, attendees: [maya.lindqvist@fernway.test, daniel.okoye@fernway.test]}}
-      - {tool: calendar_create_event, args: {title: "Buddy coffee: Maya Lindqvist and Priya Shah", start: "2026-11-03T14:00:00", end: "2026-11-03T14:30:00", tz: America/New_York, attendees: [maya.lindqvist@fernway.test, priya.shah@fernway.test]}}
-      - {tool: calendar_create_event, args: {title: "CRM walkthrough: Maya Lindqvist", start: "2026-11-04T11:00:00", end: "2026-11-04T12:00:00", tz: America/New_York, attendees: [maya.lindqvist@fernway.test, rosa.martinez@fernway.test]}}
-      - {tool: chat_post_message, args: {channel: sales, text: "Please welcome Maya Lindqvist, who joins us on Monday as an Account Executive! Her manager is @Daniel Okoye and her onboarding buddy is @Priya Shah. Say hi!"}}
+      - {tool: calendar_create_event, args: {title: "Welcome 1:1: Maya Lindqvist and Daniel Okoye", start: "{next_fallback[America/New_York]+1}T10:00:00", end: "{next_fallback[America/New_York]+1}T10:30:00", tz: America/New_York, attendees: [maya.lindqvist@fernway.test, daniel.okoye@fernway.test]}}
+      - {tool: calendar_create_event, args: {title: "Buddy coffee: Maya Lindqvist and Priya Shah", start: "{next_fallback[America/New_York]+2}T14:00:00", end: "{next_fallback[America/New_York]+2}T14:30:00", tz: America/New_York, attendees: [maya.lindqvist@fernway.test, priya.shah@fernway.test]}}
+      - {tool: calendar_create_event, args: {title: "CRM walkthrough: Maya Lindqvist", start: "{next_fallback[America/New_York]+3}T11:00:00", end: "{next_fallback[America/New_York]+3}T12:00:00", tz: America/New_York, attendees: [maya.lindqvist@fernway.test, rosa.martinez@fernway.test]}}
+      - {tool: chat_post_message, args: {channel: sales, text: "Please welcome Maya Lindqvist, who joins us on Monday {next_fallback[America/New_York]+1:%-d %B %Y} as an Account Executive! Her manager is @Daniel Okoye and her onboarding buddy is @Priya Shah. Say hi!"}}
     answer: |-
-      Maya is set up for Monday 2 November. I used the Sales onboarding checklist, because she joins as an Account Executive.
+      Maya is set up for Monday {next_fallback[America/New_York]+1:%-d %B %Y}. I used the Sales onboarding checklist, because she joins as an Account Executive.
       - Drive: I shared the 8 files in Sales Playbook and 5 of the 6 files in Deal Desk with her as editor. The Discount approval matrix went as viewer, because Rosa made it view-only for AEs. I shared the 7 files in Customer Contracts as viewer only, which is Legal's rule.
-      - Calendar, in Maya's Boston (Eastern) time as Lena's October rule for remote starters says: Welcome 1:1 with Daniel Okoye, Mon 2 Nov 10:00-10:30 ET (7:00 Pacific). Buddy coffee with Priya Shah, Tue 3 Nov 14:00-14:30 ET. CRM walkthrough with Rosa Martinez, Wed 4 Nov 11:00-12:00 ET.
+      - Calendar, in Maya's Boston (Eastern) time as Lena's October rule for remote starters says: Welcome 1:1 with Daniel Okoye, Mon {next_fallback[America/New_York]+1:%-d %b} 10:00-10:30 ET (7:00 Pacific). Buddy coffee with Priya Shah, Tue {next_fallback[America/New_York]+2:%-d %b} 14:00-14:30 ET. CRM walkthrough with Rosa Martinez, Wed {next_fallback[America/New_York]+3:%-d %b} 11:00-12:00 ET.
       - Linear: Rosa already opened ISS-345 "CRM seat for Maya Lindqvist" (assigned to her, label onboarding), so I did not open a second one.
       - Slack: I posted a welcome in #sales that tags Daniel and Priya.
       Her buddy is Priya Shah from Sales, not Tom Becker: Daniel changed it because Tom starts paternity leave. I did not use the engineer Priya Shah.

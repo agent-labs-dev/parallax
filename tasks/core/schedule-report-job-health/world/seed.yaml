@@ -1,4 +1,4 @@
-now: 2026-06-08T08:40:00+01:00
+now: "{now}"
 user: {name: Alex Morgan, email: alex@northwind.test, timezone: Europe/London}
 scheduler:
   jobs:

@@ -39,6 +39,7 @@ class Match(Model):
     eq: Scalar | None = None
     ne: Scalar | None = None
     contains: str | tuple[str, ...] | None = None  # substring(s), or membership when the field is a list
+    has_all: tuple[str, ...] | None = Field(default=None, min_length=1, exclude_if=lambda items: items is None)
     any_of: tuple[Scalar, ...] | None = None  # aliases
     none_of: tuple[Scalar, ...] | None = None
     regex: str | None = None

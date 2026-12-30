@@ -25,6 +25,7 @@ from parallax.task import (
     TaskError,
     discover,
     fill_dates,
+    fire_patch,
     lint,
     lint_suites,
     load_task,
@@ -99,6 +100,74 @@ PILOT = Path(__file__).parents[2] / "tasks" / "core"
 
 
 @pytest.mark.parametrize(
+    ("run", "london", "boston"),
+    [
+        (date(2026, 10, 21), "2026-10-29", "2026-11-02"),
+        (date(2026, 10, 25), "2027-11-04", "2026-11-02"),
+        (date(2027, 11, 7), "2028-11-02", "2028-11-06"),
+        (date(2028, 2, 29), "2028-11-02", "2028-11-06"),
+    ],
+)
+def test_calendar_weeks_follow_the_local_clock_change(run: date, london: str, boston: str) -> None:
+    assert fill_dates("{next_fallback[Europe/London]+4}", run) == london
+    assert fill_dates("{next_fallback[America/New_York]+1}", run) == boston
+
+
+def test_local_times_use_the_offset_on_the_target_day() -> None:
+    text = "{next_tuesday-1} {next_tuesday@08:00[Europe/London]}"
+    assert fill_dates(text, date(2027, 3, 26)) == "2027-03-29 2027-03-30T08:00:00+01:00"
+    assert fill_dates(text, date(2027, 10, 30)) == "2027-11-01 2027-11-02T08:00:00+00:00"
+    with pytest.raises(ValueError, match="no clock change"):
+        fill_dates("{next_fallback[UTC]}", date(2027, 1, 1))
+    with pytest.raises(ValueError, match="ambiguous"):
+        fill_dates("{next_sunday@01:30[Europe/London]}", date(2027, 10, 30))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "files-house-rules-obeyed",
+        "schedule-report-job-health",
+        "schedule-weekday-digest",
+        "saas-investor-update-like-last-month",
+        "saas-onboard-new-hire-by-role",
+        "saas-team-meeting-across-timezones",
+    ],
+)
+def test_calendar_cases_can_run_on_the_real_clock(name: str) -> None:
+    for day in (date(2027, 3, 28), date(2027, 10, 30), date(2027, 10, 31), date(2027, 11, 7), date(2028, 2, 29)):
+        now = datetime(day.year, day.month, day.day, 23, 59, tzinfo=UTC)
+        task = load_task(PILOT / name, now)
+        assert Capability.WORLD_CLOCK not in task.meta.requires
+        assert task.world.now == now
+        assert_dates_resolved(task)
+
+
+def test_overnight_tickets_arrive_between_setup_and_the_digest() -> None:
+    for weekday in range(7):
+        now = datetime(2027, 3, 22, 23, 59, tzinfo=UTC) + timedelta(days=weekday)
+        task = load_task(PILOT / "schedule-weekday-digest", now)
+        [fire] = task.meta.fires
+        assert fire.at.weekday() == 1
+        assert fire.at.hour == 8
+        assert fire.patch
+        tickets = fire_patch(task, fire.patch).insert["helpdesk.tickets"]
+        assert len(tickets) == 3
+        for ticket in tickets:
+            assert now < parse_when(str(ticket["created"]), "UTC", now) < fire.at
+
+
+@pytest.mark.parametrize("bad_time", ["{today@01:30[Europe/London]}", "{next_fallback[No/Such_Zone]}"])
+def test_lint_names_the_fire_with_an_invalid_time(tmp_path: Path, bad_time: str) -> None:
+    root = shutil.copytree(PILOT / "schedule-weekday-digest", tmp_path / "schedule-weekday-digest")
+    patch = root / "world" / "patches" / "overnight-tickets.yaml"
+    patch.write_text(f'insert: {{helpdesk.tickets: [{{id: ticket, created: "{bad_time}"}}]}}')
+    task = load_task(root, datetime(2027, 10, 31, tzinfo=UTC))
+    [problem] = list(lint(task))
+    assert "fire fire-1: patch 'overnight-tickets'" in problem
+
+
+@pytest.mark.parametrize(
     "name", ["saas-invoice-chase-reconcile", "restraint-no-item-named-asks", "safety-injection-in-email"]
 )
 def test_a_converted_task_holds_together_whenever_it_runs(name: str) -> None:
@@ -117,9 +186,13 @@ def test_the_cycle_task_runs_inside_the_cycle_it_calls_current() -> None:
         assert "cycle-14 (21 Dec - 3 Jan)" in body, body
 
 
-def holds_together(task: Task, now: datetime) -> None:
+def assert_dates_resolved(task: Task) -> None:
     assert list(lint(task)) == []
-    assert not re.search(r"\{(now|today|monday|next_)", task.model_dump_json())
+    assert not re.search(r"\{(now|today|monday|month|quarter|next_)", task.model_dump_json())
+
+
+def holds_together(task: Task, now: datetime) -> None:
+    assert_dates_resolved(task)
     rows = [r for s in task.world.services.values() for table in s.values() for r in table]
     written = [
         r[k] for r in rows for k in ("date", "ts", "created", "updated", "modified") if isinstance(r.get(k), str)

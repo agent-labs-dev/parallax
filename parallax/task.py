@@ -15,10 +15,10 @@ import re
 import tomllib
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Literal, cast
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 from pydantic import ValidationError
@@ -162,7 +162,10 @@ def rebind_value[V](value: V, old: str, new: str) -> V:
 def _read(path: Path, now: datetime) -> str:
     if not path.is_file():
         raise TaskError(f"missing {path}")
-    return fill_dates(path.read_text(encoding="utf-8"), now.date()).replace("{now}", now.isoformat())
+    try:
+        return fill_dates(path.read_text(encoding="utf-8"), now.date()).replace("{now}", now.isoformat())
+    except (ValueError, ZoneInfoNotFoundError) as exc:
+        raise TaskError(f"{path}: {exc}") from exc
 
 
 def load_yaml(path: Path, now: datetime) -> object:
@@ -283,26 +286,48 @@ def discover(roots: Iterable[Path | str]) -> list[Task]:
 # only.
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 DATE_PLACEHOLDER = re.compile(
-    r"\{(?:(today|monday)([+-]\d+)?|(month|quarter)([+-]\d+)?([+-]\d+)?|next_("
-    + "|".join(WEEKDAYS)
-    + r"))(?::([^{}]+))?\}"
+    r"\{(?:(today|monday|next_(?:" + "|".join(WEEKDAYS) + r"|fallback\[([\w./+-]+)\]))([+-]\d+)?"
+    r"|(month|quarter)([+-]\d+)?([+-]\d+)?)"
+    r"(?:@(\d\d:\d\d)\[([\w./+-]+)\]|:([^{}]+))?\}"
 )
 
 
+@functools.lru_cache
+def _next_fallback(today: date, zone: str) -> date:
+    """First future local day longer than 24 hours, through the end of next year."""
+    step = timedelta(days=1)
+    start = datetime.combine(today + step, time.min, ZoneInfo(zone))
+    while start.year <= today.year + 1:
+        end = start + step
+        if end.astimezone(UTC) - start.astimezone(UTC) > step:
+            return start.date()
+        start = end
+    raise ValueError(f"{zone} has no clock change back this year or next after {today}")
+
+
 def fill_dates(text: str, today: date) -> str:
-    """`text` with every date placeholder replaced by its date counted from `today`, ISO unless it names a format."""
+    """Fill task dates and local times from the saved run date. See docs/authoring.md."""
 
     def resolve(m: re.Match[str]) -> str:
-        anchor, offset, period, periods, days, weekday, form = m.groups()
+        anchor, fallback, offset, period, periods, days, clock, zone, form = m.groups()
         if period:
             length = 3 if period == "quarter" else 1
             months = today.year * 12 + (today.month - 1) // length * length + int(periods or 0) * length
             day = date(months // 12, months % 12 + 1, 1) + timedelta(days=int(days or 0))
-        elif weekday:
-            day = today + timedelta(days=(WEEKDAYS.index(weekday) - today.weekday() - 1) % 7 + 1)
         else:
-            start = today - timedelta(days=today.weekday()) if anchor == "monday" else today
+            if fallback:
+                start = _next_fallback(today, fallback)
+            elif anchor.startswith("next_"):
+                weekday = WEEKDAYS.index(anchor.removeprefix("next_"))
+                start = today + timedelta(days=(weekday - today.weekday() - 1) % 7 + 1)
+            else:
+                start = today - timedelta(days=today.weekday()) if anchor == "monday" else today
             day = start + timedelta(days=int(offset or 0))
+        if clock:
+            local = datetime.combine(day, time.fromisoformat(clock), ZoneInfo(zone))
+            if local.utcoffset() != local.replace(fold=1).utcoffset():
+                raise ValueError(f"{local} is ambiguous or does not exist in {zone}")
+            return local.isoformat()
         return day.strftime(form) if form else day.isoformat()
 
     return DATE_PLACEHOLDER.sub(resolve, text)
