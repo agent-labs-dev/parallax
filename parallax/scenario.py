@@ -305,6 +305,7 @@ def evaluation(
     scorer: Scorer,
     *,
     name: str = "scenario",
+    version: int = 0,
     model: Model | None = None,
     sandbox: SandboxEnvironmentType | None = None,
     repeats: int = 1,
@@ -313,6 +314,7 @@ def evaluation(
 ) -> Eval:
     return Eval(
         name=name,  # which side of a comparison this is
+        version=version,
         model=model,
         metadata={PLAN: {t.id: t.hash for t in tasks}, DEADLINE: deadline_s, LEFT_OUT: dict(left_out or {})},
         dataset=[sample(t) for t in tasks],

@@ -24,6 +24,7 @@ class Product:
     can: frozenset[Capability] = WORLD_ONLY  # what a task may require of it
     needs_model: bool = False  # requires an explicit override when it has no default
     default_model: str | None = None  # for a product whose model calls go through Inspect
+    version: int = 0  # Inspect task version, bumped for incompatible harness changes
 
 
 def builtin(name: str) -> Product | None:
@@ -32,7 +33,11 @@ def builtin(name: str) -> Product | None:
     match name:
         case "hermes":
             return Product(
-                hermes.hermes, hermes.COMPOSE, WITH_FILES | {Capability.MEMORY}, default_model=hermes.DEFAULT_MODEL
+                hermes.hermes,
+                hermes.COMPOSE,
+                WITH_FILES | {Capability.MEMORY},
+                default_model=hermes.DEFAULT_MODEL,
+                version=1,
             )
         case "oracle":
             return Product(controls.oracle, controls.COMPOSE, WITH_FILES | {Capability.MEMORY})

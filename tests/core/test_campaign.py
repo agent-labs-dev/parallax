@@ -311,8 +311,8 @@ def test_a_stop_by_the_reserve_is_never_scored_as_the_agents(tmp_path):
 def test_a_resume_with_other_settings_is_refused_by_name(tmp_path):
     bill: Counter[str] = Counter()
 
-    def again(model: str):
-        evals = [evaluation([load_task(TASK)], harness(), judged(), name="h")]
+    def again(model: str, version: int = 0):
+        evals = [evaluation([load_task(TASK)], harness(), judged(), name="h", version=version)]
         return campaign.run(
             evals, tmp_path, model=mock(model, bill), judge=mock("judge", bill),
             budget_usd=10, reserve_usd=3, judge_usd=1,
@@ -322,6 +322,8 @@ def test_a_resume_with_other_settings_is_refused_by_name(tmp_path):
     paid = bill.copy()
     with pytest.raises(ValueError, match="the model .mockllm/agent."):
         again("other")
+    with pytest.raises(ValueError, match="harness version"):
+        again("agent", version=1)
     assert bill == paid
 
 

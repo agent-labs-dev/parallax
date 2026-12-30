@@ -235,6 +235,8 @@ def run(
         kept = saved.metadata or {}  # Inspect compares task ids alone, and names its own flags when it refuses
         task = asked[saved.task]
         changed = [SETTLED.get(k, k) for k, v in (task.metadata or {}).items() if kept.get(k) != v]
+        if saved.task_version != task.version:
+            changed.append("the harness version")
         if saved.model != str(task.model or model):
             changed.append(f"the model ({saved.model})")
         panel = (saved.model_roles or {}).get("grader", [])

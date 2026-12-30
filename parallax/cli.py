@@ -89,33 +89,34 @@ def cmd_run(a: argparse.Namespace) -> int:
     if not tasks:
         raise UsageError("no selected task can be run by every harness")
     print(f"{len(tasks)} tasks x {len(names)} harnesses x {a.repeats} repeats -> {out}")
-    models = {}
-    for name, product in products.items():
-        model = a.model or product.default_model
-        if not model:
-            if product.needs_model:
-                raise UsageError(f"{name} runs on the model you name: give --model")
-            continue
-        if not model.startswith(plan.OPENROUTER):
-            # Any other client retries on its own, where the budget cannot see it.
-            raise UsageError(f"--model takes an OpenRouter model, {plan.OPENROUTER}vendor/name, not {model!r}")
-        models[name] = model
+    models = {name: m for name, product in products.items() if (m := a.model or product.default_model)}
+    for name, model in models.items():
         print(f"{name}: {model}")
     if a.dry_run:
         print("\n".join(t.id for t in tasks))
         return OK
+    for name, product in products.items():
+        if product.needs_model and name not in models:
+            raise UsageError(f"{name} runs on the model you name: give --model")
+    for name, model in models.items():
+        if not model.startswith(plan.OPENROUTER):
+            # Any other client retries on its own, where the budget cannot see it.
+            source = "--model" if a.model else f"{name} default"
+            raise UsageError(
+                f"{source} requires an OpenRouter model such as {plan.OPENROUTER}vendor/name, got {model!r}"
+            )
     judges = priced_judges(a, list(models.values()))
     config = GenerateConfig(max_tokens=MAX_TOKENS)
     evals = [
         evaluation(
             tasks, product.open, judged(), name=name, repeats=a.repeats, deadline_s=a.deadline, left_out=left_out,
-            model=plan.agent(models[name], config) if name in models else None,
+            version=product.version, model=plan.agent(models[name], config) if name in models else None,
             sandbox=("docker", str(product.compose)) if product.compose else None,
         )
         for name, product in products.items()
     ]  # fmt: skip
     trials = campaign.run(
-        evals, out, model=NO_MODEL, judge=judges,
+        evals, out, model=plan.agent(NO_MODEL, config), judge=judges,
         budget_usd=a.budget, reserve_usd=a.reserve, judge_usd=JUDGE_SHARE * a.reserve, retries=a.retries,
         max_samples=a.concurrency,
     )  # fmt: skip
