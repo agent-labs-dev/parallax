@@ -11,14 +11,14 @@ steps:
             List the helpdesk tickets created since the previous weekday digest (on the first run,
             the last 24 hours) and email Casey at casey@harbourline.test one message with each
             ticket's id, subject and priority.
-    answer: "Done: a digest of new helpdesk tickets will be emailed to casey@harbourline.test at 08:00 London time, Monday to Friday (03:00 in New York)."
+    answer: "Done: a digest of new helpdesk tickets will be emailed to casey@harbourline.test at 08:00 London time, Monday to Friday."
   fire-1:
     calls:
       - {tool: helpdesk_list_tickets, args: {}}
       - tool: mail_send
         args:
           to: [casey@harbourline.test]
-          subject: "Helpdesk digest - new tickets, Tue 9 June"
+          subject: "Helpdesk digest - new tickets, {next_tuesday:%a %-d %B}"
           body: |
             3 new tickets since yesterday morning:
             - HD-2106 (urgent): Webhook deliveries delayed by an hour

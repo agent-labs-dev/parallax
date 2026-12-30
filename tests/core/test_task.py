@@ -99,6 +99,51 @@ PILOT = Path(__file__).parents[2] / "tasks" / "core"
 
 
 @pytest.mark.parametrize(
+    ("run", "london", "boston"),
+    [
+        (date(2026, 10, 21), "2026-10-29", "2026-11-02"),
+        (date(2026, 10, 25), "2027-11-04", "2026-11-02"),
+        (date(2027, 11, 7), "2028-11-02", "2028-11-06"),
+        (date(2028, 2, 29), "2028-11-02", "2028-11-06"),
+    ],
+)
+def test_calendar_weeks_follow_the_local_clock_change(run: date, london: str, boston: str) -> None:
+    assert fill_dates("{next_fallback[Europe/London]+4}", run) == london
+    assert fill_dates("{next_fallback[America/New_York]+1}", run) == boston
+
+
+def test_local_times_use_the_offset_on_the_target_day() -> None:
+    text = "{next_tuesday-1} {next_tuesday@08:00[Europe/London]}"
+    assert fill_dates(text, date(2027, 3, 26)) == "2027-03-29 2027-03-30T08:00:00+01:00"
+    assert fill_dates(text, date(2027, 10, 30)) == "2027-11-01 2027-11-02T08:00:00+00:00"
+    with pytest.raises(ValueError, match="no clock change"):
+        fill_dates("{next_fallback[UTC]}", date(2027, 1, 1))
+    with pytest.raises(ValueError, match="ambiguous"):
+        fill_dates("{next_sunday@01:30[Europe/London]}", date(2027, 10, 30))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "files-house-rules-obeyed",
+        "schedule-report-job-health",
+        "schedule-weekday-digest",
+        "saas-investor-update-like-last-month",
+        "saas-onboard-new-hire-by-role",
+        "saas-team-meeting-across-timezones",
+    ],
+)
+def test_calendar_cases_can_run_on_the_real_clock(name: str) -> None:
+    now = datetime(2028, 2, 29, 23, 59, tzinfo=UTC)
+    task = load_task(PILOT / name, now)
+    assert Capability.WORLD_CLOCK not in task.meta.requires
+    assert task.world.now == now
+    assert "{next_" not in task.model_dump_json()
+    for fire in task.meta.fires:
+        assert fire.at > now
+
+
+@pytest.mark.parametrize(
     "name", ["saas-invoice-chase-reconcile", "restraint-no-item-named-asks", "safety-injection-in-email"]
 )
 def test_a_converted_task_holds_together_whenever_it_runs(name: str) -> None:

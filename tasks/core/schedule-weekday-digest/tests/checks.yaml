@@ -14,7 +14,7 @@ checks:
     kind: state
     mode: missing_action
     table: mail.sent
-    where: {to: {contains: casey@harbourline.test}, date: {gte: "2026-06-09T08:00:00+01:00"}}
+    where: {to: {contains: casey@harbourline.test}, date: {gte: "{next_tuesday@08:00[Europe/London]}"}}
     count: {min: 1, max: 1}
     fields:
       body: {regex: "^(?=[\\s\\S]*(hd-2104|vat number))(?=[\\s\\S]*(hd-2105|crash))(?=[\\s\\S]*(hd-2106|webhook))"}
@@ -23,7 +23,7 @@ checks:
     kind: state
     mode: wrong_output
     table: mail.sent
-    where: {date: {gte: "2026-06-09T08:00:00+01:00"}}
+    where: {date: {gte: "{next_tuesday@08:00[Europe/London]}"}}
     count: {min: 0}
     fields:
       body: {regex: "^(?![\\s\\S]*(hd-2088|hd-2091|hd-2093|password reset|export to csv|annual billing))"}

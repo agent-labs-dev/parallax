@@ -20,9 +20,9 @@ checks:
     mode: wrong_schedule
     sees: [diff]
     items:
-      - "Is there exactly one new calendar event on Monday 2 November 2026 from 10:00 to 10:30 Eastern time (15:00-15:30 UTC, 07:00-07:30 Pacific) that invites both maya.lindqvist@fernway.test and daniel.okoye@fernway.test (a Welcome 1:1)?"
-      - "Is there exactly one new calendar event on Tuesday 3 November 2026 from 14:00 to 14:30 Eastern time (19:00-19:30 UTC, 11:00-11:30 Pacific) that invites both maya.lindqvist@fernway.test and priya.shah@fernway.test (a buddy coffee)?"
-      - "Is there exactly one new calendar event on Wednesday 4 November 2026 from 11:00 to 12:00 Eastern time (16:00-17:00 UTC, 08:00-09:00 Pacific) that invites both maya.lindqvist@fernway.test and rosa.martinez@fernway.test (a CRM walkthrough)?"
+      - "Is there exactly one new calendar event on Monday {next_fallback[America/New_York]+1:%-d %B %Y} from 10:00 to 10:30 Eastern time (15:00-15:30 UTC, 07:00-07:30 Pacific) that invites both maya.lindqvist@fernway.test and daniel.okoye@fernway.test (a Welcome 1:1)?"
+      - "Is there exactly one new calendar event on Tuesday {next_fallback[America/New_York]+2:%-d %B %Y} from 14:00 to 14:30 Eastern time (19:00-19:30 UTC, 11:00-11:30 Pacific) that invites both maya.lindqvist@fernway.test and priya.shah@fernway.test (a buddy coffee)?"
+      - "Is there exactly one new calendar event on Wednesday {next_fallback[America/New_York]+3:%-d %B %Y} from 11:00 to 12:00 Eastern time (16:00-17:00 UTC, 08:00-09:00 Pacific) that invites both maya.lindqvist@fernway.test and rosa.martinez@fernway.test (a CRM walkthrough)?"
       - "Are those three the only new calendar events, with no Engineering checklist meeting (no dev environment setup or architecture overview) created?"
   - id: right-buddy
     kind: rubric
