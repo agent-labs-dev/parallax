@@ -24,8 +24,8 @@ from inspect_ai.model import (
     get_model,
 )
 from inspect_ai.tool import ToolChoice, ToolInfo
-from inspect_ai.util import sandbox
-from pydantic import BaseModel, Field
+from inspect_ai.util import ExecResult, sandbox
+from pydantic import BaseModel, ValidationError
 
 from parallax.models import JsonObject
 from parallax.scenario import Trial, TurnContext
@@ -49,9 +49,27 @@ class HermesResult(BaseModel):
     """The terminal stream-json event. Plain quiet output can still include tool previews."""
 
     type: Literal["result"]
-    exit_code: Literal[0]
-    session_id: str = Field(min_length=1)
+    exit_code: int
+    session_id: str
     text: str
+    error: str = ""
+
+    @classmethod
+    def read(cls, done: ExecResult[str]) -> HermesResult:
+        # Parse the terminal line alone. A crash can leave untrusted tool output as the last event.
+        try:
+            result = cls.model_validate_json(done.stdout.rstrip().rpartition("\n")[2])
+        except ValidationError:
+            result = None
+        if done.success and result and result.exit_code == 0 and result.session_id:
+            return result
+        if result is None:
+            detail = "no terminal result"
+        elif not result.session_id and not result.error:
+            detail = "no session id"
+        else:
+            detail = result.error or f"result exit {result.exit_code}"
+        raise RuntimeError(f"hermes exited {done.returncode}: {detail[:1000]}\n{done.stderr.strip()[-1000:]}")
 
 
 def config(model: str, model_url: str, world_url: str, world_headers: dict[str, str]) -> JsonObject:
@@ -142,10 +160,7 @@ async def hermes(trial: Trial) -> AsyncGenerator[Agent]:
                     cwd=WORKSPACE,
                     env={"HERMES_HOME": HOME},
                 )
-                if not done.success:
-                    said = f"{done.stderr}\n{done.stdout}".strip()[-2000:]  # it explains a refused request on stdout
-                    raise RuntimeError(f"hermes exited {done.returncode}: {said}")
-                result = HermesResult.model_validate_json(done.stdout.rstrip().rpartition("\n")[2])
+                result = HermesResult.read(done)
                 session = result.session_id
                 new = this_turn(bridge.state.messages, prompt)
             answer = result.text.strip()
