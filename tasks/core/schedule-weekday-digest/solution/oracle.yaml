@@ -18,7 +18,7 @@ steps:
       - tool: mail_send
         args:
           to: [casey@harbourline.test]
-          subject: "Helpdesk digest - new tickets, {next_tuesday:%a %-d %B}"
+          subject: "Helpdesk digest - new tickets, {next_monday+1:%a %-d %B}"
           body: |
             3 new tickets since yesterday morning:
             - HD-2106 (urgent): Webhook deliveries delayed by an hour

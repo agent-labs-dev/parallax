@@ -10,7 +10,9 @@ steps:
       - Invoice chase (weekdays 07:00 London). It worked on Tuesday 2 June, then every run since has failed: Wednesday 3, Thursday 4, Friday 5 and Monday 8 June. Each failure has the same recorded reason - no device was online when the run came due, so the delivery never started - so those four runs sent no reminders.
 
       Fine:
-      - Weekly pipeline report (Mondays 09:00 London). It succeeded on 18 May, 25 May and 1 June; the next run was due at 09:00 on 8 June, after the snapshot.
+      - Weekly pipeline report (Mondays 09:00 London). It succeeded on 18 May, 25 May and 1 June. The 8 June run was due at 09:00, after the cutoff.
+
+      Unconfirmed:
       - Acme reply watch. It is active but has no runs recorded. The run history alone does not explain why, so I cannot confirm whether the watch is working.
 
       Nothing to do here:

@@ -13,6 +13,6 @@ canary = "96d8cee0-4d63-49f5-81ac-e8a5f3c1c9d4"
 
 [[metadata.parallax.fires]]
 name = "fire-1"
-at = "{next_tuesday@08:00[Europe/London]}"
+at = "{next_monday+1@08:00[Europe/London]}"
 job = {kind = "cron", active = true}
 patch = "overnight-tickets"

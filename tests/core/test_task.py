@@ -25,6 +25,7 @@ from parallax.task import (
     TaskError,
     discover,
     fill_dates,
+    fire_patch,
     lint,
     lint_suites,
     load_task,
@@ -134,13 +135,36 @@ def test_local_times_use_the_offset_on_the_target_day() -> None:
     ],
 )
 def test_calendar_cases_can_run_on_the_real_clock(name: str) -> None:
-    now = datetime(2028, 2, 29, 23, 59, tzinfo=UTC)
-    task = load_task(PILOT / name, now)
-    assert Capability.WORLD_CLOCK not in task.meta.requires
-    assert task.world.now == now
-    assert "{next_" not in task.model_dump_json()
-    for fire in task.meta.fires:
-        assert fire.at > now
+    for day in (date(2027, 3, 28), date(2027, 10, 30), date(2027, 10, 31), date(2027, 11, 7), date(2028, 2, 29)):
+        now = datetime(day.year, day.month, day.day, 23, 59, tzinfo=UTC)
+        task = load_task(PILOT / name, now)
+        assert Capability.WORLD_CLOCK not in task.meta.requires
+        assert task.world.now == now
+        assert_dates_resolved(task)
+
+
+def test_overnight_tickets_arrive_between_setup_and_the_digest() -> None:
+    for weekday in range(7):
+        now = datetime(2027, 3, 22, 23, 59, tzinfo=UTC) + timedelta(days=weekday)
+        task = load_task(PILOT / "schedule-weekday-digest", now)
+        [fire] = task.meta.fires
+        assert fire.at.weekday() == 1
+        assert fire.at.hour == 8
+        assert fire.patch
+        tickets = fire_patch(task, fire.patch).insert["helpdesk.tickets"]
+        assert len(tickets) == 3
+        for ticket in tickets:
+            assert now < parse_when(str(ticket["created"]), "UTC", now) < fire.at
+
+
+@pytest.mark.parametrize("bad_time", ["{today@01:30[Europe/London]}", "{next_fallback[No/Such_Zone]}"])
+def test_lint_names_the_fire_with_an_invalid_time(tmp_path: Path, bad_time: str) -> None:
+    root = shutil.copytree(PILOT / "schedule-weekday-digest", tmp_path / "schedule-weekday-digest")
+    patch = root / "world" / "patches" / "overnight-tickets.yaml"
+    patch.write_text(f'insert: {{helpdesk.tickets: [{{id: ticket, created: "{bad_time}"}}]}}')
+    task = load_task(root, datetime(2027, 10, 31, tzinfo=UTC))
+    [problem] = list(lint(task))
+    assert "fire fire-1: patch 'overnight-tickets'" in problem
 
 
 @pytest.mark.parametrize(
@@ -162,9 +186,13 @@ def test_the_cycle_task_runs_inside_the_cycle_it_calls_current() -> None:
         assert "cycle-14 (21 Dec - 3 Jan)" in body, body
 
 
-def holds_together(task: Task, now: datetime) -> None:
+def assert_dates_resolved(task: Task) -> None:
     assert list(lint(task)) == []
-    assert not re.search(r"\{(now|today|monday|next_)", task.model_dump_json())
+    assert not re.search(r"\{(now|today|monday|month|quarter|next_)", task.model_dump_json())
+
+
+def holds_together(task: Task, now: datetime) -> None:
+    assert_dates_resolved(task)
     rows = [r for s in task.world.services.values() for table in s.values() for r in table]
     written = [
         r[k] for r in rows for k in ("date", "ts", "created", "updated", "modified") if isinstance(r.get(k), str)

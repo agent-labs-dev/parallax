@@ -86,7 +86,7 @@ def load_task(path: Path | str, now: datetime | None = None) -> Task:
     root = Path(path)
     try:
         return _load(root, now or datetime.now(UTC))
-    except (OSError, yaml.YAMLError, tomllib.TOMLDecodeError, ValueError, ZoneInfoNotFoundError) as exc:
+    except (OSError, yaml.YAMLError, tomllib.TOMLDecodeError, ValueError) as exc:
         raise TaskError(f"{root}: {exc}") from exc
 
 
@@ -162,7 +162,10 @@ def rebind_value[V](value: V, old: str, new: str) -> V:
 def _read(path: Path, now: datetime) -> str:
     if not path.is_file():
         raise TaskError(f"missing {path}")
-    return fill_dates(path.read_text(encoding="utf-8"), now.date()).replace("{now}", now.isoformat())
+    try:
+        return fill_dates(path.read_text(encoding="utf-8"), now.date()).replace("{now}", now.isoformat())
+    except (ValueError, ZoneInfoNotFoundError) as exc:
+        raise TaskError(f"{path}: {exc}") from exc
 
 
 def load_yaml(path: Path, now: datetime) -> object:
