@@ -60,7 +60,7 @@ export OPENROUTER_API_KEY=...
 Run a suite inside a budget, then compare the harnesses:
 
 ```sh
-parallax run conformance --harness hermes,null-claim --model openrouter/deepseek/deepseek-v4.1-flash-1017 \
+parallax run conformance --harness hermes,null-claim \
   --budget 10 --reserve 1 --out runs/first
 parallax compare runs/first:hermes runs/first:null-claim
 ```

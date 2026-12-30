@@ -25,7 +25,7 @@ from inspect_ai.agent import Agent, AgentState, run
 from inspect_ai.dataset import Sample
 from inspect_ai.event import Event, ModelEvent
 from inspect_ai.log import transcript
-from inspect_ai.model import ChatMessage, ChatMessageAssistant, ChatMessageTool, ChatMessageUser
+from inspect_ai.model import ChatMessage, ChatMessageAssistant, ChatMessageTool, ChatMessageUser, Model
 from inspect_ai.scorer import Scorer
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.tool import Tool, ToolDef, ToolError, ToolParams
@@ -305,6 +305,8 @@ def evaluation(
     scorer: Scorer,
     *,
     name: str = "scenario",
+    version: int = 0,
+    model: Model | None = None,
     sandbox: SandboxEnvironmentType | None = None,
     repeats: int = 1,
     deadline_s: float | None = None,
@@ -312,6 +314,8 @@ def evaluation(
 ) -> Eval:
     return Eval(
         name=name,  # which side of a comparison this is
+        version=version,
+        model=model,
         metadata={PLAN: {t.id: t.hash for t in tasks}, DEADLINE: deadline_s, LEFT_OUT: dict(left_out or {})},
         dataset=[sample(t) for t in tasks],
         solver=scenario(harness, deadline_s),

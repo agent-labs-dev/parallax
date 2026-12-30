@@ -12,6 +12,7 @@ from inspect_ai import eval as run_eval
 from inspect_ai.log import read_eval_log
 from inspect_ai.model import ContentReasoning, ContentText, ModelOutput, get_model
 from inspect_ai.scorer import Score, accuracy, scorer
+from parallax import agents
 from parallax.agents.controls import substitute
 from parallax.agents.hermes import COMPOSE, hermes
 from parallax.scenario import TURNS, evaluation, evidence
@@ -34,6 +35,27 @@ pytestmark = pytest.mark.docker
 def _image() -> None:
     if subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True).returncode:
         pytest.skip(f"{IMAGE} is not built here: docker compose -f {COMPOSE} build")
+
+
+def test_openrouter_default_matches_the_offline_hermes_image():
+    default = subprocess.check_output(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--entrypoint",
+            "/opt/hermes/.venv/bin/python",
+            "-w",
+            "/opt/hermes",
+            IMAGE,
+            "-c",
+            "from hermes_cli.models import get_default_model_for_provider; print(get_default_model_for_provider('openrouter'))",
+        ],
+        text=True,
+    ).strip()
+    assert default and agents.load("hermes").default_model == f"openrouter/{default}"
 
 
 def scripted(task):
@@ -62,7 +84,9 @@ def scripted(task):
             return ModelOutput.from_content("scripted", [thought, ContentText(text=step["answer"])])
         call = calls[len(done)]
         args = substitute(json.loads(json.dumps(call.get("args", {}), default=str)), saved)
-        (name,) = [t.name for t in tools if t.name.endswith(f"__{call['tool']}")]
+        assert {"tool_search", "tool_call", "web_search", "browser_exec"} <= {t.name for t in tools}
+        name = "tool_call"
+        args = {"calls": [{"name": f"mcp__world__{call['tool']}", "arguments": args}]}
         # one id for every call, with characters hermes rewrites: both happen on real hosts
         output = ModelOutput.for_tool_call("scripted", name, args, content="", tool_call_id="functions.call:0")
         output.message.content = [SEALED, ContentText(text="On it.")]
@@ -105,8 +129,11 @@ def test_hermes_works_in_the_seeded_world_over_the_bridge(tmp_path, path, calls,
     assert sample.scores["unjudged"].metadata["calls"] == [[*c, True] for c in calls]
     turns = sample.store[TURNS]
     # Each turn's record holds its own steps alone, though a resumed session sends the earlier ones again.
-    reported = [(n, s["name"]) for n, t in enumerate(turns, 1) for s in t["steps"] if s["kind"] == "tool_call"]
-    assert reported == calls
+    reported = [(n, s) for n, t in enumerate(turns, 1) for s in t["steps"] if s["kind"] == "tool_call"]
+    assert all(step["name"] == "tool_call" for _, step in reported)
+    assert [(n, call["name"]) for n, step in reported for call in step["args"]["calls"]] == [
+        (n, f"mcp__world__{name}") for n, name in calls
+    ]
     answers = [
         s["answer"].strip()
         for s in yaml.safe_load((task.path / "solution" / "oracle.yaml").read_text())["steps"].values()
@@ -116,3 +143,31 @@ def test_hermes_works_in_the_seeded_world_over_the_bridge(tmp_path, path, calls,
     # The model gets its own reasoning back behind each call it made, a resumed session's earlier turns included.
     acted = [m for m in requests[-1] if m.role == "assistant" and m.tool_calls]
     assert acted and all([c for c in m.content if c.type == "reasoning"] == [SEALED] for m in acted)
+
+
+def test_a_file_diff_is_not_part_of_the_final_reply(tmp_path):
+    task = load_task(ROOT / "tests/core/fixtures/tasks/mini-mail")
+    answer = "I saved the note."
+    calls = []
+
+    def reply(input, tools, tool_choice, config):
+        if not tools:
+            return ModelOutput.from_content("scripted", "A title")
+        calls.append(input)
+        if len(calls) == 1:
+            return ModelOutput.for_tool_call(
+                "scripted", "write_file", {"path": "note.txt", "content": "Meeting at noon."}, content=""
+            )
+        return ModelOutput.from_content("scripted", answer)
+
+    log = run_eval(
+        evaluation([task], hermes, unjudged(), sandbox=("docker", str(COMPOSE))),
+        model=get_model("mockllm/scripted", custom_outputs=reply, memoize=False),
+        log_dir=str(tmp_path),
+        display="none",
+    )[0]
+    (sample,) = read_eval_log(log.location).samples
+    assert sample.error is None, sample.error
+    (turn,) = sample.store[TURNS]
+    assert [step["name"] for step in turn["steps"] if step["kind"] == "tool_call"] == ["write_file"]
+    assert turn["answer"] == answer

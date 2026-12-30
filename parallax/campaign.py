@@ -225,7 +225,7 @@ def run(
     if not 0 <= judge_usd < reserve_usd:
         raise ValueError("the judge's share must be smaller than the trial's reservation")
     evals = list(evals)
-    asked = {e.name: e.metadata or {} for e in evals}
+    asked = {e.name: e for e in evals}
     judges = [judge] if isinstance(judge, str | Model) else list(judge)
     earlier = list_eval_logs(str(log_dir)) if log_dir.exists() else []
     for info in earlier:
@@ -233,8 +233,11 @@ def run(
         if saved.task not in asked:
             continue
         kept = saved.metadata or {}  # Inspect compares task ids alone, and names its own flags when it refuses
-        changed = [SETTLED.get(k, k) for k, v in asked[saved.task].items() if kept.get(k) != v]
-        if saved.model != str(model):
+        task = asked[saved.task]
+        changed = [SETTLED.get(k, k) for k, v in (task.metadata or {}).items() if kept.get(k) != v]
+        if saved.task_version != task.version:
+            changed.append("the harness version")
+        if saved.model != str(task.model or model):
             changed.append(f"the model ({saved.model})")
         panel = (saved.model_roles or {}).get("grader", [])
         if [m.model for m in (panel if isinstance(panel, list) else [panel])] != list(map(str, judges)):

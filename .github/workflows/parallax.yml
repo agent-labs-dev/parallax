@@ -17,7 +17,7 @@ on:
         description: Harnesses to run on the same tasks, separated by commas
         default: oracle
       model:
-        description: The model every harness is given, e.g. openrouter/vendor/name; blank for the controls
+        description: Leave blank for product defaults or give every harness one model such as openrouter/vendor/name
         default: ""
       repeats:
         description: Repeats per task

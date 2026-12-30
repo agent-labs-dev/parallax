@@ -6,6 +6,11 @@ All notable changes to Parallax are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `parallax run` uses each harness's default model unless you pass `--model`. Hermes keeps its own tool discovery,
+  toolsets and permission settings in the isolated sandbox.
+
 ### Fixed
 
 - `parallax compare` reads saved logs without run dates and reports how many pairs lack a date.
