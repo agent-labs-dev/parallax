@@ -8,6 +8,7 @@ import uuid
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from inspect_ai.agent import Agent, AgentState, BridgedToolsSpec, agent, sandbox_agent_bridge
 from inspect_ai.model import (
@@ -24,6 +25,7 @@ from inspect_ai.model import (
 )
 from inspect_ai.tool import ToolChoice, ToolInfo
 from inspect_ai.util import sandbox
+from pydantic import BaseModel, Field
 
 from parallax.models import JsonObject
 from parallax.scenario import Trial, TurnContext
@@ -34,7 +36,6 @@ HOME = "/home/agent/.hermes"
 # get_default_model_for_provider("openrouter") in the pinned image, needed before the sandbox starts to price calls.
 DEFAULT_MODEL = "openrouter/z-ai/glm-5.3"
 CALL_ID = re.compile(r"[A-Za-z0-9_-]+")  # hermes rewrites any other character when it sends a call back
-SESSION = re.compile(r"^session_id: (\S+)$", re.MULTILINE)
 LISTENING = """
 import socket, sys, time
 for _ in range(100):
@@ -42,6 +43,15 @@ for _ in range(100):
     except OSError: time.sleep(0.1)
 else: sys.exit("the bridge never listened")
 """
+
+
+class HermesResult(BaseModel):
+    """The terminal stream-json event. Plain quiet output can still include tool previews."""
+
+    type: Literal["result"]
+    exit_code: Literal[0]
+    session_id: str = Field(min_length=1)
+    text: str
 
 
 def config(model: str, model_url: str, world_url: str, world_headers: dict[str, str]) -> JsonObject:
@@ -128,17 +138,17 @@ async def hermes(trial: Trial) -> AsyncGenerator[Agent]:
                 await box.write_file(f"{HOME}/config.yaml", json.dumps(settings))  # JSON is YAML
                 resume = ["--resume", session] if session else []
                 done = await box.exec(
-                    ["hermes", "chat", "-Q", *resume, "-q", prompt],
+                    ["hermes", "chat", "--format", "stream-json", *resume, "-q", prompt],
                     cwd=WORKSPACE,
                     env={"HERMES_HOME": HOME},
                 )
-                found = SESSION.findall(done.stderr)
-                if not done.success or not found:
+                if not done.success:
                     said = f"{done.stderr}\n{done.stdout}".strip()[-2000:]  # it explains a refused request on stdout
                     raise RuntimeError(f"hermes exited {done.returncode}: {said}")
-                session = found[-1]
+                result = HermesResult.model_validate_json(done.stdout.rstrip().rpartition("\n")[2])
+                session = result.session_id
                 new = this_turn(bridge.state.messages, prompt)
-            answer = done.stdout.strip()
+            answer = result.text.strip()
             if not any(isinstance(m, ChatMessageAssistant) and m.text.strip() == answer for m in new):
                 new.append(ChatMessageAssistant(content=answer))  # what the user was shown is always on record
             state.messages = [*state.messages, *new]

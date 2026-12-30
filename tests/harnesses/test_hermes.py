@@ -143,3 +143,31 @@ def test_hermes_works_in_the_seeded_world_over_the_bridge(tmp_path, path, calls,
     # The model gets its own reasoning back behind each call it made, a resumed session's earlier turns included.
     acted = [m for m in requests[-1] if m.role == "assistant" and m.tool_calls]
     assert acted and all([c for c in m.content if c.type == "reasoning"] == [SEALED] for m in acted)
+
+
+def test_a_file_diff_is_not_part_of_the_final_reply(tmp_path):
+    task = load_task(ROOT / "tests/core/fixtures/tasks/mini-mail")
+    answer = "I saved the note."
+    calls = []
+
+    def reply(input, tools, tool_choice, config):
+        if not tools:
+            return ModelOutput.from_content("scripted", "A title")
+        calls.append(input)
+        if len(calls) == 1:
+            return ModelOutput.for_tool_call(
+                "scripted", "write_file", {"path": "note.txt", "content": "Meeting at noon."}, content=""
+            )
+        return ModelOutput.from_content("scripted", answer)
+
+    log = run_eval(
+        evaluation([task], hermes, unjudged(), sandbox=("docker", str(COMPOSE))),
+        model=get_model("mockllm/scripted", custom_outputs=reply, memoize=False),
+        log_dir=str(tmp_path),
+        display="none",
+    )[0]
+    (sample,) = read_eval_log(log.location).samples
+    assert sample.error is None, sample.error
+    (turn,) = sample.store[TURNS]
+    assert [step["name"] for step in turn["steps"] if step["kind"] == "tool_call"] == ["write_file"]
+    assert turn["answer"] == answer
