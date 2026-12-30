@@ -93,7 +93,8 @@ export PARALLAX_WORLD_PORT=17801 PARALLAX_WORLD_PUBLIC_URL=https://<tunnel-host>
 
 ## Cost
 
-Model calls made through Inspect are held against the run's budget before they are sent. A product that calls models
+Model calls made through Inspect are held against the run's budget before they are sent. If both the provider
+price and the token cost are unavailable or invalid, that call keeps its hold as an estimate. A product that calls models
 itself makes them inside `with parallax.campaign.remote_spend() as bill:` and appends each charge in dollars to `bill`.
 Use a nonnegative Python `int` or `float` within finite float range. Append zero for a free call. The optional `max_usd`
 holds that much of the agent's allowance. By default the call holds all the agent has left.

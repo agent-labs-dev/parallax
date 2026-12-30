@@ -191,7 +191,7 @@ def test_a_product_cut_off_mid_call_keeps_its_whole_hold(tmp_path):
     assert '"charge_usd":2.0' in (tmp_path / "budget.jsonl").read_text().splitlines()[-1]
 
 
-@pytest.mark.parametrize("maximum", [-0.25, float("nan"), float("inf")])
+@pytest.mark.parametrize("maximum", [-0.25, float("nan"), float("inf"), True, 10**400])
 def test_an_invalid_remote_maximum_never_starts_the_product(tmp_path, maximum):
     calls = Counter()
 
@@ -239,6 +239,33 @@ def test_an_overflowing_bill_cannot_fund_another_attempt(tmp_path):
     assert calls == {"agent": 1}
     settled = json.loads((tmp_path / "budget.jsonl").read_text().splitlines()[-1])
     assert settled["charge_usd"] >= 1e308 and not settled["known"]
+
+
+def test_overlapping_bills_above_float_range_are_an_estimate(tmp_path):
+    def product():
+        with remote_spend(0.5) as first:
+            first.append(1e308)
+            with pytest.raises(LimitExceededError), remote_spend(0.5) as second:
+                second.append(1e308)
+
+    (trial,) = go(tmp_path, Counter(), act=product)
+    assert trial.outcome is Outcome.INVALID
+    settled = json.loads((tmp_path / "budget.jsonl").read_text().splitlines()[-1])
+    assert settled["charge_usd"] >= 1e308 and not settled["known"]
+
+
+def test_unpriced_usage_keeps_only_that_calls_worst_case(tmp_path, monkeypatch):
+    compute = campaign.charged
+
+    def invalid_price(data):
+        data.usage.total_cost = -1
+        return compute(data)
+
+    monkeypatch.setattr(campaign, "charged", invalid_price)
+    (trial,) = go(tmp_path, Counter())
+    assert trial.outcome is Outcome.VALID
+    settled = json.loads((tmp_path / "budget.jsonl").read_text().splitlines()[-1])
+    assert settled["charge_usd"] == 2 and not settled["known"]
 
 
 def test_free_call_after_the_last_cent_does_not_open_a_negative_hold(tmp_path):

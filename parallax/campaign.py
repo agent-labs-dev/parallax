@@ -75,8 +75,7 @@ class Purse:
 
     @property
     def committed(self) -> float:
-        # The journal stores finite amounts, including a lower bound for an unrepresentable bill.
-        return min(sys.float_info.max, self.spent + total_usd(self.calls.values()))
+        return self.spent + total_usd(self.calls.values())
 
     def open(self, usd: float) -> str:
         if not dollars(usd):
@@ -206,8 +205,9 @@ class Spend(Hooks):
         store().set(REFUSED, [*store().get(REFUSED, []), [time.time(), data.wait_time]])
 
     async def on_model_usage(self, data: ModelUsageData) -> None:
-        trial, cost = purse(), charged(data)
-        trial.settle(_call.get(), trial.hold.amount_usd if cost is None else cost)
+        # Without a usable price, leave this call's worst case outstanding.
+        if (cost := charged(data)) is not None:
+            purse().settle(_call.get(), cost)
 
     async def on_model_cache_usage(self, data: ModelCacheUsageData) -> None:
         purse().settle(_call.get(), 0.0)
@@ -218,7 +218,11 @@ class Spend(Hooks):
 
     async def on_sample_attempt_end(self, data: SampleAttemptEnd) -> None:
         if _campaign and (trial := _campaign.purses.pop(data.sample_id, None)):
-            await _campaign.budget.settle(trial.hold, trial.committed, estimated=bool(trial.calls))
+            # The journal stores finite amounts, including a lower bound for an unrepresentable bill.
+            total = trial.committed
+            await _campaign.budget.settle(
+                trial.hold, min(sys.float_info.max, total), estimated=bool(trial.calls) or not math.isfinite(total)
+            )
 
 
 @contextmanager
