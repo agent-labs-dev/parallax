@@ -95,12 +95,13 @@ export PARALLAX_WORLD_PORT=17801 PARALLAX_WORLD_PUBLIC_URL=https://<tunnel-host>
 
 Model calls made through Inspect are held against the run's budget before they are sent. A product that calls models
 itself makes them inside `with parallax.campaign.remote_spend() as bill:` and appends each charge in dollars to `bill`.
-Each charge must be a finite, nonnegative number. Append zero for a free call. The optional `max_usd` holds that much of
-the agent's allowance. By default the call holds all the agent has left.
+Use a nonnegative Python `int` or `float` within finite float range. Append zero for a free call. The optional `max_usd`
+holds that much of the agent's allowance. By default the call holds all the agent has left.
 
 An empty, interrupted or malformed report keeps at least the hold. The journal marks the charge as an estimate.
 A malformed bill or a total above the hold leaves the trial without a verdict. A reported overrun counts in full against
-future starts. The product must enforce its own limit before spending because Parallax gets its bill afterward.
+future starts. An unrepresentable total exhausts the budget and the journal keeps a finite lower bound.
+The product must enforce its own limit before spending because Parallax gets its bill afterward.
 Keep these reported costs separate from measured model costs.
 
 ## Product state

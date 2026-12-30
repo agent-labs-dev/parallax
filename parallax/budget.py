@@ -7,6 +7,7 @@ import fcntl
 import math
 import os
 import secrets
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal, assert_never
@@ -17,6 +18,14 @@ from parallax.models import Model
 
 BUDGET_POLICY = "start-gate-v1"
 """The campaign limit gates starts only. It is never handed to a running agent and never stops one."""
+
+
+def total_usd(charges: Iterable[float]) -> float:
+    """A sum beyond float range exhausts any finite allowance, even after a journal replay."""
+    try:
+        return math.fsum(charges)
+    except OverflowError:
+        return math.inf
 
 
 class BudgetRefused(RuntimeError):
@@ -116,7 +125,7 @@ class CampaignBudget:
 
     @property
     def committed(self) -> float:
-        return math.fsum(self.charges.values())
+        return total_usd(self.charges.values())
 
     def _append(self, event: _BudgetHeader | _BudgetReserve | _BudgetSettle) -> None:
         descriptor = os.open(self.journal, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)

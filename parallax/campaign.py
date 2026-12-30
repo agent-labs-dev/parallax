@@ -37,7 +37,7 @@ from inspect_ai.model import ContentAudio, ContentDocument, ContentImage, Conten
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.util import LimitExceededError, store
 
-from parallax.budget import CampaignBudget, Hold
+from parallax.budget import CampaignBudget, Hold, total_usd
 from parallax.scenario import ACCOUNT, COMPLETE, DEADLINE, LEFT_OUT, PLAN, REFUSED
 
 ADMITTED = "parallax:admitted"
@@ -75,7 +75,8 @@ class Purse:
 
     @property
     def committed(self) -> float:
-        return self.spent + math.fsum(self.calls.values())
+        # The journal stores finite amounts, including a lower bound for an unrepresentable bill.
+        return min(sys.float_info.max, self.spent + total_usd(self.calls.values()))
 
     def open(self, usd: float) -> str:
         if not dollars(usd):
@@ -135,7 +136,7 @@ def remote_spend(max_usd: float | None = None) -> Generator[list[float]]:
     """Hold `max_usd`, or all the agent has left, for a product that bills its own calls; append what it reports.
     No report costs the maximum."""
     trial, bill = purse(), []
-    held = trial.ceiling - trial.committed if max_usd is None else max_usd
+    held = max(0.0, trial.ceiling - trial.committed) if max_usd is None else max_usd
     call = trial.open(held)
     complete = False
     try:
@@ -145,11 +146,8 @@ def remote_spend(max_usd: float | None = None) -> Generator[list[float]]:
         # A partial bill can establish higher spend, but cannot release money. Keep the original
         # error on a failed call, even when the receipt it left is malformed.
         amounts = [cost for cost in bill if dollars(cost)]
-        valid = len(amounts) == len(bill)
-        try:
-            total = math.fsum(amounts)
-        except OverflowError:
-            total, valid = held, False
+        total = total_usd(amounts)
+        valid = len(amounts) == len(bill) and math.isfinite(total)
         if complete and valid and bill:
             trial.settle(call, total)
         else:
@@ -184,7 +182,8 @@ def charged(data: ModelUsageData) -> float | None:
     # On the user's own key at a host, the report is OpenRouter's fee without the host's bill.
     if isinstance(usage, dict) and usage.get("is_byok") is False and dollars(cost := usage.get("cost")):
         return cost
-    return cost if dollars(cost := data.usage.total_cost) else None
+    fallback = data.usage.total_cost
+    return fallback if dollars(fallback) else None
 
 
 @hooks(name="parallax_campaign", description="Keeps every model call, judges included, inside the campaign's budget.")

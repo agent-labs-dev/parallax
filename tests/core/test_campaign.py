@@ -210,7 +210,6 @@ def test_an_invalid_remote_maximum_never_starts_the_product(tmp_path, maximum):
         ([0.75, -0.5], 2, False),
         ([True], 2, False),
         ([float("nan")], 2, False),
-        ([1e308, 1e308], 2, False),
         ([1.25, float("inf")], 2.25, False),
         ([0.75, 0.5], 2.25, True),
     ],
@@ -226,6 +225,30 @@ def test_a_bad_remote_bill_keeps_the_hold_or_higher_spend_without_a_verdict(tmp_
     assert calls == {"agent": 1}
     event = json.loads((tmp_path / "budget.jsonl").read_text().splitlines()[-1])
     assert event["event"] == "settle" and event["charge_usd"] == charge and event["known"] is known
+
+
+def test_an_overflowing_bill_cannot_fund_another_attempt(tmp_path):
+    calls = Counter()
+
+    def product():
+        with remote_spend() as reported:
+            reported.extend([1e308, 1e308])
+
+    trials = go(tmp_path, calls, act=product, repeats=2, cap=5)
+    assert outcomes(trials) == {Outcome.INVALID: 2}
+    assert calls == {"agent": 1}
+    settled = json.loads((tmp_path / "budget.jsonl").read_text().splitlines()[-1])
+    assert settled["charge_usd"] >= 1e308 and not settled["known"]
+
+
+def test_free_call_after_the_last_cent_does_not_open_a_negative_hold(tmp_path):
+    def product():
+        for charge in (0.1, 0.1, 0):
+            with remote_spend() as reported:
+                reported.append(charge)
+
+    (trial,) = go(tmp_path, Counter(), calls=0, act=product, reserve=1.2)
+    assert trial.outcome is Outcome.VALID
 
 
 def test_a_bad_remote_bill_settles_before_the_next_trial_starts(tmp_path):
