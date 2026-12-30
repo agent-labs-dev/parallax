@@ -14,7 +14,7 @@ from inspect_ai.log import read_eval_log, write_eval_log
 from inspect_ai.model import ModelOutput, get_model
 from inspect_ai.scorer import Score, accuracy, scorer
 from parallax.paired import compare, render, side
-from parallax.scenario import evaluation
+from parallax.scenario import NOW, evaluation
 from parallax.task import load_task
 
 TASKS = Path(__file__).parent / "fixtures" / "tasks"
@@ -70,6 +70,18 @@ def test_a_complete_comparison_weighs_each_task_the_same(tmp_path):
     assert (len(result.paired), result.planned, result.delta) == (4, 4, 0.25)
     assert result.interval == (-0.5, 1.0)
     assert "a minus b: +25.0 points" in render(result)
+
+
+def test_missing_run_dates_are_reported_without_claiming_a_mismatch(tmp_path):
+    run(tmp_path, "a")
+    a, b = side(tmp_path, "a"), side(tmp_path, "a")
+    a.trials[MAIL, 1].attempts[-1].store.pop(NOW)
+    for product in (a, b):
+        product.trials[MAIL, 2].attempts[-1].store.pop(NOW)
+    text = render(compare(a, b))
+    assert "Run dates are missing for 2 of those pairs" in text
+    assert "different days" not in text
+    assert "4 of 4 planned trials" in text
 
 
 def test_pairs_that_ran_on_different_days_are_counted(tmp_path, monkeypatch):

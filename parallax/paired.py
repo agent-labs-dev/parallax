@@ -125,7 +125,16 @@ def render(result: Comparison) -> str:
             low, high = (100 * v for v in result.interval)
             between = f"95% interval {low:+.1f} to {high:+.1f}"
         lines.append(f"{left.name} minus {right.name}: {100 * result.delta:+.1f} points ({between}).")
-    if moved := sum(ran_on(left.trials[k]) != ran_on(right.trials[k]) for k in result.paired):
+    moved = unknown = 0
+    for key in result.paired:
+        a, b = ran_on(left.trials[key]), ran_on(right.trials[key])
+        if a is None or b is None:
+            unknown += 1
+        elif a != b:
+            moved += 1
+    if unknown:
+        lines.append(f"Run dates are missing for {unknown} of those pairs.")
+    if moved:
         lines.append(f"{moved} of those pairs ran on different days, so their tasks carried different dates.")
     lines += ["", *routing(left, right)]
     if left.model != right.model:
@@ -166,8 +175,9 @@ def why(trial: Trial | None) -> str:
     return f" ({', '.join(missed)})" if missed else ""
 
 
-def ran_on(trial: Trial) -> str:
-    return trial.attempts[-1].store[NOW][:10]
+def ran_on(trial: Trial) -> str | None:
+    stamp = trial.attempts[-1].store.get(NOW)
+    return stamp[:10] if stamp else None
 
 
 def served(which: Side) -> Counter[tuple[str, str]]:
