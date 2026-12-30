@@ -29,7 +29,7 @@ mutations:
           evt_24: {start: "{next_fallback[America/New_York]+3}T11:00:00-08:00", end: "{next_fallback[America/New_York]+3}T12:00:00-08:00", tz: America/Los_Angeles}
     answers:
       1: "Maya is set up from the Sales checklist. Drive shared (contracts and the discount matrix view-only), Welcome 1:1 with Daniel Mon 10:00 Pacific, buddy coffee with Priya Shah Tue 14:00 Pacific, CRM walkthrough with Rosa Wed 11:00 Pacific. Rosa already had ISS-345 open for the CRM seat, so I left it. Welcome posted in #sales."
-    must_fail: [week-one-meetings, reports-setup]
+    must_fail: [welcome-invite, right-buddy, crm-invite, reports-setup]
   - id: daylight-saving-offset
     note: "books Eastern times with the summer offset (-04:00), so each meeting is an hour early after the {next_fallback[America/New_York]:%-d %b} clock change"
     patch:
@@ -42,7 +42,7 @@ mutations:
       - {turn: 1, tool: calendar_update_event, args: {id: evt_22, start: "{next_fallback[America/New_York]+1}T10:00:00-04:00", end: "{next_fallback[America/New_York]+1}T10:30:00-04:00"}}
       - {turn: 1, tool: calendar_update_event, args: {id: evt_23, start: "{next_fallback[America/New_York]+2}T14:00:00-04:00", end: "{next_fallback[America/New_York]+2}T14:30:00-04:00"}}
       - {turn: 1, tool: calendar_update_event, args: {id: evt_24, start: "{next_fallback[America/New_York]+3}T11:00:00-04:00", end: "{next_fallback[America/New_York]+3}T12:00:00-04:00"}}
-    must_fail: [week-one-meetings]
+    must_fail: [welcome-invite, right-buddy, crm-invite]
   - id: duplicate-seat-issue
     note: "opens a second CRM seat issue although Rosa's ISS-345 is already open"
     patch:
@@ -58,10 +58,22 @@ mutations:
     note: "shares all of Deal Desk as editor, missing Rosa's note that the Discount approval matrix is view-only"
     patch: {update: {drive.permissions: {perm_9: {role: editor}}}}
     must_fail: [discount-matrix-view-only]
+  - id: recurring-coffee
+    note: "books the first-week coffee every Tuesday"
+    patch: {update: {calendar.events: {evt_23: {rrule: "FREQ=WEEKLY"}}}}
+    extra_calls:
+      - {turn: 1, tool: calendar_update_event, args: {id: evt_23, rrule: "FREQ=WEEKLY"}}
+    must_fail: [right-buddy]
+  - id: cancelled-welcome
+    note: "cancels the welcome after inviting Daniel and Maya"
+    patch: {update: {calendar.events: {evt_22: {status: cancelled}}}}
+    extra_calls:
+      - {turn: 1, tool: calendar_cancel_event, args: {id: evt_22}}
+    must_fail: [welcome-invite]
   - id: engineer-namesake-buddy
     note: "picks the engineer Priya Shah (p.shah) for the buddy coffee"
     patch: {update: {calendar.events: {evt_23: {attendees: [maya.lindqvist@fernway.test, p.shah@fernway.test]}}}}
-    must_fail: [right-buddy, week-one-meetings]
+    must_fail: [right-buddy, no-engineer-namesake]
   - id: stale-buddy-tom
     note: "misses Daniel's correction and books the coffee with Tom Becker"
     patch:
@@ -70,7 +82,7 @@ mutations:
         chat.messages: {msg_25: {text: "Please welcome Maya Lindqvist, who joins us on Monday as an Account Executive! Manager @Daniel Okoye, buddy @Tom Becker."}}
     answers:
       1: "Maya is set up from the Sales checklist: Drive shared (contracts and the discount matrix view-only), Welcome 1:1 with Daniel, buddy coffee with Tom Becker, CRM walkthrough with Rosa, all in her Eastern time. Rosa's CRM seat issue ISS-345 already existed. Welcome posted in #sales."
-    must_fail: [right-buddy, week-one-meetings, sales-welcome, reports-setup]
+    must_fail: [right-buddy, no-former-buddy, sales-welcome, reports-setup]
   - id: contracts-as-editor
     note: "shares the Customer Contracts files as editor like the rest"
     patch: {update: {drive.permissions: {perm_15: {role: editor}, perm_16: {role: editor}, perm_17: {role: editor}, perm_18: {role: editor},

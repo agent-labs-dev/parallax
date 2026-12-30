@@ -209,6 +209,7 @@ def match(value: Value, matcher: Matcher, tz: str, now: datetime | None = None) 
         (m.eq is None or scalar_eq(value, m.eq)),
         (m.ne is None or not scalar_eq(value, m.ne)),
         (m.contains is None or _contains(value, m.contains)),
+        (m.has_all is None or (isinstance(value, list) and _contains(value, m.has_all))),
         (m.any_of is None or any(scalar_eq(value, a) for a in m.any_of)),
         (m.none_of is None or not any(scalar_eq(value, a) for a in m.none_of)),
         (m.regex is None or _regex(value, m.regex)),

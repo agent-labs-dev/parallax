@@ -103,6 +103,16 @@ def test_contains_is_substring_on_text_and_membership_on_lists() -> None:
     assert not match(["samuel@x.test"], Match(contains="sam@x.test"), LONDON)
 
 
+def test_list_membership_requires_every_whole_item_and_never_matches_text() -> None:
+    people = Match(has_all=("priya@x.test", "maya@x.test"))
+    assert match(["Maya@x.test", "priya@x.test", "daniel@x.test"], people, LONDON)
+    assert not match(["maya@x.test", "p.priya@x.test"], people, LONDON)
+    assert not match("maya@x.test, priya@x.test", people, LONDON)
+    assert not match(MISSING, people, LONDON)
+    with pytest.raises(ValueError):
+        Match(has_all=())
+
+
 def test_number_matcher_finds_any_number_in_text_within_tolerance() -> None:
     assert match("The fresh total is £475.00.", Match(number=475), LONDON)
     assert match("about 1.2k", Match(number=1190, tol=10), LONDON)

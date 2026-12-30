@@ -296,7 +296,11 @@ checks:
 **Semantic requirements.** Every check goes to the LLM judge panel except a plain
 row count: a `state` check with a `count`, no `note`, `fields` or `unchanged`, and
 no `contains`, `regex` or `number` in `where` is decided by comparing the matching
-world rows with the count. Add a `note` when the requirement is more than the count.
+world rows with the count. For a list of identifiers, `has_all` requires each
+whole item in any order. For example, `attendees: {has_all: [alex@example.test,
+sam@example.test]}` selects rows with both attendees. Other attendees are allowed.
+A string containing the addresses cannot match. Add a `note` when the requirement
+is more than the count.
 Use `rubric` questions for new tasks. Legacy matchers (`eq`, `contains`, `regex`,
 `number`, call counts, ordering and similar fields) remain loadable as descriptions
 of intent for the judge. Equivalent wording, negation, attribution and the user
