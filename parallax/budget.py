@@ -41,7 +41,7 @@ class _BudgetSettle(Model):
     event: Literal["settle"] = "settle"
     hold: str
     charge_usd: float
-    known: bool  # False: the trial's cost was unknown, so the charge is its full reservation
+    known: bool  # False when any part of the charge is an unsettled allowance
 
 
 _BudgetEvent = Annotated[_BudgetHeader | _BudgetReserve | _BudgetSettle, Field(discriminator="event")]
@@ -144,7 +144,7 @@ class CampaignBudget:
             self._active.add(hold.id)
             return hold
 
-    async def settle(self, hold: Hold, cost_usd: float | None) -> None:
+    async def settle(self, hold: Hold, cost_usd: float | None, *, estimated: bool = False) -> None:
         """Replace `hold` with the trial's cost; None (unknown) keeps the full hold. An overrun never raises."""
         if cost_usd is not None and not (math.isfinite(cost_usd) and cost_usd >= 0):
             raise ValueError(f"a trial's cost must be nonnegative, finite dollars, got {cost_usd}")
@@ -153,7 +153,9 @@ class CampaignBudget:
                 raise ValueError(f"hold {hold.id} is not an open reservation")
             charge = hold.amount_usd if cost_usd is None else cost_usd
             try:
-                self._append(_BudgetSettle(hold=hold.id, charge_usd=charge, known=cost_usd is not None))
+                self._append(
+                    _BudgetSettle(hold=hold.id, charge_usd=charge, known=cost_usd is not None and not estimated)
+                )
             except OSError as exc:
                 self.failed = exc
                 self._active.remove(hold.id)  # its full charge stays committed
